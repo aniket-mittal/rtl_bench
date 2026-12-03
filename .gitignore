@@ -24,3 +24,4 @@ obj_dir/
 # Harness intermediate task JSONs and scratch
 taskgen/build/
 taskgen/harness/excluded*.jsonl
+taskgen/runs/*_logs/
