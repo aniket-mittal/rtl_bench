@@ -1,0 +1,202 @@
+// Public tests: 64 cycles with the expected outputs written in. Generated; do not edit.
+// Run: iverilog -g2012 -s tb -o sim public_tb.v <your .v files> && vvp sim
+// Prints PASS N/N cycles, or MISMATCH lines (inputs/expected/got, packed in interface order) and FAIL.
+// One stimulus word per cycle (inputs packed MSB-first, interface order); one expected word per cycle
+// (outputs packed MSB-first). 'x' digits in expected.hex are don't care.
+`timescale 1ns/1ps
+module tb;
+  localparam N = 64;
+  localparam IW = 389;
+  localparam OW = 130;
+  reg [IW-1:0] stim [0:N-1];
+  reg [OW-1:0] expv [0:N-1];
+  reg [OW-1:0] act [0:N-1];
+  reg [IW-1:0] in_vec;
+  wire [OW-1:0] out_vec;
+  reg clk;
+  reg [8*1024-1:0] stim_file, exp_file, act_file;
+  integer c, b, fd, mismatches, shown, bad;
+
+  aes_core dut (
+    .clk(clk),
+    .reset_n(in_vec[388:388]),
+    .encdec(in_vec[387:387]),
+    .init(in_vec[386:386]),
+    .next(in_vec[385:385]),
+    .key(in_vec[384:129]),
+    .keylen(in_vec[128:128]),
+    .block(in_vec[127:0]),
+    .ready(out_vec[129:129]),
+    .result(out_vec[128:1]),
+    .result_valid(out_vec[0:0])
+  );
+
+  task sample;
+    begin
+      act[c] = out_vec;
+    end
+  endtask
+
+  initial begin
+    clk = 1'b0;
+    in_vec = {IW{1'b0}};
+    stim[0] = 389'h066bb1f338e16329e0d11cbc34f3304b1574a4bf5c654ab31b7ee9e157b4d9a4719240b9d98e1502a2001031089e5f1b5e;
+    stim[1] = 389'h0480ac9debbd1412c73019b4ac3dcac7e91cb471a9031775a955abdf2b308ffef28d9d963d13149ee60675e7fade49f187;
+    stim[2] = 389'h18c30a3ab74fe410605ce219b583216d1b19b89c0db48b97039d8b2c8432e945be3b83ac101b0618db0139f439c74feeb2;
+    stim[3] = 389'h17bf5c7763bf4bb07df41e207960e1ca17a349d8f543670e0174e2faf6c66e9b6af87e1e50b1f9eec250b4ca7e9c3bcb2c;
+    stim[4] = 389'h1365223a97d48e583edc323c3675e9606aceaf9b9c433434b825c98004eec4ab22443b7e5e36ef01f588e2debef5eaf876;
+    stim[5] = 389'h1687b073cae0097b0c3ac003ce841d65faf63f221727f3bebccf8f4d39fc3dfed6cb8158fe5900f3118e965785108a5127;
+    stim[6] = 389'h10ba554a9bc99364cf1c8ddc4bb89cf32b60d51bb7603f70042e45b23e77421f13ca4bd4bade25b20f8ae060f48201e2c2;
+    stim[7] = 389'h18d7b6e727ba7d428c886a667398720307119eff6fc398169c3d6361f16e4b09f7ef7f9c9035d64166956751bfef8c7f0f;
+    stim[8] = 389'h1c850392e462bc7d1dbd9eca7aa788b19fcb7b4f835772653cbaa7c4f2fed2bb13c3281a082ffe3863f391a7e607178126;
+    stim[9] = 389'h104cc5b87bba87afb21b822372710b4d403ad3e3e26c942f03336d8a1e96f347deb5d0108d73e61f34de896766e3ce1ba6;
+    stim[10] = 389'h1d3484aca407bec55bc9894c6431b4f6b9e9e2dcd5ad453a89a9f970fe320b9314cf1e82b1a6b7f708512cba3266f4d32c;
+    stim[11] = 389'h1adbe312116fdfdcdcf1c04e32630bd1f427b2f47f819cf015d0868c3f10237ecebbaf2fc2b6b7f1ee02e5f9cea2405eba;
+    stim[12] = 389'h196ff9172a46cf35cd8250c0c6a69f7e714c1d4eca64566016ce88faf1b37dc75aee0192197c3e6757fae0a0736c3214e2;
+    stim[13] = 389'h15e2d1373415fee15556ad32ac11c37b090be6b8bbba06f82ac819168873556bc6c39de3d1dd5ecda1f7fcda3151ddf9ca;
+    stim[14] = 389'h1f83dee809e54cf5c8c16cadb188425090d116063f53270fc1a16448c62761b4ef5ecd2633fc39188787a282f6777b6524;
+    stim[15] = 389'h1b91f80fe71bd33c8ea47101eb07269ad540255ed4f7f4c6f8955fc9402b75861bdd168af92e19b427ef578979b1b91ff9;
+    stim[16] = 389'h1ef6e330c333c18de5d907114685f813c49bc0e8f7edea64893cbf03061b44f83e9e97230bfe421d942177c55b28f9e25c;
+    stim[17] = 389'h1a00322619a467cfcd06d0da6edad9bc50af6adf445cc793391ea8ef67c8d0a13e4b849aa711b293b2dae765a7ee564f74;
+    stim[18] = 389'h1ea554c7568e70b1591c3b9cb8f4f3ca33e31e8bdad451fefa933a5bec3abda972164f142ccd269bcb55b23e194b8746f7;
+    stim[19] = 389'h1af3f90a3b33fb77c50a8d9cb6eeec2c257736423b545b31d5f27b09c504f435371bdad9e0327d1d6e7f18133cbca7bfe9;
+    stim[20] = 389'h1f205e4cc666eac8b7291f5ecdb0d922b2ff8c9513f5d83c8a85249aaba56856290271dc512cad6805990423cecb43307e;
+    stim[21] = 389'h1061b72021f16130961f6d0615f7a4be0284218d8e016392519c8280091106439bc10056726dd0b0ac013ee91b3882dc7a;
+    stim[22] = 389'h1e1a8f9f96b6e51e21d94521db10af9babf6425bebf58222f2b2e4790864be27f945951a278ce8e42608f1c9fa000483a1;
+    stim[23] = 389'h1d935d0b42563e4baed00c98d18feb7ac5235aa083a7147112ff23f608c348aa8f0cf4df9c6256d10cdd325a79826c2c1d;
+    stim[24] = 389'h17cf8d700f6dbd996ea2beb0b9f7d8c1f25cf3e0b8d0e0a962139fb857c02ad4f2f4165fa42dda0ac7dc8b51b18670be84;
+    stim[25] = 389'h1835400663401a6ae1294cea10f9833dc60f8f1ead30128689191109817390d38ccd6b6ddb58bc497114caac918d699036;
+    stim[26] = 389'h12bcfed311335fbd0a5adb00b5bb7a8585723152eef6c1992e04303f397997fdb034b05e96674c8ed6d2258a0dcef97eaf;
+    stim[27] = 389'h1ef88e7de8f932b3f79e776ec22c2c79e61fea9c12cfccd7c5e89aff113bccf3ee501b97381e288948f8af61075cfa364f;
+    stim[28] = 389'h18fdf051975bf34e3321eeddfbfcbd4c186f8c4f9299c71739e683298c4e3bd8eb81e9a719580b7a64521aa4f8dc86e6c8;
+    stim[29] = 389'h16feef5e80e75ce08ee754051bbe1655b4c90563b9d645c692c4f59f52776fd2925e8525696f169bd8466aa239ee4eacd7;
+    stim[30] = 389'h1ff8e7fc6f6528f16ddcb380bf3f1ed7dedd065cb9b672de11174b187ec488ee092c9920e3116d7a4dbdf97f52e4cc8d25;
+    stim[31] = 389'h1d5bd7de3d9a9120471247f0d3cf0e17eb8568524eadca6a0748db3f9b35062d512b37bac9e7bafc86d243627920c35e85;
+    stim[32] = 389'h18596f48c01289ae84d7d46570a03ff02c463784a0d8310a75498d2536d618aeba05cfb26900f90acbcf044a6da648f04f;
+    stim[33] = 389'h1a6e5139a35b3a5524bb1c6e0bad50402214606da3cfa7f42c5ef70841b0b857bf7d02949f674a5d9db86f8e901adfea7d;
+    stim[34] = 389'h1211ce4290cdb2eb01ccfefaf97b8ff4fb2452db4d6c822ea2f2ce8f8c8637a727641acf71eafe551033ee57963b8d37af;
+    stim[35] = 389'h13241cd09ceb7212ef5d28f2c204da93475ba481591351c67e8d3942bb22266796b754b6ecc035c997844ab0f481b8f1f5;
+    stim[36] = 389'h102879f1abeaf14635d8bcd337574d0d423ad34138dadba32fa9d15d2a9f70cc3bf17eb97761ff38c21f1bbffcb44fbc15;
+    stim[37] = 389'h11f75b0b06d3a3e4200fa8b6ca3e11b16e6ddaf335ebc5c1b3a78e8b9a66808676575e974f72cfadbb8a9513877549e894;
+    stim[38] = 389'h13dc3081d57e473a4b471aaf0bae8b4da3c9ed96eec033016557e7ffa2044d85e9e1a99ca435671d9eca43949233a38c02;
+    stim[39] = 389'h16b58169edee5308f5b348a664cff032b96e00339dda45012cc45869c6e4bd476f0c82320490fff68eea4ebec0435b2ef4;
+    stim[40] = 389'h1a2866307edaaeadef22278578f43687cac4f8eb46355372a0dfb33072b4c524fb0b9804126e42d39b7aeef641da25ec2b;
+    stim[41] = 389'h1a9db68d947c895475a7d73b8871be28b7c1d8da548bec626b6b8878414c0766fecd0f6ade72dcb6430732e1e0c375f77b;
+    stim[42] = 389'h163976098d85b37d7e37872cbf9b48c9e9b2600c39d67cc768a81816c2a30d788e0cad3e2bd5b4cf119295dadbb33030da;
+    stim[43] = 389'h132c82af4f1cfa9e2934fe5177585e53a7bb987e2f791e870846e82ecae8ea88bf1f4e9834070b8512219fb5ccac60cf0e;
+    stim[44] = 389'h13b8f76adb24a7a55f2fe3ae8998eee7341762305d496236e736f1d454e9b85f10749ab02c304b23e0c049d8116ec177ef;
+    stim[45] = 389'h1274fb9fb95b1fd9f7874b0d915b5c258a494837f28e495238e88914cc66fd56e72f06ceb1752eb6f23921a45d46dba990;
+    stim[46] = 389'h16a756589e1e3368897db533e945f7642043cbf981f0606835e3f6ba0a42c53060ea6a8c58f893325981152036f327daeb;
+    stim[47] = 389'h1be562880c64031e5627172ea17bc17b6481a829fb6eded5c06811009973cd27e947740c8dcfd3ecb61fc4f102288820e9;
+    stim[48] = 389'h1a7b996c9680ef1aa547de2fb20194d83493eb03f92c929f2f5e17cefa1954d80e0dff747eb8a1e51fac0d928ae24b7be0;
+    stim[49] = 389'h14c944d993fd390b04ee40c041c9979417ee4f23f8cb17bba17faa98abfc0cbb4990ef5b8b9beae7a99538b5cb211bf7ea;
+    stim[50] = 389'h17d3012e9f2e4418378c9501a9c8bd958c6b5f983faff03866e31633b7ffd5dee807eed795b338acc844baf09c9c2f48f1;
+    stim[51] = 389'h1319c20e572a8094628d0997e2d8b19d34fc063d02454ac9e510ca90efd064b46e1248ce00bf59e5743145f63dd1088f31;
+    stim[52] = 389'h1b3eb85382dffb315dbf690c4736d83e99baef1490b6afbf1de971c0b67718cb414ba69fe72e049f13ad9666cee4078816;
+    stim[53] = 389'h11be3a0aeaf27be436b59a0023a8071394eb513ad5d4769f4f0c1b6b0a7ee338ccacce3b3dc03243f8df5c8cb3cf546708;
+    stim[54] = 389'h1c8fd8ce67341f16d14e3ab4a270a34a22cd9186c7f853ab0be9596320988ea6b8206cb188f56503aa170167a02c548293;
+    stim[55] = 389'h18d50b99f5401fd443271dcd8aff763b0b54fd2fcc2ad16336aadc889338497baa3871cd6e4f959211aee9071fb50f579e;
+    stim[56] = 389'h18bbfdd38afb750f734f35133152c4b45bd640e700dbbb0598caa46ff2339f67ae8be81a2b2cb61bae8f69347e8f61d3b6;
+    stim[57] = 389'h13c998a2efcd4346d5010b1a87533beca507cb13a14699702a924f0b266f13302bf313b48a8e603e6ae8cf5cf6cdd28895;
+    stim[58] = 389'h126d9f0964a6735af1f2cd3a72e7372fa7546fb684761288dc8efcb7f3a1ca16adbeaab5fdcf7d1789ba22a4eac8c8e763;
+    stim[59] = 389'h1a19e059f49ba7dc84b7a3324d6c9b707fcf591c238073bb40b3f525139b3a6d7378836d56d72fc69caf4ce26490914205;
+    stim[60] = 389'h12ec52f87e284c7d8c68f77e9cc48ad16bf0d7a9f0cf04cda815fc6a55998a1a2f32d65e4ee907c51967e9af149db0e374;
+    stim[61] = 389'h118f846ba1db9dfbef1ca989007c7ddcf4be08a0143d5ca6b066f5bf71c5479c246b1009a0dd818ecb529bfda1fb61f1fc;
+    stim[62] = 389'h1b3f895b4ae76a6427361faad99f590ab3c0d736817be57851fdebcd63077e93eb1344d0e37dbf84f18c2dd76f9bcaddc4;
+    stim[63] = 389'h1ce5a3bb0d8bd084f17ec4858f60f3adc5d0b53c36b5e893e688fa09fcc5c3a6daddbd5b5a24f7269d2c03f9583592ed2b;
+    for (c = 0; c < N; c = c + 1) begin
+      #1 in_vec = stim[c];
+      #3 sample;
+      #1 clk = 1'b1;
+      #5 clk = 1'b0;
+    end
+    if ($value$plusargs("actual=%s", act_file)) begin
+      fd = $fopen(act_file, "w");
+      for (c = 0; c < N; c = c + 1) $fdisplay(fd, "%h", act[c]);
+      $fclose(fd);
+    end
+    if (!$test$plusargs("nocheck")) begin
+      expv[0] = 130'h200000000000000000000000000000000;
+      expv[1] = 130'h200000000000000000000000000000000;
+      expv[2] = 130'h200000000000000000000000000000000;
+      expv[3] = 130'h200000000000000000000000000000000;
+      expv[4] = 130'h000000000000000000000000000000000;
+      expv[5] = 130'h089d5bdea6c77f17d11defcedebc402bc;
+      expv[6] = 130'h10d7738ee6c77f17d11defcedebc402bc;
+      expv[7] = 130'h000000000000000000000000000000000;
+      expv[8] = 130'h000000000000000000000000000000000;
+      expv[9] = 130'h10d7738ee4893c2b52ec3141eee76133a;
+      expv[10] = 130'h000000000000000000000000000000000;
+      expv[11] = 130'h000000000000000000000000000000000;
+      expv[12] = 130'h000000000000000000000000000000000;
+      expv[13] = 130'h0de969894c633d1f0fe3c6cb49d93135e;
+      expv[14] = 130'h0792826221875b5a3cf0143285c794c3e;
+      expv[15] = 130'h079282622e00d85d9cf0143285c794c3e;
+      expv[16] = 130'h079282622e00d85d8a2de4b9c5c794c3e;
+      expv[17] = 130'h079282622e00d85d8a2de4b9ce519952c;
+      expv[18] = 130'h0e346b91675ca362b8b521b60e8e67f9c;
+      expv[19] = 130'h1f7cf5fd275ca362b8b521b60e8e67f9c;
+      expv[20] = 130'h1f7cf5fd272cf07798b521b60e8e67f9c;
+      expv[21] = 130'h08e7b4a83cea6216430b599efa3051972;
+      expv[22] = 130'h3f7cf5fd272cf077811d8ca2411d8ca24;
+      expv[23] = 130'h007fd8fa5c39531d239d7b3b5064ec774;
+      expv[24] = 130'h08e7b4a8360a0f87c688c4e4ca223e1b6;
+      expv[25] = 130'h011d8ca2411d8ca2439d7b3b5064ec774;
+      expv[26] = 130'h121a57b1609614a1fe7cf0e702147374a;
+      expv[27] = 130'h011d8ca2411d8ca241f9da13230420744;
+      expv[28] = 130'h1f2a0e67099ab3f60333ec45f964662be;
+      expv[29] = 130'h121a57b1661f853f6fd61d4ecf8e3d052;
+      expv[30] = 130'h1f35b4f01d4b6c096333ec45f964662be;
+      expv[31] = 130'h1f35b4f01d4b6c0979c8f02fb964662be;
+      expv[32] = 130'h1f35b4f01d4b6c0979c8f02fb22794934;
+      expv[33] = 130'h047ac3c87f5e9ddf59ea557e0e6b5d6a6;
+      expv[34] = 130'h18225b360291dd15a7f5ee16f42485614;
+      expv[35] = 130'h0835d0d7a1b8e8fa5fb8c70679c4c742a;
+      expv[36] = 130'h1f17db99a1b8e8fa5fb8c70679c4c742a;
+      expv[37] = 130'h1f17db99be6622cfffb8c70679c4c742a;
+      expv[38] = 130'h1f17db99be6622cfe438eeccd9c4c742a;
+      expv[39] = 130'h1f17db99be6622cfe438eeccdd847445e;
+      expv[40] = 130'h08a64798885ce4230306864b34be0909c;
+      expv[41] = 130'h28a64798885ce423085ce42314be0909c;
+      expv[42] = 130'h05f25923cf911b308d96dd0f501ba7b4a;
+      expv[43] = 130'h05f25923cf911b30970f3917b01ba7b4a;
+      expv[44] = 130'h05f25923cf911b30970f3917a75931652;
+      expv[45] = 130'h089f12ad9a515a68404a5ffa75dcd99ac;
+      expv[46] = 130'h10dc35b71a515a68404a5ffa75dcd99ac;
+      expv[47] = 130'h1e75414c3ff68cf746831a9cacef81cfa;
+      expv[48] = 130'h0dabb1885d6ceeee685e54e4eb7d11188;
+      expv[49] = 130'h10dc35b70ff9f53ecd490fb537dea4e94;
+      expv[50] = 130'h16e4edf771e714a6da59107d1b3438a38;
+      expv[51] = 130'h0407a0dfd1e714a6da59107d1b3438a38;
+      expv[52] = 130'h07898c859d30beb1e5912b99873378838;
+      expv[53] = 130'h0407a0dfce6ec5248ff628391b3438a38;
+      expv[54] = 130'h08f456c5aa51fe9afd159501d00d65300;
+      expv[55] = 130'h08f456c5a00e77e1dd159501d00d65300;
+      expv[56] = 130'h08f456c5a00e77e1d3723855700d65300;
+      expv[57] = 130'h190d9c25f121210d9d10d73955fcc8e16;
+      expv[58] = 130'h390d9c25f121210d9d10d73955fcc8e17;
+      expv[59] = 130'h1d1ac00456566cb8306b6ac4f49293f0c;
+      expv[60] = 130'h11f83bbd9f8c138d75af290ae7cbc2dfc;
+      expv[61] = 130'h11f83bbd8ab20380b5af290ae7cbc2dfc;
+      expv[62] = 130'h1d1ac00446eda9af1d87363989245b688;
+      expv[63] = 130'h012a1b34d4d001acc60ececcdaaa8752e;
+      mismatches = 0;
+      shown = 0;
+      for (c = 0; c < N; c = c + 1) begin
+        bad = 0;
+        for (b = 0; b < OW; b = b + 1)
+          if (expv[c][b] !== 1'bx && act[c][b] !== expv[c][b]) bad = 1;
+        if (bad) begin
+          mismatches = mismatches + 1;
+          if (shown < 10) begin
+            $display("MISMATCH cycle %0d: inputs=%h expected=%h got=%h", c, stim[c], expv[c], act[c]);
+            shown = shown + 1;
+          end
+        end
+      end
+      if (mismatches == 0) $display("PASS %0d/%0d cycles", N, N);
+      else $display("FAIL %0d/%0d cycles mismatched", mismatches, N);
+    end
+    $finish;
+  end
+endmodule

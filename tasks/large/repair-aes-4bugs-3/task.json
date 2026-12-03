@@ -1,0 +1,188 @@
+{
+  "task_id": "large/repair-aes-4bugs-3",
+  "suite": "large-repair",
+  "kind": "repair",
+  "difficulty": "unknown",
+  "top_module": "aes_core",
+  "interface": {
+    "clock": "clk",
+    "reset": {
+      "name": "reset_n",
+      "active_low": true
+    },
+    "inputs": [
+      {
+        "name": "reset_n",
+        "width": 1
+      },
+      {
+        "name": "encdec",
+        "width": 1
+      },
+      {
+        "name": "init",
+        "width": 1
+      },
+      {
+        "name": "next",
+        "width": 1
+      },
+      {
+        "name": "key",
+        "width": 256
+      },
+      {
+        "name": "keylen",
+        "width": 1
+      },
+      {
+        "name": "block",
+        "width": 128
+      }
+    ],
+    "outputs": [
+      {
+        "name": "ready",
+        "width": 1
+      },
+      {
+        "name": "result",
+        "width": 128
+      },
+      {
+        "name": "result_valid",
+        "width": 1
+      }
+    ]
+  },
+  "files": {
+    "agent": [
+      "spec.md",
+      "aes_core.v",
+      "aes_decipher_block.v",
+      "aes_encipher_block.v",
+      "aes_inv_sbox.v",
+      "aes_key_mem.v",
+      "aes_sbox.v",
+      "public_tb.v"
+    ],
+    "spec": "spec.md",
+    "editable": [
+      "aes_core.v",
+      "aes_decipher_block.v",
+      "aes_encipher_block.v",
+      "aes_inv_sbox.v",
+      "aes_key_mem.v",
+      "aes_sbox.v"
+    ],
+    "read_only": [],
+    "public": [
+      "public_tb.v"
+    ],
+    "hidden": [
+      "hidden_tb.v",
+      "reference_aes_core.v",
+      "reference_aes_decipher_block.v",
+      "reference_aes_encipher_block.v",
+      "reference_aes_inv_sbox.v",
+      "reference_aes_key_mem.v",
+      "reference_aes_sbox.v"
+    ],
+    "reference": {
+      "aes_core.v": "reference_aes_core.v",
+      "aes_decipher_block.v": "reference_aes_decipher_block.v",
+      "aes_encipher_block.v": "reference_aes_encipher_block.v",
+      "aes_inv_sbox.v": "reference_aes_inv_sbox.v",
+      "aes_key_mem.v": "reference_aes_key_mem.v",
+      "aes_sbox.v": "reference_aes_sbox.v"
+    }
+  },
+  "tools": [
+    "iverilog",
+    "vvp",
+    "yosys"
+  ],
+  "limits": {
+    "max_agent_steps": 150,
+    "wall_time_s": 5400,
+    "tool_timeout_s": 300
+  },
+  "grading": {
+    "verification": "sim_only",
+    "public_tb": {
+      "file": "public_tb.v",
+      "cycles": 64
+    },
+    "hidden_tb": {
+      "file": "hidden_tb.v",
+      "cycles": 5000,
+      "seed": 1606997649
+    },
+    "formal": {
+      "method": "yosys_sat_tempinduct",
+      "max_steps": 60,
+      "timeout_s": 120,
+      "accept_bounded": true
+    },
+    "reward": "1 if it compiles and public_tb and hidden_tb print PASS; else 0 (sim_only: the formal check times out on this design)",
+    "command": "python3 taskgen/harness/grade.py <task dir> <submission dir>"
+  },
+  "source_task_id": "large-repair/aes/4bugs-3",
+  "provenance": {
+    "source": "sources/secworks-aes",
+    "upstream": "https://github.com/secworks/aes",
+    "commit": "80dc471",
+    "license": "BSD-2-Clause",
+    "license_file": "sources/secworks-aes/LICENSE",
+    "design": "aes",
+    "design_lines": 2441,
+    "design_files": 6,
+    "generator": "convert_large_repair.py: bugs proposed by Claude (sonnet), each validated alone against the hidden testbench; spec written by Claude from the reference",
+    "n_bugs": 4,
+    "bugs": [
+      {
+        "id": "aes-b09",
+        "file": "aes_key_mem.v",
+        "search": "                        k3 = w3 ^ w2 ^ w1 ^ w0 ^ tw;",
+        "replace": "                        k3 = w3 ^ w2 ^ w1 ^ w0 ^ trw;",
+        "description": "The last word of odd AES-256 round keys uses the rotated and rcon-mixed word instead of the plain substituted word.",
+        "symptom": "Results that use odd AES-256 round keys are wrong in the corresponding low word."
+      },
+      {
+        "id": "aes-b12",
+        "file": "aes_core.v",
+        "search": "          muxed_ready     = dec_ready;",
+        "replace": "          muxed_ready     = enc_ready;",
+        "description": "In decipher mode the core monitors the encipher block's ready signal.",
+        "symptom": "ready and result_valid assert prematurely during decryption operations."
+      },
+      {
+        "id": "aes-b01",
+        "file": "aes_encipher_block.v",
+        "search": "      mb3 = gm3(b0) ^ b1      ^ b2      ^ gm2(b3);",
+        "replace": "      mb3 = gm2(b0) ^ b1      ^ b2      ^ gm3(b3);",
+        "description": "The gm2 and gm3 factors are swapped between b0 and b3 in the last MixColumns output byte.",
+        "symptom": "Encryption results are wrong in the low byte of each column after the first main round."
+      },
+      {
+        "id": "aes-b07",
+        "file": "aes_decipher_block.v",
+        "search": "          if (block_w2_we)\n            block_w2_reg <= block_new[063 : 032];",
+        "replace": "          if (block_w2_we)\n            block_w2_reg <= block_new[095 : 064];",
+        "description": "The third decipher state word register loads the second word's slice of block_new.",
+        "symptom": "Decryption result bits 63:32 are wrong after any full-block update."
+      }
+    ],
+    "hidden_mismatched_cycles": {
+      "combined": 4432,
+      "aes-b09": 3799,
+      "aes-b12": 1765,
+      "aes-b01": 2782,
+      "aes-b07": 2243
+    },
+    "public_cycles": 64,
+    "public_mismatched_outputs": [
+      "result"
+    ]
+  }
+}

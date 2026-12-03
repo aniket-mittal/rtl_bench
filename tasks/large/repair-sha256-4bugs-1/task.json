@@ -1,0 +1,169 @@
+{
+  "task_id": "large/repair-sha256-4bugs-1",
+  "suite": "large-repair",
+  "kind": "repair",
+  "difficulty": "unknown",
+  "top_module": "sha256_core",
+  "interface": {
+    "clock": "clk",
+    "reset": {
+      "name": "reset_n",
+      "active_low": true
+    },
+    "inputs": [
+      {
+        "name": "reset_n",
+        "width": 1
+      },
+      {
+        "name": "init",
+        "width": 1
+      },
+      {
+        "name": "next",
+        "width": 1
+      },
+      {
+        "name": "mode",
+        "width": 1
+      },
+      {
+        "name": "block",
+        "width": 512
+      }
+    ],
+    "outputs": [
+      {
+        "name": "ready",
+        "width": 1
+      },
+      {
+        "name": "digest",
+        "width": 256
+      },
+      {
+        "name": "digest_valid",
+        "width": 1
+      }
+    ]
+  },
+  "files": {
+    "agent": [
+      "spec.md",
+      "sha256_core.v",
+      "sha256_k_constants.v",
+      "sha256_w_mem.v",
+      "public_tb.v"
+    ],
+    "spec": "spec.md",
+    "editable": [
+      "sha256_core.v",
+      "sha256_k_constants.v",
+      "sha256_w_mem.v"
+    ],
+    "read_only": [],
+    "public": [
+      "public_tb.v"
+    ],
+    "hidden": [
+      "hidden_tb.v",
+      "reference_sha256_core.v",
+      "reference_sha256_k_constants.v",
+      "reference_sha256_w_mem.v"
+    ],
+    "reference": {
+      "sha256_core.v": "reference_sha256_core.v",
+      "sha256_k_constants.v": "reference_sha256_k_constants.v",
+      "sha256_w_mem.v": "reference_sha256_w_mem.v"
+    }
+  },
+  "tools": [
+    "iverilog",
+    "vvp",
+    "yosys"
+  ],
+  "limits": {
+    "max_agent_steps": 150,
+    "wall_time_s": 5400,
+    "tool_timeout_s": 300
+  },
+  "grading": {
+    "verification": "formal",
+    "public_tb": {
+      "file": "public_tb.v",
+      "cycles": 256
+    },
+    "hidden_tb": {
+      "file": "hidden_tb.v",
+      "cycles": 5000,
+      "seed": 1267338308
+    },
+    "formal": {
+      "method": "yosys_sat_tempinduct",
+      "max_steps": 60,
+      "timeout_s": 120,
+      "accept_bounded": true
+    },
+    "reward": "1 if it compiles, public_tb and hidden_tb print PASS, and Yosys proves it equivalent to the reference (bounded counts when accept_bounded); else 0",
+    "command": "python3 taskgen/harness/grade.py <task dir> <submission dir>"
+  },
+  "source_task_id": "large-repair/sha256/4bugs-1",
+  "provenance": {
+    "source": "sources/secworks-sha256",
+    "upstream": "https://github.com/secworks/sha256",
+    "commit": "837c5cc",
+    "license": "BSD-2-Clause",
+    "license_file": "sources/secworks-sha256/LICENSE",
+    "design": "sha256",
+    "design_lines": 929,
+    "design_files": 3,
+    "generator": "convert_large_repair.py: bugs proposed by Claude (sonnet), each validated alone against the hidden testbench; spec written by Claude from the reference",
+    "n_bugs": 4,
+    "bugs": [
+      {
+        "id": "sha256-b15",
+        "file": "sha256_w_mem.v",
+        "search": "          w_mem11_new = w_mem[12];",
+        "replace": "          w_mem11_new = w_mem[11];",
+        "description": "Window entry 11 holds its own value during a shift instead of taking entry 12.",
+        "symptom": "Later schedule words are wrong and so is the final digest."
+      },
+      {
+        "id": "sha256-b03",
+        "file": "sha256_core.v",
+        "search": "      maj = (a_reg & b_reg) ^ (a_reg & c_reg) ^ (b_reg & c_reg);",
+        "replace": "      maj = (a_reg & b_reg) ^ (a_reg & c_reg) ^ (b_reg & d_reg);",
+        "description": "The majority function uses d in place of c in its last term.",
+        "symptom": "Digest values are wrong after any hashed block."
+      },
+      {
+        "id": "sha256-b16",
+        "file": "sha256_k_constants.v",
+        "search": "        37: tmp_K = 32'h766a0abb;",
+        "replace": "        37: tmp_K = 32'h766a0abd;",
+        "description": "The round constant for round 37 has a wrong value.",
+        "symptom": "Every completed block produces a wrong digest."
+      },
+      {
+        "id": "sha256-b08",
+        "file": "sha256_core.v",
+        "search": "                state_init       = 1;\n                digest_valid_new = 0;\n                digest_valid_we  = 1;",
+        "replace": "                state_init       = 1;\n                digest_valid_new = 0;\n                digest_valid_we  = 0;",
+        "description": "Starting a block with next does not clear digest_valid.",
+        "symptom": "digest_valid stays high while a follow-on block is being processed."
+      }
+    ],
+    "hidden_mismatched_cycles": {
+      "combined": 1222,
+      "sha256-b15": 457,
+      "sha256-b03": 457,
+      "sha256-b16": 457,
+      "sha256-b08": 1168
+    },
+    "public_cycles": 256,
+    "public_mismatched_outputs": [
+      "digest",
+      "digest_valid"
+    ]
+  }
+}

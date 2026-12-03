@@ -1,0 +1,422 @@
+{
+  "task_id": "large/repair-cv32e40p-4bugs-1",
+  "suite": "large-repair",
+  "kind": "repair",
+  "difficulty": "unknown",
+  "top_module": "cv32e40p_core",
+  "interface": {
+    "clock": "clk_i",
+    "reset": {
+      "name": "rst_ni",
+      "active_low": true
+    },
+    "inputs": [
+      {
+        "name": "rst_ni",
+        "width": 1
+      },
+      {
+        "name": "pulp_clock_en_i",
+        "width": 1
+      },
+      {
+        "name": "scan_cg_en_i",
+        "width": 1
+      },
+      {
+        "name": "boot_addr_i",
+        "width": 32
+      },
+      {
+        "name": "mtvec_addr_i",
+        "width": 32
+      },
+      {
+        "name": "dm_halt_addr_i",
+        "width": 32
+      },
+      {
+        "name": "hart_id_i",
+        "width": 32
+      },
+      {
+        "name": "dm_exception_addr_i",
+        "width": 32
+      },
+      {
+        "name": "instr_gnt_i",
+        "width": 1
+      },
+      {
+        "name": "instr_rvalid_i",
+        "width": 1
+      },
+      {
+        "name": "instr_rdata_i",
+        "width": 32
+      },
+      {
+        "name": "data_gnt_i",
+        "width": 1
+      },
+      {
+        "name": "data_rvalid_i",
+        "width": 1
+      },
+      {
+        "name": "data_rdata_i",
+        "width": 32
+      },
+      {
+        "name": "apu_gnt_i",
+        "width": 1
+      },
+      {
+        "name": "apu_rvalid_i",
+        "width": 1
+      },
+      {
+        "name": "apu_result_i",
+        "width": 32
+      },
+      {
+        "name": "apu_flags_i",
+        "width": 5
+      },
+      {
+        "name": "irq_i",
+        "width": 32
+      },
+      {
+        "name": "debug_req_i",
+        "width": 1
+      },
+      {
+        "name": "fetch_enable_i",
+        "width": 1
+      }
+    ],
+    "outputs": [
+      {
+        "name": "instr_req_o",
+        "width": 1
+      },
+      {
+        "name": "instr_addr_o",
+        "width": 32
+      },
+      {
+        "name": "data_req_o",
+        "width": 1
+      },
+      {
+        "name": "data_we_o",
+        "width": 1
+      },
+      {
+        "name": "data_be_o",
+        "width": 4
+      },
+      {
+        "name": "data_addr_o",
+        "width": 32
+      },
+      {
+        "name": "data_wdata_o",
+        "width": 32
+      },
+      {
+        "name": "apu_busy_o",
+        "width": 1
+      },
+      {
+        "name": "apu_req_o",
+        "width": 1
+      },
+      {
+        "name": "apu_operands_o",
+        "width": 96
+      },
+      {
+        "name": "apu_op_o",
+        "width": 6
+      },
+      {
+        "name": "apu_flags_o",
+        "width": 15
+      },
+      {
+        "name": "irq_ack_o",
+        "width": 1
+      },
+      {
+        "name": "irq_id_o",
+        "width": 5
+      },
+      {
+        "name": "debug_havereset_o",
+        "width": 1
+      },
+      {
+        "name": "debug_running_o",
+        "width": 1
+      },
+      {
+        "name": "debug_halted_o",
+        "width": 1
+      },
+      {
+        "name": "core_sleep_o",
+        "width": 1
+      }
+    ]
+  },
+  "files": {
+    "agent": [
+      "spec.md",
+      "cv32e40p_aligner.v",
+      "cv32e40p_alu.v",
+      "cv32e40p_alu_div.v",
+      "cv32e40p_apu_disp.v",
+      "cv32e40p_clock_gate.v",
+      "cv32e40p_compressed_decoder.v",
+      "cv32e40p_controller.v",
+      "cv32e40p_core.v",
+      "cv32e40p_cs_registers.v",
+      "cv32e40p_decoder.v",
+      "cv32e40p_ex_stage.v",
+      "cv32e40p_ff_one.v",
+      "cv32e40p_fifo.v",
+      "cv32e40p_hwloop_regs.v",
+      "cv32e40p_id_stage.v",
+      "cv32e40p_if_stage.v",
+      "cv32e40p_int_controller.v",
+      "cv32e40p_load_store_unit.v",
+      "cv32e40p_mult.v",
+      "cv32e40p_obi_interface.v",
+      "cv32e40p_popcnt.v",
+      "cv32e40p_prefetch_buffer.v",
+      "cv32e40p_prefetch_controller.v",
+      "cv32e40p_register_file.v",
+      "cv32e40p_sleep_unit.v",
+      "public_tb.v"
+    ],
+    "spec": "spec.md",
+    "editable": [
+      "cv32e40p_aligner.v",
+      "cv32e40p_alu.v",
+      "cv32e40p_alu_div.v",
+      "cv32e40p_apu_disp.v",
+      "cv32e40p_clock_gate.v",
+      "cv32e40p_compressed_decoder.v",
+      "cv32e40p_controller.v",
+      "cv32e40p_core.v",
+      "cv32e40p_cs_registers.v",
+      "cv32e40p_decoder.v",
+      "cv32e40p_ex_stage.v",
+      "cv32e40p_ff_one.v",
+      "cv32e40p_fifo.v",
+      "cv32e40p_hwloop_regs.v",
+      "cv32e40p_id_stage.v",
+      "cv32e40p_if_stage.v",
+      "cv32e40p_int_controller.v",
+      "cv32e40p_load_store_unit.v",
+      "cv32e40p_mult.v",
+      "cv32e40p_obi_interface.v",
+      "cv32e40p_popcnt.v",
+      "cv32e40p_prefetch_buffer.v",
+      "cv32e40p_prefetch_controller.v",
+      "cv32e40p_register_file.v",
+      "cv32e40p_sleep_unit.v"
+    ],
+    "read_only": [],
+    "public": [
+      "public_tb.v"
+    ],
+    "hidden": [
+      "hidden_tb.v",
+      "reference_cv32e40p_aligner.v",
+      "reference_cv32e40p_alu.v",
+      "reference_cv32e40p_alu_div.v",
+      "reference_cv32e40p_apu_disp.v",
+      "reference_cv32e40p_clock_gate.v",
+      "reference_cv32e40p_compressed_decoder.v",
+      "reference_cv32e40p_controller.v",
+      "reference_cv32e40p_core.v",
+      "reference_cv32e40p_cs_registers.v",
+      "reference_cv32e40p_decoder.v",
+      "reference_cv32e40p_ex_stage.v",
+      "reference_cv32e40p_ff_one.v",
+      "reference_cv32e40p_fifo.v",
+      "reference_cv32e40p_hwloop_regs.v",
+      "reference_cv32e40p_id_stage.v",
+      "reference_cv32e40p_if_stage.v",
+      "reference_cv32e40p_int_controller.v",
+      "reference_cv32e40p_load_store_unit.v",
+      "reference_cv32e40p_mult.v",
+      "reference_cv32e40p_obi_interface.v",
+      "reference_cv32e40p_popcnt.v",
+      "reference_cv32e40p_prefetch_buffer.v",
+      "reference_cv32e40p_prefetch_controller.v",
+      "reference_cv32e40p_register_file.v",
+      "reference_cv32e40p_sleep_unit.v"
+    ],
+    "reference": {
+      "cv32e40p_aligner.v": "reference_cv32e40p_aligner.v",
+      "cv32e40p_alu.v": "reference_cv32e40p_alu.v",
+      "cv32e40p_alu_div.v": "reference_cv32e40p_alu_div.v",
+      "cv32e40p_apu_disp.v": "reference_cv32e40p_apu_disp.v",
+      "cv32e40p_clock_gate.v": "reference_cv32e40p_clock_gate.v",
+      "cv32e40p_compressed_decoder.v": "reference_cv32e40p_compressed_decoder.v",
+      "cv32e40p_controller.v": "reference_cv32e40p_controller.v",
+      "cv32e40p_core.v": "reference_cv32e40p_core.v",
+      "cv32e40p_cs_registers.v": "reference_cv32e40p_cs_registers.v",
+      "cv32e40p_decoder.v": "reference_cv32e40p_decoder.v",
+      "cv32e40p_ex_stage.v": "reference_cv32e40p_ex_stage.v",
+      "cv32e40p_ff_one.v": "reference_cv32e40p_ff_one.v",
+      "cv32e40p_fifo.v": "reference_cv32e40p_fifo.v",
+      "cv32e40p_hwloop_regs.v": "reference_cv32e40p_hwloop_regs.v",
+      "cv32e40p_id_stage.v": "reference_cv32e40p_id_stage.v",
+      "cv32e40p_if_stage.v": "reference_cv32e40p_if_stage.v",
+      "cv32e40p_int_controller.v": "reference_cv32e40p_int_controller.v",
+      "cv32e40p_load_store_unit.v": "reference_cv32e40p_load_store_unit.v",
+      "cv32e40p_mult.v": "reference_cv32e40p_mult.v",
+      "cv32e40p_obi_interface.v": "reference_cv32e40p_obi_interface.v",
+      "cv32e40p_popcnt.v": "reference_cv32e40p_popcnt.v",
+      "cv32e40p_prefetch_buffer.v": "reference_cv32e40p_prefetch_buffer.v",
+      "cv32e40p_prefetch_controller.v": "reference_cv32e40p_prefetch_controller.v",
+      "cv32e40p_register_file.v": "reference_cv32e40p_register_file.v",
+      "cv32e40p_sleep_unit.v": "reference_cv32e40p_sleep_unit.v"
+    }
+  },
+  "tools": [
+    "iverilog",
+    "vvp",
+    "yosys"
+  ],
+  "limits": {
+    "max_agent_steps": 150,
+    "wall_time_s": 5400,
+    "tool_timeout_s": 300
+  },
+  "grading": {
+    "verification": "sim_only",
+    "public_tb": {
+      "file": "public_tb.v",
+      "cycles": 64
+    },
+    "hidden_tb": {
+      "file": "hidden_tb.v",
+      "cycles": 5000,
+      "seed": 3605368591
+    },
+    "formal": {
+      "method": "yosys_sat_tempinduct",
+      "max_steps": 60,
+      "timeout_s": 120,
+      "accept_bounded": true
+    },
+    "reward": "1 if it compiles and public_tb and hidden_tb print PASS; else 0 (sim_only: the formal check times out on this design)",
+    "command": "python3 taskgen/harness/grade.py <task dir> <submission dir>"
+  },
+  "source_task_id": "large-repair/cv32e40p/4bugs-1",
+  "provenance": {
+    "source": "https://github.com/openhwgroup/cv32e40p (bare clone ~/.cache/rtl_bench_repos/openhwgroup__cv32e40p)",
+    "upstream": "https://github.com/openhwgroup/cv32e40p",
+    "commit": "b353438ff469c030c89f6804f3b24a2852880e8b",
+    "license": "SHL-0.51",
+    "license_file": "LICENSE",
+    "sv2v": {
+      "version": "0.0.13",
+      "defines": [
+        "SYNTHESIS"
+      ],
+      "note": "SystemVerilog converted to Verilog-2005 by sv2v (one file per module); the task files are the converted text"
+    },
+    "upstream_files": [
+      "rtl/include/cv32e40p_apu_core_pkg.sv",
+      "rtl/include/cv32e40p_fpu_pkg.sv",
+      "rtl/include/cv32e40p_pkg.sv",
+      "rtl/cv32e40p_if_stage.sv",
+      "rtl/cv32e40p_cs_registers.sv",
+      "rtl/cv32e40p_register_file_ff.sv",
+      "rtl/cv32e40p_load_store_unit.sv",
+      "rtl/cv32e40p_id_stage.sv",
+      "rtl/cv32e40p_aligner.sv",
+      "rtl/cv32e40p_decoder.sv",
+      "rtl/cv32e40p_compressed_decoder.sv",
+      "rtl/cv32e40p_fifo.sv",
+      "rtl/cv32e40p_prefetch_buffer.sv",
+      "rtl/cv32e40p_hwloop_regs.sv",
+      "rtl/cv32e40p_mult.sv",
+      "rtl/cv32e40p_int_controller.sv",
+      "rtl/cv32e40p_ex_stage.sv",
+      "rtl/cv32e40p_alu_div.sv",
+      "rtl/cv32e40p_alu.sv",
+      "rtl/cv32e40p_ff_one.sv",
+      "rtl/cv32e40p_popcnt.sv",
+      "rtl/cv32e40p_apu_disp.sv",
+      "rtl/cv32e40p_controller.sv",
+      "rtl/cv32e40p_obi_interface.sv",
+      "rtl/cv32e40p_prefetch_controller.sv",
+      "rtl/cv32e40p_sleep_unit.sv",
+      "rtl/cv32e40p_core.sv",
+      "bhv/cv32e40p_sim_clock_gate.sv"
+    ],
+    "design": "cv32e40p",
+    "design_lines": 10340,
+    "design_files": 25,
+    "generator": "convert_large_repair.py: bugs proposed by Claude (sonnet), each validated alone against the hidden testbench; spec written by Claude from the reference",
+    "n_bugs": 4,
+    "bugs": [
+      {
+        "id": "cv32e40p-b21",
+        "file": "cv32e40p_fifo.v",
+        "search": "\t\t\tmem_n[write_pointer_q * DATA_WIDTH+:DATA_WIDTH] = data_i;",
+        "replace": "\t\t\tmem_n[read_pointer_q * DATA_WIDTH+:DATA_WIDTH] = data_i;",
+        "description": "Pushed data is stored at the read pointer instead of the write pointer.",
+        "symptom": "When more than one word is buffered, the oldest instruction word is overwritten and a stale entry is later fetched, corrupting execution."
+      },
+      {
+        "id": "cv32e40p-b07",
+        "file": "cv32e40p_id_stage.v",
+        "search": "\tassign imm_sb_type = {{19 {instr[31]}}, instr[31], instr[7], instr[30:25], instr[11:8], 1'b0};",
+        "replace": "\tassign imm_sb_type = {{19 {instr[31]}}, instr[31], instr[8], instr[30:25], instr[11:8], 1'b0};",
+        "description": "The B-type immediate takes bit 11 of the branch offset from instr[8] instead of instr[7].",
+        "symptom": "Taken conditional branches whose instr[7] and instr[8] differ fetch from a target off by 2 KiB on instr_addr_o."
+      },
+      {
+        "id": "cv32e40p-b22",
+        "file": "cv32e40p_prefetch_buffer.v",
+        "search": "\tassign fetch_rdata_o = (fifo_empty ? resp_rdata : fifo_rdata);",
+        "replace": "\tassign fetch_rdata_o = (fifo_empty || resp_valid ? resp_rdata : fifo_rdata);",
+        "description": "An incoming bus response bypasses the FIFO even when older words are still queued, giving the newest data priority over the oldest.",
+        "symptom": "Instructions are delivered out of order whenever a response arrives while the FIFO is non-empty, so the core's bus accesses and fetch addresses diverge."
+      },
+      {
+        "id": "cv32e40p-b05",
+        "file": "cv32e40p_decoder.v",
+        "search": "\t\t\t\t\t3'b001, 3'b101: data_type_o = 2'b01;",
+        "replace": "\t\t\t\t\t3'b001, 3'b101: data_type_o = 2'b10;",
+        "description": "Halfword loads (LH and LHU) are decoded with the byte data type.",
+        "symptom": "Halfword loads assert a single-byte data_be_o and return byte-extended values into the register file."
+      }
+    ],
+    "hidden_mismatched_cycles": {
+      "combined": 2641,
+      "cv32e40p-b21": 2006,
+      "cv32e40p-b07": 285,
+      "cv32e40p-b22": 2184,
+      "cv32e40p-b05": 71
+    },
+    "public_cycles": 64,
+    "public_mismatched_outputs": [
+      "instr_req_o",
+      "instr_addr_o",
+      "data_req_o",
+      "data_we_o",
+      "data_be_o",
+      "data_addr_o"
+    ]
+  }
+}

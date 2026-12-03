@@ -1,0 +1,472 @@
+{
+  "task_id": "large/repair-mor1kx-2bugs-1",
+  "suite": "large-repair",
+  "kind": "repair",
+  "difficulty": "unknown",
+  "top_module": "mor1kx",
+  "interface": {
+    "clock": "clk",
+    "reset": {
+      "name": "rst",
+      "active_low": false
+    },
+    "inputs": [
+      {
+        "name": "rst",
+        "width": 1
+      },
+      {
+        "name": "iwbm_err_i",
+        "width": 1
+      },
+      {
+        "name": "iwbm_ack_i",
+        "width": 1
+      },
+      {
+        "name": "iwbm_dat_i",
+        "width": 32
+      },
+      {
+        "name": "iwbm_rty_i",
+        "width": 1
+      },
+      {
+        "name": "dwbm_err_i",
+        "width": 1
+      },
+      {
+        "name": "dwbm_ack_i",
+        "width": 1
+      },
+      {
+        "name": "dwbm_dat_i",
+        "width": 32
+      },
+      {
+        "name": "dwbm_rty_i",
+        "width": 1
+      },
+      {
+        "name": "irq_i",
+        "width": 32
+      },
+      {
+        "name": "du_addr_i",
+        "width": 16
+      },
+      {
+        "name": "du_stb_i",
+        "width": 1
+      },
+      {
+        "name": "du_dat_i",
+        "width": 32
+      },
+      {
+        "name": "du_we_i",
+        "width": 1
+      },
+      {
+        "name": "du_stall_i",
+        "width": 1
+      },
+      {
+        "name": "multicore_coreid_i",
+        "width": 32
+      },
+      {
+        "name": "multicore_numcores_i",
+        "width": 32
+      },
+      {
+        "name": "snoop_adr_i",
+        "width": 32
+      },
+      {
+        "name": "snoop_en_i",
+        "width": 1
+      }
+    ],
+    "outputs": [
+      {
+        "name": "iwbm_adr_o",
+        "width": 32
+      },
+      {
+        "name": "iwbm_stb_o",
+        "width": 1
+      },
+      {
+        "name": "iwbm_cyc_o",
+        "width": 1
+      },
+      {
+        "name": "iwbm_sel_o",
+        "width": 4
+      },
+      {
+        "name": "iwbm_we_o",
+        "width": 1
+      },
+      {
+        "name": "iwbm_cti_o",
+        "width": 3
+      },
+      {
+        "name": "iwbm_bte_o",
+        "width": 2
+      },
+      {
+        "name": "iwbm_dat_o",
+        "width": 32
+      },
+      {
+        "name": "dwbm_adr_o",
+        "width": 32
+      },
+      {
+        "name": "dwbm_stb_o",
+        "width": 1
+      },
+      {
+        "name": "dwbm_cyc_o",
+        "width": 1
+      },
+      {
+        "name": "dwbm_sel_o",
+        "width": 4
+      },
+      {
+        "name": "dwbm_we_o",
+        "width": 1
+      },
+      {
+        "name": "dwbm_cti_o",
+        "width": 3
+      },
+      {
+        "name": "dwbm_bte_o",
+        "width": 2
+      },
+      {
+        "name": "dwbm_dat_o",
+        "width": 32
+      },
+      {
+        "name": "du_dat_o",
+        "width": 32
+      },
+      {
+        "name": "du_ack_o",
+        "width": 1
+      },
+      {
+        "name": "du_stall_o",
+        "width": 1
+      },
+      {
+        "name": "traceport_exec_valid_o",
+        "width": 1
+      },
+      {
+        "name": "traceport_exec_pc_o",
+        "width": 32
+      },
+      {
+        "name": "traceport_exec_jb_o",
+        "width": 1
+      },
+      {
+        "name": "traceport_exec_jal_o",
+        "width": 1
+      },
+      {
+        "name": "traceport_exec_jr_o",
+        "width": 1
+      },
+      {
+        "name": "traceport_exec_jbtarget_o",
+        "width": 32
+      },
+      {
+        "name": "traceport_exec_insn_o",
+        "width": 32
+      },
+      {
+        "name": "traceport_exec_wbdata_o",
+        "width": 32
+      },
+      {
+        "name": "traceport_exec_wbreg_o",
+        "width": 5
+      },
+      {
+        "name": "traceport_exec_wben_o",
+        "width": 1
+      }
+    ]
+  },
+  "files": {
+    "agent": [
+      "spec.md",
+      "mor1kx-defines.vh",
+      "mor1kx-sprs.vh",
+      "mor1kx.v",
+      "mor1kx_branch_prediction.v",
+      "mor1kx_branch_predictor_gshare.v",
+      "mor1kx_branch_predictor_saturation_counter.v",
+      "mor1kx_branch_predictor_simple.v",
+      "mor1kx_bus_if_wb32.v",
+      "mor1kx_cache_lru.v",
+      "mor1kx_cfgrs.v",
+      "mor1kx_cpu.v",
+      "mor1kx_cpu_cappuccino.v",
+      "mor1kx_cpu_espresso.v",
+      "mor1kx_cpu_prontoespresso.v",
+      "mor1kx_ctrl_cappuccino.v",
+      "mor1kx_ctrl_espresso.v",
+      "mor1kx_ctrl_prontoespresso.v",
+      "mor1kx_dcache.v",
+      "mor1kx_decode.v",
+      "mor1kx_decode_execute_cappuccino.v",
+      "mor1kx_dmmu.v",
+      "mor1kx_execute_alu.v",
+      "mor1kx_execute_ctrl_cappuccino.v",
+      "mor1kx_fetch_cappuccino.v",
+      "mor1kx_fetch_espresso.v",
+      "mor1kx_fetch_prontoespresso.v",
+      "mor1kx_fetch_tcm_prontoespresso.v",
+      "mor1kx_icache.v",
+      "mor1kx_immu.v",
+      "mor1kx_lsu_cappuccino.v",
+      "mor1kx_lsu_espresso.v",
+      "mor1kx_pcu.v",
+      "mor1kx_pic.v",
+      "mor1kx_rf_cappuccino.v",
+      "mor1kx_rf_espresso.v",
+      "mor1kx_simple_dpram_sclk.v",
+      "mor1kx_store_buffer.v",
+      "mor1kx_ticktimer.v",
+      "mor1kx_true_dpram_sclk.v",
+      "mor1kx_utils.vh",
+      "mor1kx_wb_mux_cappuccino.v",
+      "mor1kx_wb_mux_espresso.v",
+      "public_tb.v"
+    ],
+    "spec": "spec.md",
+    "editable": [
+      "mor1kx-defines.vh",
+      "mor1kx-sprs.vh",
+      "mor1kx.v",
+      "mor1kx_branch_prediction.v",
+      "mor1kx_branch_predictor_gshare.v",
+      "mor1kx_branch_predictor_saturation_counter.v",
+      "mor1kx_branch_predictor_simple.v",
+      "mor1kx_bus_if_wb32.v",
+      "mor1kx_cache_lru.v",
+      "mor1kx_cfgrs.v",
+      "mor1kx_cpu.v",
+      "mor1kx_cpu_cappuccino.v",
+      "mor1kx_cpu_espresso.v",
+      "mor1kx_cpu_prontoespresso.v",
+      "mor1kx_ctrl_cappuccino.v",
+      "mor1kx_ctrl_espresso.v",
+      "mor1kx_ctrl_prontoespresso.v",
+      "mor1kx_dcache.v",
+      "mor1kx_decode.v",
+      "mor1kx_decode_execute_cappuccino.v",
+      "mor1kx_dmmu.v",
+      "mor1kx_execute_alu.v",
+      "mor1kx_execute_ctrl_cappuccino.v",
+      "mor1kx_fetch_cappuccino.v",
+      "mor1kx_fetch_espresso.v",
+      "mor1kx_fetch_prontoespresso.v",
+      "mor1kx_fetch_tcm_prontoespresso.v",
+      "mor1kx_icache.v",
+      "mor1kx_immu.v",
+      "mor1kx_lsu_cappuccino.v",
+      "mor1kx_lsu_espresso.v",
+      "mor1kx_pcu.v",
+      "mor1kx_pic.v",
+      "mor1kx_rf_cappuccino.v",
+      "mor1kx_rf_espresso.v",
+      "mor1kx_simple_dpram_sclk.v",
+      "mor1kx_store_buffer.v",
+      "mor1kx_ticktimer.v",
+      "mor1kx_true_dpram_sclk.v",
+      "mor1kx_utils.vh",
+      "mor1kx_wb_mux_cappuccino.v",
+      "mor1kx_wb_mux_espresso.v"
+    ],
+    "read_only": [],
+    "public": [
+      "public_tb.v"
+    ],
+    "hidden": [
+      "hidden_tb.v",
+      "reference_mor1kx-defines.vh",
+      "reference_mor1kx-sprs.vh",
+      "reference_mor1kx.v",
+      "reference_mor1kx_branch_prediction.v",
+      "reference_mor1kx_branch_predictor_gshare.v",
+      "reference_mor1kx_branch_predictor_saturation_counter.v",
+      "reference_mor1kx_branch_predictor_simple.v",
+      "reference_mor1kx_bus_if_wb32.v",
+      "reference_mor1kx_cache_lru.v",
+      "reference_mor1kx_cfgrs.v",
+      "reference_mor1kx_cpu.v",
+      "reference_mor1kx_cpu_cappuccino.v",
+      "reference_mor1kx_cpu_espresso.v",
+      "reference_mor1kx_cpu_prontoespresso.v",
+      "reference_mor1kx_ctrl_cappuccino.v",
+      "reference_mor1kx_ctrl_espresso.v",
+      "reference_mor1kx_ctrl_prontoespresso.v",
+      "reference_mor1kx_dcache.v",
+      "reference_mor1kx_decode.v",
+      "reference_mor1kx_decode_execute_cappuccino.v",
+      "reference_mor1kx_dmmu.v",
+      "reference_mor1kx_execute_alu.v",
+      "reference_mor1kx_execute_ctrl_cappuccino.v",
+      "reference_mor1kx_fetch_cappuccino.v",
+      "reference_mor1kx_fetch_espresso.v",
+      "reference_mor1kx_fetch_prontoespresso.v",
+      "reference_mor1kx_fetch_tcm_prontoespresso.v",
+      "reference_mor1kx_icache.v",
+      "reference_mor1kx_immu.v",
+      "reference_mor1kx_lsu_cappuccino.v",
+      "reference_mor1kx_lsu_espresso.v",
+      "reference_mor1kx_pcu.v",
+      "reference_mor1kx_pic.v",
+      "reference_mor1kx_rf_cappuccino.v",
+      "reference_mor1kx_rf_espresso.v",
+      "reference_mor1kx_simple_dpram_sclk.v",
+      "reference_mor1kx_store_buffer.v",
+      "reference_mor1kx_ticktimer.v",
+      "reference_mor1kx_true_dpram_sclk.v",
+      "reference_mor1kx_utils.vh",
+      "reference_mor1kx_wb_mux_cappuccino.v",
+      "reference_mor1kx_wb_mux_espresso.v"
+    ],
+    "reference": {
+      "mor1kx-defines.vh": "reference_mor1kx-defines.vh",
+      "mor1kx-sprs.vh": "reference_mor1kx-sprs.vh",
+      "mor1kx.v": "reference_mor1kx.v",
+      "mor1kx_branch_prediction.v": "reference_mor1kx_branch_prediction.v",
+      "mor1kx_branch_predictor_gshare.v": "reference_mor1kx_branch_predictor_gshare.v",
+      "mor1kx_branch_predictor_saturation_counter.v": "reference_mor1kx_branch_predictor_saturation_counter.v",
+      "mor1kx_branch_predictor_simple.v": "reference_mor1kx_branch_predictor_simple.v",
+      "mor1kx_bus_if_wb32.v": "reference_mor1kx_bus_if_wb32.v",
+      "mor1kx_cache_lru.v": "reference_mor1kx_cache_lru.v",
+      "mor1kx_cfgrs.v": "reference_mor1kx_cfgrs.v",
+      "mor1kx_cpu.v": "reference_mor1kx_cpu.v",
+      "mor1kx_cpu_cappuccino.v": "reference_mor1kx_cpu_cappuccino.v",
+      "mor1kx_cpu_espresso.v": "reference_mor1kx_cpu_espresso.v",
+      "mor1kx_cpu_prontoespresso.v": "reference_mor1kx_cpu_prontoespresso.v",
+      "mor1kx_ctrl_cappuccino.v": "reference_mor1kx_ctrl_cappuccino.v",
+      "mor1kx_ctrl_espresso.v": "reference_mor1kx_ctrl_espresso.v",
+      "mor1kx_ctrl_prontoespresso.v": "reference_mor1kx_ctrl_prontoespresso.v",
+      "mor1kx_dcache.v": "reference_mor1kx_dcache.v",
+      "mor1kx_decode.v": "reference_mor1kx_decode.v",
+      "mor1kx_decode_execute_cappuccino.v": "reference_mor1kx_decode_execute_cappuccino.v",
+      "mor1kx_dmmu.v": "reference_mor1kx_dmmu.v",
+      "mor1kx_execute_alu.v": "reference_mor1kx_execute_alu.v",
+      "mor1kx_execute_ctrl_cappuccino.v": "reference_mor1kx_execute_ctrl_cappuccino.v",
+      "mor1kx_fetch_cappuccino.v": "reference_mor1kx_fetch_cappuccino.v",
+      "mor1kx_fetch_espresso.v": "reference_mor1kx_fetch_espresso.v",
+      "mor1kx_fetch_prontoespresso.v": "reference_mor1kx_fetch_prontoespresso.v",
+      "mor1kx_fetch_tcm_prontoespresso.v": "reference_mor1kx_fetch_tcm_prontoespresso.v",
+      "mor1kx_icache.v": "reference_mor1kx_icache.v",
+      "mor1kx_immu.v": "reference_mor1kx_immu.v",
+      "mor1kx_lsu_cappuccino.v": "reference_mor1kx_lsu_cappuccino.v",
+      "mor1kx_lsu_espresso.v": "reference_mor1kx_lsu_espresso.v",
+      "mor1kx_pcu.v": "reference_mor1kx_pcu.v",
+      "mor1kx_pic.v": "reference_mor1kx_pic.v",
+      "mor1kx_rf_cappuccino.v": "reference_mor1kx_rf_cappuccino.v",
+      "mor1kx_rf_espresso.v": "reference_mor1kx_rf_espresso.v",
+      "mor1kx_simple_dpram_sclk.v": "reference_mor1kx_simple_dpram_sclk.v",
+      "mor1kx_store_buffer.v": "reference_mor1kx_store_buffer.v",
+      "mor1kx_ticktimer.v": "reference_mor1kx_ticktimer.v",
+      "mor1kx_true_dpram_sclk.v": "reference_mor1kx_true_dpram_sclk.v",
+      "mor1kx_utils.vh": "reference_mor1kx_utils.vh",
+      "mor1kx_wb_mux_cappuccino.v": "reference_mor1kx_wb_mux_cappuccino.v",
+      "mor1kx_wb_mux_espresso.v": "reference_mor1kx_wb_mux_espresso.v"
+    }
+  },
+  "tools": [
+    "iverilog",
+    "vvp",
+    "yosys"
+  ],
+  "limits": {
+    "max_agent_steps": 150,
+    "wall_time_s": 5400,
+    "tool_timeout_s": 300
+  },
+  "grading": {
+    "verification": "sim_only",
+    "public_tb": {
+      "file": "public_tb.v",
+      "cycles": 64
+    },
+    "hidden_tb": {
+      "file": "hidden_tb.v",
+      "cycles": 5000,
+      "seed": 2737160981
+    },
+    "formal": {
+      "method": "yosys_sat_tempinduct",
+      "max_steps": 60,
+      "timeout_s": 120,
+      "accept_bounded": true
+    },
+    "reward": "1 if it compiles and public_tb and hidden_tb print PASS; else 0 (sim_only: the formal check times out on this design)",
+    "command": "python3 taskgen/harness/grade.py <task dir> <submission dir>"
+  },
+  "source_task_id": "large-repair/mor1kx/2bugs-1",
+  "provenance": {
+    "source": "https://github.com/openrisc/mor1kx (bare clone ~/.cache/rtl_bench_repos/openrisc__mor1kx)",
+    "upstream": "https://github.com/openrisc/mor1kx",
+    "commit": "f46074a88576e1d7e2fc6cfae14a664dc593a2d8",
+    "license": "CERN-OHL-W-2.0",
+    "license_file": "LICENSE",
+    "normalizations": [
+      "include-only files renamed .v -> .vh (and their `include lines) so the harness does not compile them as separate units"
+    ],
+    "design": "mor1kx",
+    "design_lines": 21626,
+    "design_files": 39,
+    "generator": "convert_large_repair.py: bugs proposed by Claude (sonnet), each validated alone against the hidden testbench; spec written by Claude from the reference",
+    "n_bugs": 2,
+    "bugs": [
+      {
+        "id": "mor1kx-b33",
+        "file": "mor1kx_ctrl_cappuccino.v",
+        "search": "     ctrl_stage_exceptions <= except_align_i | except_dbus_i | except_range |",
+        "replace": "     ctrl_stage_exceptions <= except_align_i | except_range |",
+        "description": "A data bus error is left out of the registered control-stage exception indicator, so it cannot raise an exception while the control stage is stalled on the failed access.",
+        "symptom": "After a data bus error the CPU does not fetch the bus error vector at the correct time and may stall, so instruction and data bus activity diverges."
+      },
+      {
+        "id": "mor1kx-b19",
+        "file": "mor1kx_fetch_cappuccino.v",
+        "search": "\t   if (ibus_ack_i | ibus_err_i) begin\n",
+        "replace": "\t   if (ibus_ack_i) begin\n",
+        "description": "The instruction fetch READ state no longer terminates the access on a bus error, only on an acknowledge.",
+        "symptom": "After iwbm_err_i during a fetch, the instruction bus request stays asserted instead of being dropped, so iwbm_cyc_o, iwbm_stb_o and later fetch addresses diverge."
+      }
+    ],
+    "hidden_mismatched_cycles": {
+      "combined": 3191,
+      "mor1kx-b33": 2798,
+      "mor1kx-b19": 1142
+    },
+    "public_cycles": 64,
+    "public_mismatched_outputs": [
+      "iwbm_adr_o",
+      "iwbm_stb_o",
+      "iwbm_cyc_o",
+      "iwbm_cti_o"
+    ]
+  }
+}

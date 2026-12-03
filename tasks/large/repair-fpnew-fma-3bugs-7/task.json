@@ -1,0 +1,249 @@
+{
+  "task_id": "large/repair-fpnew-fma-3bugs-7",
+  "suite": "large-repair",
+  "kind": "repair",
+  "difficulty": "unknown",
+  "top_module": "fpnew_fma",
+  "interface": {
+    "clock": "clk_i",
+    "reset": {
+      "name": "rst_ni",
+      "active_low": true
+    },
+    "inputs": [
+      {
+        "name": "rst_ni",
+        "width": 1
+      },
+      {
+        "name": "operands_i",
+        "width": 96
+      },
+      {
+        "name": "is_boxed_i",
+        "width": 3
+      },
+      {
+        "name": "rnd_mode_i",
+        "width": 3
+      },
+      {
+        "name": "op_i",
+        "width": 4
+      },
+      {
+        "name": "op_mod_i",
+        "width": 1
+      },
+      {
+        "name": "tag_i",
+        "width": 1
+      },
+      {
+        "name": "mask_i",
+        "width": 1
+      },
+      {
+        "name": "aux_i",
+        "width": 1
+      },
+      {
+        "name": "in_valid_i",
+        "width": 1
+      },
+      {
+        "name": "flush_i",
+        "width": 1
+      },
+      {
+        "name": "out_ready_i",
+        "width": 1
+      },
+      {
+        "name": "reg_ena_i",
+        "width": 1
+      }
+    ],
+    "outputs": [
+      {
+        "name": "in_ready_o",
+        "width": 1
+      },
+      {
+        "name": "result_o",
+        "width": 32
+      },
+      {
+        "name": "status_o",
+        "width": 5
+      },
+      {
+        "name": "extension_bit_o",
+        "width": 1
+      },
+      {
+        "name": "tag_o",
+        "width": 1
+      },
+      {
+        "name": "mask_o",
+        "width": 1
+      },
+      {
+        "name": "aux_o",
+        "width": 1
+      },
+      {
+        "name": "out_valid_o",
+        "width": 1
+      },
+      {
+        "name": "busy_o",
+        "width": 1
+      },
+      {
+        "name": "early_out_valid_o",
+        "width": 1
+      }
+    ]
+  },
+  "files": {
+    "agent": [
+      "spec.md",
+      "fpnew_classifier.v",
+      "fpnew_fma.v",
+      "fpnew_rounding.v",
+      "lzc.v",
+      "public_tb.v"
+    ],
+    "spec": "spec.md",
+    "editable": [
+      "fpnew_classifier.v",
+      "fpnew_fma.v",
+      "fpnew_rounding.v",
+      "lzc.v"
+    ],
+    "read_only": [],
+    "public": [
+      "public_tb.v"
+    ],
+    "hidden": [
+      "hidden_tb.v",
+      "reference_fpnew_classifier.v",
+      "reference_fpnew_fma.v",
+      "reference_fpnew_rounding.v",
+      "reference_lzc.v"
+    ],
+    "reference": {
+      "fpnew_classifier.v": "reference_fpnew_classifier.v",
+      "fpnew_fma.v": "reference_fpnew_fma.v",
+      "fpnew_rounding.v": "reference_fpnew_rounding.v",
+      "lzc.v": "reference_lzc.v"
+    }
+  },
+  "tools": [
+    "iverilog",
+    "vvp",
+    "yosys"
+  ],
+  "limits": {
+    "max_agent_steps": 150,
+    "wall_time_s": 5400,
+    "tool_timeout_s": 300
+  },
+  "grading": {
+    "verification": "formal",
+    "public_tb": {
+      "file": "public_tb.v",
+      "cycles": 64
+    },
+    "hidden_tb": {
+      "file": "hidden_tb.v",
+      "cycles": 5000,
+      "seed": 817369465
+    },
+    "formal": {
+      "method": "yosys_sat_tempinduct",
+      "max_steps": 60,
+      "timeout_s": 120,
+      "accept_bounded": true
+    },
+    "reward": "1 if it compiles, public_tb and hidden_tb print PASS, and Yosys proves it equivalent to the reference (bounded counts when accept_bounded); else 0",
+    "command": "python3 taskgen/harness/grade.py <task dir> <submission dir>"
+  },
+  "source_task_id": "large-repair/fpnew-fma/3bugs-7",
+  "provenance": {
+    "source": "https://github.com/openhwgroup/cvfpu (bare clone ~/.cache/rtl_bench_repos/openhwgroup__cvfpu)",
+    "upstream": "https://github.com/openhwgroup/cvfpu",
+    "commit": "532f0f88b45758ae4d39abd58b1489a4ce6f2812",
+    "license": "SHL-0.51 / Apache-2.0",
+    "license_file": "README.license.md",
+    "extra_sources": [
+      {
+        "repo": "pulp-platform__common_cells",
+        "commit": "1281545696eb3fcba50ec5b4275993476a3c710e",
+        "files": [
+          "src/cf_math_pkg.sv",
+          "src/lzc.sv"
+        ]
+      }
+    ],
+    "sv2v": {
+      "version": "0.0.13",
+      "defines": [],
+      "note": "SystemVerilog converted to Verilog-2005 by sv2v (one file per module); the task files are the converted text"
+    },
+    "upstream_files": [
+      "src/cf_math_pkg.sv",
+      "src/lzc.sv",
+      "include/common_cells/assertions.svh",
+      "include/common_cells/registers.svh",
+      "src/fpnew_pkg.sv",
+      "src/fpnew_classifier.sv",
+      "src/fpnew_rounding.sv",
+      "src/fpnew_fma.sv"
+    ],
+    "design": "fpnew-fma",
+    "design_lines": 942,
+    "design_files": 4,
+    "generator": "convert_large_repair.py: bugs proposed by Claude (sonnet), each validated alone against the hidden testbench; spec written by Claude from the reference",
+    "n_bugs": 3,
+    "bugs": [
+      {
+        "id": "fpnew-fma-b07",
+        "file": "fpnew_fma.v",
+        "search": "\tassign final_sign = (effective_subtraction && (sum_carry == tentative_sign) ? 1'b1 : (effective_subtraction ? 1'b0 : tentative_sign));",
+        "replace": "\tassign final_sign = (effective_subtraction && (sum_carry != tentative_sign) ? 1'b1 : (effective_subtraction ? 1'b0 : tentative_sign));",
+        "description": "The sign selection for effective subtraction compares the adder carry with the tentative sign using the inverted condition.",
+        "symptom": "Results of effective subtractions have the wrong sign bit."
+      },
+      {
+        "id": "fpnew-fma-b02",
+        "file": "fpnew_fma.v",
+        "search": "\tassign signalling_nan = |{info_a[2], info_b[2], info_c[2]};",
+        "replace": "\tassign signalling_nan = |{info_a[2], info_b[2], info_c[1]};",
+        "description": "The signalling-NaN detection uses the quiet-NaN flag of operand C instead of its signalling flag.",
+        "symptom": "The invalid status flag is raised for a quiet NaN addend and missed for a signalling NaN addend."
+      },
+      {
+        "id": "fpnew-fma-b08",
+        "file": "fpnew_fma.v",
+        "search": "\t\t\tfinal_exponent = normalized_exponent + 1;",
+        "replace": "\t\t\tfinal_exponent = normalized_exponent;",
+        "description": "The exponent is not incremented when the sum is right-shifted by one during final normalization.",
+        "symptom": "Results whose sum carries into the top bit come out with half the correct magnitude."
+      }
+    ],
+    "hidden_mismatched_cycles": {
+      "combined": 876,
+      "fpnew-fma-b07": 156,
+      "fpnew-fma-b02": 646,
+      "fpnew-fma-b08": 151
+    },
+    "public_cycles": 64,
+    "public_mismatched_outputs": [
+      "result_o",
+      "status_o"
+    ]
+  }
+}

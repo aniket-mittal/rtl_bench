@@ -1,0 +1,502 @@
+{
+  "task_id": "large/repair-ibex-2bugs-3",
+  "suite": "large-repair",
+  "kind": "repair",
+  "difficulty": "unknown",
+  "top_module": "ibex_core",
+  "interface": {
+    "clock": "clk_i",
+    "reset": {
+      "name": "rst_ni",
+      "active_low": true
+    },
+    "inputs": [
+      {
+        "name": "rst_ni",
+        "width": 1
+      },
+      {
+        "name": "hart_id_i",
+        "width": 32
+      },
+      {
+        "name": "boot_addr_i",
+        "width": 32
+      },
+      {
+        "name": "cheriot_enable_i",
+        "width": 4
+      },
+      {
+        "name": "instr_gnt_i",
+        "width": 1
+      },
+      {
+        "name": "instr_rvalid_i",
+        "width": 1
+      },
+      {
+        "name": "instr_rdata_i",
+        "width": 32
+      },
+      {
+        "name": "instr_err_i",
+        "width": 1
+      },
+      {
+        "name": "data_gnt_i",
+        "width": 1
+      },
+      {
+        "name": "data_rvalid_i",
+        "width": 1
+      },
+      {
+        "name": "data_rdata_i",
+        "width": 32
+      },
+      {
+        "name": "data_tag_i",
+        "width": 1
+      },
+      {
+        "name": "data_err_i",
+        "width": 1
+      },
+      {
+        "name": "rf_rdata_a_ecc_i",
+        "width": 32
+      },
+      {
+        "name": "rf_rdata_b_ecc_i",
+        "width": 32
+      },
+      {
+        "name": "rf_rcap_a_ecc_i",
+        "width": 35
+      },
+      {
+        "name": "rf_rcap_b_ecc_i",
+        "width": 35
+      },
+      {
+        "name": "ic_tag_rdata_i",
+        "width": 44
+      },
+      {
+        "name": "ic_data_rdata_i",
+        "width": 128
+      },
+      {
+        "name": "ic_scr_key_valid_i",
+        "width": 1
+      },
+      {
+        "name": "irq_software_i",
+        "width": 1
+      },
+      {
+        "name": "irq_timer_i",
+        "width": 1
+      },
+      {
+        "name": "irq_external_i",
+        "width": 1
+      },
+      {
+        "name": "irq_fast_i",
+        "width": 15
+      },
+      {
+        "name": "irq_nm_i",
+        "width": 1
+      },
+      {
+        "name": "debug_req_i",
+        "width": 1
+      },
+      {
+        "name": "fetch_enable_i",
+        "width": 4
+      },
+      {
+        "name": "mcounteren_writable_i",
+        "width": 4
+      }
+    ],
+    "outputs": [
+      {
+        "name": "instr_req_o",
+        "width": 1
+      },
+      {
+        "name": "instr_addr_o",
+        "width": 32
+      },
+      {
+        "name": "data_req_o",
+        "width": 1
+      },
+      {
+        "name": "data_we_o",
+        "width": 1
+      },
+      {
+        "name": "data_be_o",
+        "width": 4
+      },
+      {
+        "name": "data_addr_o",
+        "width": 32
+      },
+      {
+        "name": "data_wdata_o",
+        "width": 32
+      },
+      {
+        "name": "data_tag_o",
+        "width": 1
+      },
+      {
+        "name": "dummy_instr_id_o",
+        "width": 1
+      },
+      {
+        "name": "dummy_instr_wb_o",
+        "width": 1
+      },
+      {
+        "name": "rf_raddr_a_o",
+        "width": 5
+      },
+      {
+        "name": "rf_raddr_b_o",
+        "width": 5
+      },
+      {
+        "name": "rf_waddr_wb_o",
+        "width": 5
+      },
+      {
+        "name": "rf_we_wb_o",
+        "width": 1
+      },
+      {
+        "name": "rf_wdata_wb_ecc_o",
+        "width": 32
+      },
+      {
+        "name": "rf_wcap_ecc_wb_o",
+        "width": 35
+      },
+      {
+        "name": "ic_tag_req_o",
+        "width": 2
+      },
+      {
+        "name": "ic_tag_write_o",
+        "width": 1
+      },
+      {
+        "name": "ic_tag_addr_o",
+        "width": 8
+      },
+      {
+        "name": "ic_tag_wdata_o",
+        "width": 22
+      },
+      {
+        "name": "ic_data_req_o",
+        "width": 2
+      },
+      {
+        "name": "ic_data_write_o",
+        "width": 1
+      },
+      {
+        "name": "ic_data_addr_o",
+        "width": 8
+      },
+      {
+        "name": "ic_data_wdata_o",
+        "width": 64
+      },
+      {
+        "name": "ic_scr_key_req_o",
+        "width": 1
+      },
+      {
+        "name": "irq_pending_o",
+        "width": 1
+      },
+      {
+        "name": "crash_dump_o",
+        "width": 160
+      },
+      {
+        "name": "double_fault_seen_o",
+        "width": 1
+      },
+      {
+        "name": "alert_minor_o",
+        "width": 1
+      },
+      {
+        "name": "alert_major_internal_o",
+        "width": 1
+      },
+      {
+        "name": "alert_major_bus_o",
+        "width": 1
+      },
+      {
+        "name": "core_busy_o",
+        "width": 4
+      }
+    ]
+  },
+  "files": {
+    "agent": [
+      "spec.md",
+      "ibex_alu.v",
+      "ibex_branch_predict.v",
+      "ibex_cheriot_ex.v",
+      "ibex_compressed_decoder.v",
+      "ibex_controller.v",
+      "ibex_core.v",
+      "ibex_counter.v",
+      "ibex_cs_registers.v",
+      "ibex_csr.v",
+      "ibex_decoder.v",
+      "ibex_dummy_instr.v",
+      "ibex_ex_block.v",
+      "ibex_fetch_fifo.v",
+      "ibex_id_stage.v",
+      "ibex_if_stage.v",
+      "ibex_load_store_unit.v",
+      "ibex_multdiv_fast.v",
+      "ibex_multdiv_slow.v",
+      "ibex_pmp.v",
+      "ibex_prefetch_buffer.v",
+      "ibex_wb_stage.v",
+      "prim_buf.v",
+      "prim_secded_inv_39_32_dec.v",
+      "prim_secded_inv_39_32_enc.v",
+      "prim_secded_inv_64_57_dec.v",
+      "prim_secded_inv_64_57_enc.v",
+      "public_tb.v"
+    ],
+    "spec": "spec.md",
+    "editable": [
+      "ibex_alu.v",
+      "ibex_branch_predict.v",
+      "ibex_cheriot_ex.v",
+      "ibex_compressed_decoder.v",
+      "ibex_controller.v",
+      "ibex_core.v",
+      "ibex_counter.v",
+      "ibex_cs_registers.v",
+      "ibex_csr.v",
+      "ibex_decoder.v",
+      "ibex_dummy_instr.v",
+      "ibex_ex_block.v",
+      "ibex_fetch_fifo.v",
+      "ibex_id_stage.v",
+      "ibex_if_stage.v",
+      "ibex_load_store_unit.v",
+      "ibex_multdiv_fast.v",
+      "ibex_multdiv_slow.v",
+      "ibex_pmp.v",
+      "ibex_prefetch_buffer.v",
+      "ibex_wb_stage.v",
+      "prim_buf.v",
+      "prim_secded_inv_39_32_dec.v",
+      "prim_secded_inv_39_32_enc.v",
+      "prim_secded_inv_64_57_dec.v",
+      "prim_secded_inv_64_57_enc.v"
+    ],
+    "read_only": [],
+    "public": [
+      "public_tb.v"
+    ],
+    "hidden": [
+      "hidden_tb.v",
+      "reference_ibex_alu.v",
+      "reference_ibex_branch_predict.v",
+      "reference_ibex_cheriot_ex.v",
+      "reference_ibex_compressed_decoder.v",
+      "reference_ibex_controller.v",
+      "reference_ibex_core.v",
+      "reference_ibex_counter.v",
+      "reference_ibex_cs_registers.v",
+      "reference_ibex_csr.v",
+      "reference_ibex_decoder.v",
+      "reference_ibex_dummy_instr.v",
+      "reference_ibex_ex_block.v",
+      "reference_ibex_fetch_fifo.v",
+      "reference_ibex_id_stage.v",
+      "reference_ibex_if_stage.v",
+      "reference_ibex_load_store_unit.v",
+      "reference_ibex_multdiv_fast.v",
+      "reference_ibex_multdiv_slow.v",
+      "reference_ibex_pmp.v",
+      "reference_ibex_prefetch_buffer.v",
+      "reference_ibex_wb_stage.v",
+      "reference_prim_buf.v",
+      "reference_prim_secded_inv_39_32_dec.v",
+      "reference_prim_secded_inv_39_32_enc.v",
+      "reference_prim_secded_inv_64_57_dec.v",
+      "reference_prim_secded_inv_64_57_enc.v"
+    ],
+    "reference": {
+      "ibex_alu.v": "reference_ibex_alu.v",
+      "ibex_branch_predict.v": "reference_ibex_branch_predict.v",
+      "ibex_cheriot_ex.v": "reference_ibex_cheriot_ex.v",
+      "ibex_compressed_decoder.v": "reference_ibex_compressed_decoder.v",
+      "ibex_controller.v": "reference_ibex_controller.v",
+      "ibex_core.v": "reference_ibex_core.v",
+      "ibex_counter.v": "reference_ibex_counter.v",
+      "ibex_cs_registers.v": "reference_ibex_cs_registers.v",
+      "ibex_csr.v": "reference_ibex_csr.v",
+      "ibex_decoder.v": "reference_ibex_decoder.v",
+      "ibex_dummy_instr.v": "reference_ibex_dummy_instr.v",
+      "ibex_ex_block.v": "reference_ibex_ex_block.v",
+      "ibex_fetch_fifo.v": "reference_ibex_fetch_fifo.v",
+      "ibex_id_stage.v": "reference_ibex_id_stage.v",
+      "ibex_if_stage.v": "reference_ibex_if_stage.v",
+      "ibex_load_store_unit.v": "reference_ibex_load_store_unit.v",
+      "ibex_multdiv_fast.v": "reference_ibex_multdiv_fast.v",
+      "ibex_multdiv_slow.v": "reference_ibex_multdiv_slow.v",
+      "ibex_pmp.v": "reference_ibex_pmp.v",
+      "ibex_prefetch_buffer.v": "reference_ibex_prefetch_buffer.v",
+      "ibex_wb_stage.v": "reference_ibex_wb_stage.v",
+      "prim_buf.v": "reference_prim_buf.v",
+      "prim_secded_inv_39_32_dec.v": "reference_prim_secded_inv_39_32_dec.v",
+      "prim_secded_inv_39_32_enc.v": "reference_prim_secded_inv_39_32_enc.v",
+      "prim_secded_inv_64_57_dec.v": "reference_prim_secded_inv_64_57_dec.v",
+      "prim_secded_inv_64_57_enc.v": "reference_prim_secded_inv_64_57_enc.v"
+    }
+  },
+  "tools": [
+    "iverilog",
+    "vvp",
+    "yosys"
+  ],
+  "limits": {
+    "max_agent_steps": 150,
+    "wall_time_s": 5400,
+    "tool_timeout_s": 300
+  },
+  "grading": {
+    "verification": "sim_only",
+    "public_tb": {
+      "file": "public_tb.v",
+      "cycles": 64
+    },
+    "hidden_tb": {
+      "file": "hidden_tb.v",
+      "cycles": 5000,
+      "seed": 3773000393
+    },
+    "formal": {
+      "method": "yosys_sat_tempinduct",
+      "max_steps": 60,
+      "timeout_s": 120,
+      "accept_bounded": true
+    },
+    "reward": "1 if it compiles and public_tb and hidden_tb print PASS; else 0 (sim_only: the formal check times out on this design)",
+    "command": "python3 taskgen/harness/grade.py <task dir> <submission dir>"
+  },
+  "source_task_id": "large-repair/ibex/2bugs-3",
+  "provenance": {
+    "source": "https://github.com/lowRISC/ibex (bare clone ~/.cache/rtl_bench_repos/lowRISC__ibex)",
+    "upstream": "https://github.com/lowRISC/ibex",
+    "commit": "3d524f19ee8e464b3fb0e29c77dc9ff45934815a",
+    "license": "Apache-2.0",
+    "license_file": "LICENSE",
+    "sv2v": {
+      "version": "0.0.13",
+      "defines": [
+        "SYNTHESIS"
+      ],
+      "note": "SystemVerilog converted to Verilog-2005 by sv2v (one file per module); the task files are the converted text"
+    },
+    "upstream_files": [
+      "rtl/ibex_pkg.sv",
+      "rtl/ibex_alu.sv",
+      "rtl/ibex_compressed_decoder.sv",
+      "rtl/ibex_controller.sv",
+      "rtl/ibex_counter.sv",
+      "rtl/ibex_cs_registers.sv",
+      "rtl/ibex_csr.sv",
+      "rtl/ibex_decoder.sv",
+      "rtl/ibex_ex_block.sv",
+      "rtl/ibex_id_stage.sv",
+      "rtl/ibex_if_stage.sv",
+      "rtl/ibex_load_store_unit.sv",
+      "rtl/ibex_multdiv_slow.sv",
+      "rtl/ibex_multdiv_fast.sv",
+      "rtl/ibex_prefetch_buffer.sv",
+      "rtl/ibex_fetch_fifo.sv",
+      "rtl/ibex_wb_stage.sv",
+      "rtl/ibex_pmp.sv",
+      "rtl/ibex_branch_predict.sv",
+      "rtl/ibex_dummy_instr.sv",
+      "rtl/ibex_core.sv",
+      "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_buf.sv",
+      "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_flop.sv",
+      "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_enc.sv",
+      "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_dec.sv",
+      "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_64_57_enc.sv",
+      "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_64_57_dec.sv",
+      "rtl/ibex_cheriot_ex.sv",
+      "rtl/ibex_cheriot_pkg.sv",
+      "rtl/ibex_trvk.sv",
+      "vendor/lowrisc_ip/ip/prim/rtl/prim_assert_dummy_macros.svh",
+      "vendor/lowrisc_ip/ip/prim/rtl/prim_assert_sec_cm.svh",
+      "vendor/lowrisc_ip/ip/prim/rtl/prim_assert_standard_macros.svh",
+      "vendor/lowrisc_ip/ip/prim/rtl/prim_assert_yosys_macros.svh",
+      "vendor/lowrisc_ip/ip/prim/rtl/prim_fifo_assert.svh",
+      "vendor/lowrisc_ip/ip/prim/rtl/prim_macros.svh",
+      "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inc.svh",
+      "vendor/lowrisc_ip/ip/prim/rtl/prim_util_get_scramble_params.svh",
+      "vendor/lowrisc_ip/ip/prim/rtl/prim_util_memload.svh",
+      "vendor/lowrisc_ip/dv/sv/dv_utils/dv_fcov_macros.svh",
+      "vendor/lowrisc_ip/dv/sv/dv_utils/dv_macros.svh",
+      "vendor/lowrisc_ip/ip/prim/rtl/prim_assert.sv",
+      "vendor/lowrisc_ip/ip/prim/rtl/prim_flop_macros.sv"
+    ],
+    "design": "ibex",
+    "design_lines": 12053,
+    "design_files": 26,
+    "generator": "convert_large_repair.py: bugs proposed by Claude (sonnet), each validated alone against the hidden testbench; spec written by Claude from the reference",
+    "n_bugs": 2,
+    "bugs": [
+      {
+        "id": "ibex-b07",
+        "file": "ibex_cs_registers.v",
+        "search": "\t\t\t\t\tmtval_d = csr_mtval_i;",
+        "replace": "\t\t\t\t\tmtval_d = csr_wdata_int;",
+        "description": "On exception entry, mtval is loaded from the CSR write data instead of the trap value from the controller.",
+        "symptom": "The exception address field of crash_dump_o is wrong after traps, as are later reads of mtval."
+      },
+      {
+        "id": "ibex-b14",
+        "file": "ibex_fetch_fifo.v",
+        "search": "\tassign valid_unaligned = (valid_q[1] ? 1'b1 : valid_q[0] & in_valid_i);",
+        "replace": "\tassign valid_unaligned = (valid_q[1] ? 1'b1 : valid_q[0] | in_valid_i);",
+        "description": "An unaligned 32-bit instruction is declared valid when only one of its two halves is available.",
+        "symptom": "Instructions straddling a word boundary are issued early with stale or incomplete upper bits, diverging in PC and execution."
+      }
+    ],
+    "hidden_mismatched_cycles": {
+      "combined": 1437,
+      "ibex-b07": 1286,
+      "ibex-b14": 196
+    },
+    "public_cycles": 64,
+    "public_mismatched_outputs": [
+      "crash_dump_o"
+    ]
+  }
+}

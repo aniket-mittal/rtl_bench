@@ -1,0 +1,267 @@
+{
+  "task_id": "large/repair-serv-3bugs-2",
+  "suite": "large-repair",
+  "kind": "repair",
+  "difficulty": "unknown",
+  "top_module": "serv_rf_top",
+  "interface": {
+    "clock": "clk",
+    "reset": {
+      "name": "i_rst",
+      "active_low": false
+    },
+    "inputs": [
+      {
+        "name": "i_rst",
+        "width": 1
+      },
+      {
+        "name": "i_timer_irq",
+        "width": 1
+      },
+      {
+        "name": "i_ibus_rdt",
+        "width": 32
+      },
+      {
+        "name": "i_ibus_ack",
+        "width": 1
+      },
+      {
+        "name": "i_dbus_rdt",
+        "width": 32
+      },
+      {
+        "name": "i_dbus_ack",
+        "width": 1
+      },
+      {
+        "name": "i_ext_rd",
+        "width": 32
+      },
+      {
+        "name": "i_ext_ready",
+        "width": 1
+      }
+    ],
+    "outputs": [
+      {
+        "name": "o_ibus_adr",
+        "width": 32
+      },
+      {
+        "name": "o_ibus_cyc",
+        "width": 1
+      },
+      {
+        "name": "o_dbus_adr",
+        "width": 32
+      },
+      {
+        "name": "o_dbus_dat",
+        "width": 32
+      },
+      {
+        "name": "o_dbus_sel",
+        "width": 4
+      },
+      {
+        "name": "o_dbus_we",
+        "width": 1
+      },
+      {
+        "name": "o_dbus_cyc",
+        "width": 1
+      },
+      {
+        "name": "o_ext_rs1",
+        "width": 32
+      },
+      {
+        "name": "o_ext_rs2",
+        "width": 32
+      },
+      {
+        "name": "o_ext_funct3",
+        "width": 3
+      },
+      {
+        "name": "o_mdu_valid",
+        "width": 1
+      }
+    ]
+  },
+  "files": {
+    "agent": [
+      "spec.md",
+      "serv_aligner.v",
+      "serv_alu.v",
+      "serv_bufreg.v",
+      "serv_bufreg2.v",
+      "serv_compdec.v",
+      "serv_csr.v",
+      "serv_ctrl.v",
+      "serv_debug.v",
+      "serv_decode.v",
+      "serv_immdec.v",
+      "serv_mem_if.v",
+      "serv_rf_if.v",
+      "serv_rf_ram.v",
+      "serv_rf_ram_if.v",
+      "serv_rf_top.v",
+      "serv_state.v",
+      "serv_top.v",
+      "public_tb.v"
+    ],
+    "spec": "spec.md",
+    "editable": [
+      "serv_aligner.v",
+      "serv_alu.v",
+      "serv_bufreg.v",
+      "serv_bufreg2.v",
+      "serv_compdec.v",
+      "serv_csr.v",
+      "serv_ctrl.v",
+      "serv_debug.v",
+      "serv_decode.v",
+      "serv_immdec.v",
+      "serv_mem_if.v",
+      "serv_rf_if.v",
+      "serv_rf_ram.v",
+      "serv_rf_ram_if.v",
+      "serv_rf_top.v",
+      "serv_state.v",
+      "serv_top.v"
+    ],
+    "read_only": [],
+    "public": [
+      "public_tb.v"
+    ],
+    "hidden": [
+      "hidden_tb.v",
+      "reference_serv_aligner.v",
+      "reference_serv_alu.v",
+      "reference_serv_bufreg.v",
+      "reference_serv_bufreg2.v",
+      "reference_serv_compdec.v",
+      "reference_serv_csr.v",
+      "reference_serv_ctrl.v",
+      "reference_serv_debug.v",
+      "reference_serv_decode.v",
+      "reference_serv_immdec.v",
+      "reference_serv_mem_if.v",
+      "reference_serv_rf_if.v",
+      "reference_serv_rf_ram.v",
+      "reference_serv_rf_ram_if.v",
+      "reference_serv_rf_top.v",
+      "reference_serv_state.v",
+      "reference_serv_top.v"
+    ],
+    "reference": {
+      "serv_aligner.v": "reference_serv_aligner.v",
+      "serv_alu.v": "reference_serv_alu.v",
+      "serv_bufreg.v": "reference_serv_bufreg.v",
+      "serv_bufreg2.v": "reference_serv_bufreg2.v",
+      "serv_compdec.v": "reference_serv_compdec.v",
+      "serv_csr.v": "reference_serv_csr.v",
+      "serv_ctrl.v": "reference_serv_ctrl.v",
+      "serv_debug.v": "reference_serv_debug.v",
+      "serv_decode.v": "reference_serv_decode.v",
+      "serv_immdec.v": "reference_serv_immdec.v",
+      "serv_mem_if.v": "reference_serv_mem_if.v",
+      "serv_rf_if.v": "reference_serv_rf_if.v",
+      "serv_rf_ram.v": "reference_serv_rf_ram.v",
+      "serv_rf_ram_if.v": "reference_serv_rf_ram_if.v",
+      "serv_rf_top.v": "reference_serv_rf_top.v",
+      "serv_state.v": "reference_serv_state.v",
+      "serv_top.v": "reference_serv_top.v"
+    }
+  },
+  "tools": [
+    "iverilog",
+    "vvp",
+    "yosys"
+  ],
+  "limits": {
+    "max_agent_steps": 150,
+    "wall_time_s": 5400,
+    "tool_timeout_s": 300
+  },
+  "grading": {
+    "verification": "formal",
+    "public_tb": {
+      "file": "public_tb.v",
+      "cycles": 64
+    },
+    "hidden_tb": {
+      "file": "hidden_tb.v",
+      "cycles": 5000,
+      "seed": 2371592664
+    },
+    "formal": {
+      "method": "yosys_sat_tempinduct",
+      "max_steps": 60,
+      "timeout_s": 120,
+      "accept_bounded": true
+    },
+    "reward": "1 if it compiles, public_tb and hidden_tb print PASS, and Yosys proves it equivalent to the reference (bounded counts when accept_bounded); else 0",
+    "command": "python3 taskgen/harness/grade.py <task dir> <submission dir>"
+  },
+  "source_task_id": "large-repair/serv/3bugs-2",
+  "provenance": {
+    "source": "sources/serv",
+    "upstream": "https://github.com/olofk/serv",
+    "commit": "f200eb2",
+    "license": "ISC",
+    "license_file": "sources/serv/LICENSE",
+    "design": "serv",
+    "design_lines": 3424,
+    "design_files": 17,
+    "generator": "convert_large_repair.py: bugs proposed by Claude (sonnet), each validated alone against the hidden testbench; spec written by Claude from the reference",
+    "n_bugs": 3,
+    "bugs": [
+      {
+        "id": "serv-b25",
+        "file": "serv_decode.v",
+        "search": "   wire co_mem_half   = funct3[0];",
+        "replace": "   wire co_mem_half   = funct3[1];",
+        "description": "The halfword access decode uses the wrong funct3 bit.",
+        "symptom": "o_dbus_sel is wrong for halfword loads and stores."
+      },
+      {
+        "id": "serv-b33",
+        "file": "serv_rf_ram_if.v",
+        "search": "\t rcnt <= {{CMSB-1{1'b0}},i_wreq,1'b0};",
+        "replace": "\t rcnt <= {{CMSB{1'b0}},i_wreq};",
+        "description": "The RAM interface counter is preloaded with 1 instead of 2 on a write request.",
+        "symptom": "Register write data is misaligned with the RAM slots, corrupting values read back later."
+      },
+      {
+        "id": "serv-b03",
+        "file": "serv_ctrl.v",
+        "search": "      pc_plus_offset_cy_r <= i_pc_en & pc_plus_offset_cy;",
+        "replace": "      pc_plus_offset_cy_r <= i_pc_en & pc_plus_4_cy;",
+        "description": "The PC-plus-offset adder registers the carry from the PC-plus-4 adder.",
+        "symptom": "Jump, branch and AUIPC targets are wrong whenever the two carries differ, visible on o_ibus_adr."
+      }
+    ],
+    "hidden_mismatched_cycles": {
+      "combined": 4816,
+      "serv-b25": 746,
+      "serv-b33": 4767,
+      "serv-b03": 71
+    },
+    "public_cycles": 64,
+    "public_mismatched_outputs": [
+      "o_ibus_adr",
+      "o_ibus_cyc",
+      "o_dbus_adr",
+      "o_dbus_dat",
+      "o_dbus_sel",
+      "o_dbus_we",
+      "o_dbus_cyc",
+      "o_ext_rs1",
+      "o_ext_rs2"
+    ]
+  }
+}
