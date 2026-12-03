@@ -1,8 +1,8 @@
 # Implement `ibex_pmp` in ibex
 
-This folder holds a large design, lowRISC/ibex (https://github.com/lowRISC/ibex), with the body of one module, `ibex_pmp`, removed. `ibex_pmp.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, lowRISC/ibex (https://github.com/lowRISC/ibex), with the body of one module, `ibex_pmp`, removed. `ibex_pmp.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `ibex_pmp` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `ibex_pmp` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/ibex_core.v` (module `ibex_core`).
 
@@ -12,171 +12,108 @@ The original is SystemVerilog; every file here was converted to Verilog-2005 wit
 
 ## Purpose
 
-`ibex_pmp` is the RISC-V Physical Memory Protection (PMP) checker, including the Smepmp (`mseccfg` MML/MMWP) extensions and a Debug Module bypass. For each of `PMPNumChan` independent access channels, it compares the request address against `PMPNumRegions` PMP entries and decides whether the access must be rejected.
-
-The module is **purely combinational**. It has no clock, reset, registers or state. Each output depends only on the current inputs, with zero cycles of latency and no handshake. There is nothing to reset, and random reset in the testbench has no effect.
+`ibex_pmp` is the RISC-V Physical Memory Protection checker, including the Smepmp (`mseccfg`) extensions. For each of several independent access channels, it decides whether an access (address, access type, privilege level) must be rejected, based on the PMP region configuration. It also exempts Debug Module accesses made in debug mode.
 
 ## Parameters
 
-| Parameter | Meaning | Graded value |
+| Name | Graded value | Meaning |
 |---|---|---|
-| `DmBaseAddr` | Base address of the Debug Module window | 437321728 (0x1A110000) |
-| `DmAddrMask` | Offset mask of that window (bits ignored in the window compare) | 4095 (0x00000FFF) |
-| `PMPGranularity` | Granularity G: 0 = 4 bytes, 1 = 8, 2 = 16, and so on | 0 |
-| `PMPNumChan` | Number of access channels | 3 |
-| `PMPNumRegions` | Number of PMP entries | 4 |
+| `DmBaseAddr` | 437321728 (0x1A110000) | Debug Module base address |
+| `DmAddrMask` | 4095 (0xFFF) | Address bits that are offsets within the Debug Module window |
+| `PMPGranularity` | 0 | Region granularity; 0 means 4-byte granularity |
+| `PMPNumChan` | 3 | Number of access channels |
+| `PMPNumRegions` | 4 | Number of PMP regions |
 
 ## Ports
 
-### Packing order
+**Packing order matters: index 0 occupies the most significant slot.**
 
-All multi-element ports are flattened with **element 0 in the most significant position**:
+| Port | Meaning |
+|---|---|
+| `csr_pmp_cfg_i` | 6 bits per region. Region r is at bits `[(PMPNumRegions-1-r)*6 +: 6]`, so region 0 is `[23:18]` and region 3 is `[5:0]` |
+| `csr_pmp_addr_i` | 34 bits per region, same ordering: region 0 is `[135:102]` |
+| `csr_pmp_mseccfg_i` | Machine security configuration |
+| `debug_mode_i` | 1 when the hart is in debug mode |
+| `priv_mode_i` | 2 bits per channel. Channel 0 is `[5:4]`, channel 2 is `[1:0]` |
+| `pmp_req_addr_i` | 34-bit physical byte address per channel. Channel 0 is `[101:68]`, channel 2 is `[33:0]` |
+| `pmp_req_type_i` | 2-bit access type per channel. Channel 0 is `[5:4]`, channel 2 is `[1:0]` |
+| `pmp_req_err_o` | One bit per channel, declared `[0:PMPNumChan-1]`. `pmp_req_err_o[c]` belongs to channel c; 1 means access denied |
 
-- Region r (0 … N−1, N = `PMPNumRegions`) occupies the slice starting at bit (N−1−r)·W of `csr_pmp_cfg_i` (W = 6) and `csr_pmp_addr_i` (W = 34).
-- Channel c (0 … C−1, C = `PMPNumChan`) occupies the slice starting at bit (C−1−c)·W of `priv_mode_i` (W = 2), `pmp_req_addr_i` (W = 34) and `pmp_req_type_i` (W = 2).
-- `pmp_req_err_o` is declared with an ascending range `[0:C−1]`. Index c is channel c, so channel 0 is the leftmost (MSB) bit.
+## Behaviour and timing contract
 
-### CSR configuration inputs
+The block is purely combinational. It has no clock, reset, handshake or history. Each `pmp_req_err_o[c]` is a function of the current inputs with zero latency. There is no request-valid input: every channel is evaluated continuously. Channels are independent and share only the region configuration, `csr_pmp_mseccfg_i` and `debug_mode_i`.
 
-- `csr_pmp_cfg_i`: one 6-bit configuration per region.
+For each channel, in order of precedence:
 
-  | Bits within the entry | Field |
-  |---|---|
-  | 5 | L (lock) |
-  | 4:3 | A (mode): 0 = OFF, 1 = TOR, 2 = NA4, 3 = NAPOT |
-  | 2 | X (execute) |
-  | 1 | W (write) |
-  | 0 | R (read) |
+1. **Debug exemption:** if `debug_mode_i` is 1 and (address bits `[31:0]` AND NOT `DmAddrMask`) equals `DmBaseAddr`, the error is 0. Address bits `[33:32]` are ignored by this test. Access type, privilege and PMP settings do not matter.
+2. **Region match:** otherwise, the lowest-numbered region that matches the address alone decides. The error is 1 if that region does not permit the access. Higher-numbered matching regions have no effect, whether they would allow or deny.
+3. **No match:** the error is 1 if any of these holds: `mseccfg` MMWP is 1; the channel privilege is not 3; or `mseccfg` MML is 1 and the access type is 0 (execute). Otherwise it is 0.
 
-- `csr_pmp_addr_i`: one 34-bit address per region. Bit positions correspond directly to physical address bits [33:0].
-- `csr_pmp_mseccfg_i`: bit 0 = MML, bit 1 = MMWP, bit 2 = RLB. RLB has **no effect** in this module.
+## Port encodings
 
-### Mode and request inputs
+**Region configuration (6 bits):** bit 5 = L (lock), bits 4:3 = mode, bit 2 = X, bit 1 = W, bit 0 = R.
 
-- `debug_mode_i`: the hart is in debug mode. It is common to all channels.
-- `priv_mode_i`: privilege per channel. 3 = M-mode. All other values (0 = U, 1 = S, 2 = unused) are treated identically as "not M".
-- `pmp_req_addr_i`: 34-bit request address per channel.
-- `pmp_req_type_i`: access type per channel. 0 = EXEC, 1 = WRITE, 2 = READ. 3 is unused, but its behaviour is defined by the rules below.
+**`csr_pmp_mseccfg_i`:** bit 2 = RLB (no effect on this block), bit 1 = MMWP, bit 0 = MML.
 
-### Output
+**Access type:** 0 = execute, 1 = write, 2 = read, 3 = reserved.
 
-- `pmp_req_err_o`: per channel, 1 = access denied.
+**Privilege:** 3 = M-mode. Values 0, 1 and 2 (including the reserved 2) all behave as non-M.
 
-## Behaviour
+### Address matching
 
-Each channel is evaluated independently, and all channels share the region configuration.
+All comparisons are unsigned and use address bits `[33:2]`. Bits `[1:0]` of request and region addresses are ignored by region matching. Let A be the request address and P_r the address of region r.
 
-### Address matching (per channel c, region r)
+| Mode | Name | Region r matches when |
+|---|---|---|
+| 0 | OFF | Never |
+| 1 | TOR | L_r ≤ A[33:2] < P_r[33:2], where L_0 = 0 and, for r > 0, L_r = P_(r-1)[33:2]. The previous region's address is used whatever its mode |
+| 2 | NA4 | A[33:2] equals P_r[33:2] |
+| 3 | NAPOT | Let k be the number of consecutive 1s in P_r starting at bit 2 and going upward. A and P_r must agree on bits `[33:k+3]`; lower bits are ignored. If that range is empty, every address matches |
 
-All PMP comparisons use address bits [33 : G+2], which is [33:2] when graded. Lower bits of request and region addresses are ignored. All magnitude comparisons are unsigned.
+For NAPOT, k = 0 gives an 8-byte region and each further trailing 1 doubles the size. If bits `[32:2]` of P_r are all 1, every address matches, whatever bit 33 is.
 
-**Mode OFF (0):** never matches.
+### Permission of the deciding region
 
-**Mode NA4 (2):** matches when request bits [33:2] equal the region's own address bits [33:2].
+The "basic grant" is true for type 0 with X=1, type 1 with W=1, or type 2 with R=1. It is always false for type 3.
 
-**Mode NAPOT (3):** matches when request and region address are equal on all *unmasked* bits of [33:2]. With G = 0:
+**MML = 0:**
+- M-mode: allowed if L=0 or the basic grant is true.
+- Non-M: allowed only if the basic grant is true.
 
-- Bit 2 is never compared.
-- Bit b, for 3 ≤ b ≤ 33, is compared only if region address bits [b−1 : 2] are **not** all ones.
-- So with k consecutive ones starting at bit 2 of the region address, bits 2 through 2+k are ignored and all higher bits are compared.
-- If bits [32:2] are all ones, nothing is compared and every address matches, whatever bit 33 holds.
+**MML = 1**, first applicable case:
 
-**Mode TOR (1):** matches when lower ≤ request < upper, on bits [33:2].
+- **R=0, W=1** (shared region):
 
-- Upper is region r's own address.
-- Lower is 0 for r = 0. Otherwise it is the raw address register of region r−1, whatever that region's mode or lock, with no NAPOT masking.
-- If lower ≥ upper, nothing matches.
+| L | X | Allowed accesses |
+|---|---|---|
+| 0 | 0 | Read in any mode; write in M only |
+| 0 | 1 | Read and write in any mode |
+| 1 | 0 | Execute in any mode |
+| 1 | 1 | Execute in any mode; read in M only |
 
-For G > 0 (not graded):
-
-- The comparisons narrow to [33:G+2].
-- The NAPOT mask for compared bit b (b ≥ G+2) is cleared when region address bits [b−1 : G+1] are all ones.
-- NA4 and TOR use the same narrowed comparison.
-
-### Basic permission (per channel, region)
-
-The basic permission is true when any of these holds:
-
-- the type is EXEC (0) and X = 1;
-- the type is WRITE (1) and W = 1;
-- the type is READ (2) and R = 1.
-
-It is false for type 3.
-
-### Region permission verdict (per channel, region)
-
-**When MML = 0:**
-
-- In M-mode, the access is allowed if L = 0 **or** the basic permission is true. An unlocked region therefore allows every type in M-mode, including type 3.
-- In non-M modes, the access is allowed only if the basic permission is true. L is irrelevant.
-
-**When MML = 1**, apply the first case that fits:
-
-1. **R = 0 and W = 1** (shared region encodings), selected by L and X:
-
-   | L | X | M-mode may | Non-M may |
-   |---|---|---|---|
-   | 0 | 0 | READ, WRITE | READ |
-   | 0 | 1 | READ, WRITE | READ, WRITE |
-   | 1 | 0 | EXEC | EXEC |
-   | 1 | 1 | EXEC, READ | EXEC |
-
-2. **L, R, W and X all 1:** only READ is allowed, in any privilege mode.
-3. **All other encodings:** the access is allowed only if the basic permission is true **and** L matches the privilege. That means L = 1 for M-mode and L = 0 for non-M.
-
-In both MML cases 1 and 2, type 3 is never allowed.
-
-### Priority and default (per channel)
-
-- The **lowest-numbered matching region** alone decides. The channel faults if that region's verdict is "not allowed". Higher-numbered matching regions are ignored, even if they would allow the access.
-- If **no region matches**, the channel faults if any of these holds:
-  - MMWP = 1;
-  - the privilege is not M (value ≠ 3);
-  - MML = 1 and the type is EXEC (0).
-- Otherwise an unmatched access is allowed. This includes type 3 in M-mode with MMWP = 0.
-
-### Debug Module override (per channel)
-
-The channel is in the debug window when `debug_mode_i` = 1 and (request address bits [31:0] AND NOT `DmAddrMask`) equals `DmBaseAddr`.
-
-- Request bits [33:32] are **ignored** in this test.
-- With the graded values, the window is any address whose bits [31:12] equal 0x1A110.
-
-`pmp_req_err_o[c]` is 0 if the channel is in the debug window. Otherwise it equals the fault result from the priority and default rules. The override applies for every access type and privilege.
-
-## Timing
-
-All outputs are combinational, in the same cycle as the inputs. No history matters.
+- **L=R=W=X=1:** read only, in any mode.
+- **Otherwise:** allowed only if the basic grant is true, and L=1 for M-mode or L=0 for non-M.
 
 ## Corner cases
 
-- A TOR region 0 has lower bound 0.
-- A TOR region uses the previous region's address even if that region is OFF or NAPOT.
-- NA4 and NAPOT never use the previous region's address.
-- NAPOT with region address bit 2 = 0 gives an 8-byte region (bit 2 ignored, bits 33:3 compared).
-- A matching region overrides the default in both directions. For example, MMWP does not deny an access that a matching region allows.
-- When `debug_mode_i` = 0, the Debug Module address range has no special treatment.
-
-## Submodules
-
-None. The module instantiates no other design modules. Types and encodings correspond to those in `ibex_pkg`.
+- A TOR region whose lower bound is greater than or equal to its upper bound matches nothing.
+- Type 3 in a deciding region is denied, except in M-mode with MML=0 and L=0, where it is allowed.
+- Type 3 with no matching region follows the no-match rule. It is therefore allowed in M-mode when MMWP=0, even if MML=1.
+- With MML=0, the combination R=0, W=1 has no special meaning.
+- MMWP does not override a matching region.
+- The debug exemption requires `debug_mode_i`. The address window alone grants nothing.
 
 ## Where it is used
 
-`design/ibex_core.v`, module `ibex_core`, instantiates it as `pmp_i`, inside the generate branch used when PMP is enabled. All five parameters are passed through from the core.
+`design/ibex_core.v` (module `ibex_core`) instantiates this block when PMP is enabled. When PMP is disabled, the core instead treats all three error results as 0.
 
-| Port | Connected to |
-|---|---|
-| `csr_pmp_cfg_i` | `csr_pmp_cfg` |
-| `csr_pmp_addr_i` | `csr_pmp_addr` |
-| `csr_pmp_mseccfg_i` | `csr_pmp_mseccfg` |
-| `debug_mode_i` | `debug_mode` |
-| `priv_mode_i` | `pmp_priv_lvl` |
-| `pmp_req_addr_i` | `pmp_req_addr` |
-| `pmp_req_type_i` | `pmp_req_type` |
-| `pmp_req_err_o` | `pmp_req_err` |
-
-The three channels are indexed by the package constants `PMP_I`, `PMP_I2` (two instruction fetch checks) and `PMP_D` (data access). The CSR signals come from the core's CSR block. In the branch without PMP, `pmp_req_err` is tied to 0 on all three channels. See `ibex_core` for the exact expressions driving each channel's address, type and privilege. The module treats all channels identically.
+- The region configuration, region addresses and `mseccfg` value come from the core's control and status registers.
+- `debug_mode_i` is the core's debug-mode status.
+- Channel 0 checks instruction fetches.
+- Channel 1 is the second instruction-fetch check, for the following halfword (fetch address + 2), used for instructions that straddle a word boundary.
+- Channel 2 checks data loads and stores.
+- The instruction channels carry type 0 and the instruction-side privilege. The data channel carries type 1 or 2 and the load/store privilege.
+- The error results are fed back to the instruction fetch and load/store paths to raise access faults.
 
 ---
 

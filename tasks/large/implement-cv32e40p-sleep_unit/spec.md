@@ -1,8 +1,8 @@
 # Implement `cv32e40p_sleep_unit` in cv32e40p
 
-This folder holds a large design, openhwgroup/cv32e40p (https://github.com/openhwgroup/cv32e40p), with the body of one module, `cv32e40p_sleep_unit`, removed. `cv32e40p_sleep_unit.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openhwgroup/cv32e40p (https://github.com/openhwgroup/cv32e40p), with the body of one module, `cv32e40p_sleep_unit`, removed. `cv32e40p_sleep_unit.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `cv32e40p_sleep_unit` is used and which submodules you can instantiate (`cv32e40p_clock_gate`).
+The rest of the design is in `design/` and is read-only: read it to see how `cv32e40p_sleep_unit` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/cv32e40p_core.v` (module `cv32e40p_core`).
 
@@ -12,146 +12,104 @@ The original is SystemVerilog; every file here was converted to Verilog-2005 wit
 
 ## Purpose
 
-`cv32e40p_sleep_unit` controls the core's main clock gate and sleep indication. It:
+`cv32e40p_sleep_unit` is the core's clock and sleep controller. It:
 
-- turns a possibly brief `fetch_enable_i` into a sticky, registered fetch enable;
-- registers whether any part of the core is busy;
-- derives the clock-gate enable, and from it the gated core clock `clk_gated_o`;
-- signals on `core_sleep_o` that the core is asleep (clock gated after fetching has been enabled), which in normal operation follows a WFI.
+- turns `fetch_enable_i` into a sticky fetch enable;
+- produces the gated core clock `clk_gated_o` from the free-running clock `clk_ungated_i`;
+- reports on `core_sleep_o` that the core is asleep (started, not recently busy, and with no wake-up request).
 
 ## Parameters
 
 | Parameter | Meaning |
 |---|---|
-| `COREV_CLUSTER` | Selects PULP cluster sleep behaviour (`cv.elw` based) when nonzero, or WFI based sleep when 0. **Graded value: 0.** |
-
-The Behaviour section describes `COREV_CLUSTER = 0`. The nonzero variant is summarized in its own section below.
+| `COREV_CLUSTER` (default 0) | Selects the PULP cluster sleep protocol when non-zero. Only the value 0 is graded, and this specification describes only that configuration. |
 
 ## Ports
 
-**Clock, reset and test**
+| Group | Port | Dir | Meaning |
+|---|---|---|---|
+| Clock and reset | `clk_ungated_i` | in | Free-running clock; all state is timed by it |
+| | `rst_n` | in | Asynchronous reset, active low |
+| | `clk_gated_o` | out | Gated copy of `clk_ungated_i` |
+| | `scan_cg_en_i` | in | Test override that forces the clock gate open |
+| Sleep | `core_sleep_o` | out | 1 = core is asleep |
+| | `wake_from_sleep_i` | in | Wake-up request |
+| Fetch enable | `fetch_enable_i` | in | Start request; a single sampled pulse is enough |
+| | `fetch_enable_o` | out | Sticky fetch enable |
+| Activity | `if_busy_i`, `ctrl_busy_i`, `lsu_busy_i`, `apu_busy_i` | in | Each is 1 while that unit still needs the clock |
+| Cluster only | `pulp_clock_en_i`, `p_elw_start_i`, `p_elw_finish_i`, `debug_p_elw_no_sleep_i` | in | **No effect on any output** when `COREV_CLUSTER = 0` |
 
-| Port | Dir | Meaning |
-|---|---|---|
-| `clk_ungated_i` | in | Free-running clock. All state in this module uses its rising edge. |
-| `rst_n` | in | Asynchronous, active-low reset. |
-| `clk_gated_o` | out | Gated core clock. |
-| `scan_cg_en_i` | in | Test override that forces the clock gate open. It is only passed to the clock gate. |
+## Behaviour and timing contract
 
-**Sleep and fetch enable**
+"Rising edge" below means a rising edge of `clk_ungated_i`, never of `clk_gated_o`. Events at rising edges while `rst_n` is 0 do not count.
 
-| Port | Dir | Meaning |
-|---|---|---|
-| `core_sleep_o` | out | Core is sleeping. |
-| `fetch_enable_i` | in | Request to start fetching. A single sampled high is enough. |
-| `fetch_enable_o` | out | Sticky, registered version of `fetch_enable_i`. |
+### `fetch_enable_o`
 
-**Core status**
+- It is 1 if `fetch_enable_i` was 1 at at least one rising edge since `rst_n` was last low. Otherwise it is 0.
+- It changes from 0 to 1 only after a rising edge (one-edge latency, no combinational path from `fetch_enable_i`).
+- Once 1, it stays 1 until reset, whatever `fetch_enable_i` does.
+- `rst_n` low forces it to 0 immediately, without waiting for a clock.
 
-| Port | Dir | Meaning |
-|---|---|---|
-| `if_busy_i` | in | Instruction fetch stage busy. |
-| `ctrl_busy_i` | in | Controller busy. |
-| `lsu_busy_i` | in | Load/store unit busy. |
-| `apu_busy_i` | in | APU/FPU interface busy. |
-| `wake_from_sleep_i` | in | Wake-up request that ends WFI sleep. |
+### Recent activity
 
-**PULP cluster interface (no effect on any output when `COREV_CLUSTER = 0`)**
+The block is **recently busy** when at least one of `if_busy_i`, `ctrl_busy_i`, `lsu_busy_i`, `apu_busy_i` was 1 at the most recent rising edge.
 
-| Port | Dir | Meaning |
-|---|---|---|
-| `pulp_clock_en_i` | in | External clock enable from the cluster. |
-| `p_elw_start_i` | in | A `cv.elw` transaction starts. |
-| `p_elw_finish_i` | in | A `cv.elw` transaction finishes. |
-| `debug_p_elw_no_sleep_i` | in | Debug condition that suppresses `cv.elw` sleep. |
+- This depends only on that one edge. It is not sticky.
+- It is sampled at every rising edge, whether or not `fetch_enable_o` is 1 and even while the gated clock is stopped.
+- Reset clears it immediately. It stays false after reset release until a rising edge samples a busy input as 1.
+- The current values of the busy inputs have no combinational effect on any output.
 
-## Behaviour (`COREV_CLUSTER = 0`)
+### `core_sleep_o`
 
-### State
+- It is 1 exactly when `fetch_enable_o` is 1, `wake_from_sleep_i` is currently 0, and the block is not recently busy.
+- It is combinational in `wake_from_sleep_i`: raising it drops `core_sleep_o` in the same cycle, and lowering it can raise `core_sleep_o` in the same cycle.
+- A change in the busy inputs affects it only after the next rising edge.
+- It is 0 during reset and whenever `fetch_enable_o` is 0.
 
-All registers are clocked on the rising edge of `clk_ungated_i`, **not** the gated clock. All are cleared asynchronously while `rst_n` is 0 (assertion takes effect on the falling edge of `rst_n`, without a clock). Reset has priority over everything else.
+### `clk_gated_o`
 
-Please use these register names, which helps the formal equivalence matching.
+The **gate condition** is true when either of these holds:
 
-| Register | Reset | Value loaded at each rising edge when not in reset |
-|---|---|---|
-| `fetch_enable_q` | 0 | Set to 1 if `fetch_enable_i` is 1; otherwise holds. Only reset can clear it. |
-| `core_busy_q` | 0 | The OR of `if_busy_i`, `ctrl_busy_i`, `lsu_busy_i` and `apu_busy_i`. It is reloaded every edge, regardless of `fetch_enable_q` or the clock enable. |
-| `p_elw_busy_q` | 0 | Always 0 in this configuration. It never affects an output. |
+- `scan_cg_en_i` is 1; or
+- `fetch_enable_o` is 1 and (`wake_from_sleep_i` is 1 or the block is recently busy).
 
-### Internal clock enable
+The output behaves as a glitch-free, latch-based clock gate:
 
-`clock_en` is combinational: `fetch_enable_q` AND (`wake_from_sleep_i` OR `core_busy_q`).
+- While `clk_ungated_i` is low, `clk_gated_o` is 0. The gate follows the gate condition transparently during this phase.
+- While `clk_ungated_i` is high, `clk_gated_o` is 1 if the gate condition was true at the end of the preceding low phase, and 0 otherwise.
+- Changes to the gate condition during the high phase neither create nor cut short a pulse. They take effect from the next low phase.
+- Consequently, a given rising edge produces a gated edge according to the values in force just before it. State updated at that same edge influences only the following pulse.
 
-### Outputs
+## Port encodings
 
-| Output | Type | Function |
-|---|---|---|
-| `fetch_enable_o` | registered | Equals `fetch_enable_q`. |
-| `core_sleep_o` | combinational | `fetch_enable_q` AND NOT `clock_en`. Equivalently, `fetch_enable_q` AND NOT `wake_from_sleep_i` AND NOT `core_busy_q`. |
-| `clk_gated_o` | from clock gate | Output of the clock gate submodule, driven from `clk_ungated_i`, `clock_en` and `scan_cg_en_i`. |
-
-`core_sleep_o` does not depend on `debug_p_elw_no_sleep_i`, `pulp_clock_en_i`, `scan_cg_en_i` or the `p_elw_*` inputs. It also has no direct combinational dependence on the four busy inputs, which act only through `core_busy_q`.
-
-## Timing
-
-- **Fetch enable:** if `fetch_enable_i` is high at a rising edge (out of reset), `fetch_enable_o` is 1 immediately after that edge and stays 1 until reset. There is no combinational path from `fetch_enable_i` to any output.
-- **Busy tracking:** a change on the busy inputs affects `clock_en` and `core_sleep_o` only after the next rising edge, which is one cycle of latency.
-- **Wake-up:** `wake_from_sleep_i` is not registered. With `fetch_enable_q = 1`, raising it enables the clock and drops `core_sleep_o` in the same cycle. If it is deasserted while `core_busy_q` is 0, sleep returns immediately.
-- **Entering sleep:** after an edge at which all four busy inputs are 0, `core_sleep_o` is 1 provided `fetch_enable_q` is 1 and `wake_from_sleep_i` is 0.
-- **First cycle after fetch enable:** if all busy inputs were 0 at the edge that set `fetch_enable_q`, and there is no wake request, `core_sleep_o` is 1 right after that edge.
+All ports are single-bit and active high, except `rst_n`, which is active low. There are no opcodes or multi-bit fields.
 
 ## Corner cases
 
-- During reset, `fetch_enable_o = 0`, `core_sleep_o = 0` and `clock_en = 0`, whatever the other inputs are. `scan_cg_en_i` can still open the clock gate during reset.
-- Before the first sampled `fetch_enable_i`, `wake_from_sleep_i` and the busy inputs cannot enable the clock or assert sleep. `core_busy_q` still tracks the busy inputs during this time.
-- `fetch_enable_i` going low after it has been sampled high has no effect.
-- A `fetch_enable_i` pulse that is only present while `rst_n` is 0 is not remembered.
-- `scan_cg_en_i` changes neither `core_sleep_o` nor any state.
-
-## `COREV_CLUSTER` nonzero (not graded; for completeness of the parameter)
-
-- The next value of `p_elw_busy_q` is called `p_elw_busy_d`. It is 1 if `p_elw_start_i` is set; otherwise 0 if `p_elw_finish_i` is set; otherwise it holds. Start therefore has priority over finish.
-- The next value of `core_busy_q` is (`if_busy_i` OR `apu_busy_i`) when `p_elw_busy_d` is 1, and 1 otherwise.
-- `clock_en` is `fetch_enable_q` AND (`pulp_clock_en_i` OR `core_busy_q`).
-- `core_sleep_o` is `p_elw_busy_d` AND NOT `core_busy_q` AND NOT `debug_p_elw_no_sleep_i`.
-- `fetch_enable_q` behaves the same as for value 0.
-
-The two variants should be selected by a generate condition on the parameter.
-
-## Submodules
-
-Reuse the existing module `cv32e40p_clock_gate` from the read-only files, with instance name `core_clock_gate_i`. Do not write your own gating logic.
-
-| Clock gate port | Connect to |
-|---|---|
-| `clk_i` | `clk_ungated_i` |
-| `en_i` | `clock_en` |
-| `scan_cg_en_i` | `scan_cg_en_i` |
-| `clk_o` | `clk_gated_o` |
+- **Start-up:** At the first rising edge that samples `fetch_enable_i` = 1, no gated pulse occurs unless `scan_cg_en_i` is 1. After that edge, `fetch_enable_o` is 1. If a busy input was 1 at that same edge, the block is already recently busy. Otherwise, with `wake_from_sleep_i` = 0, `core_sleep_o` is 1.
+- **Before start:** Busy and wake inputs cannot open the gate or assert `core_sleep_o` while `fetch_enable_o` is 0.
+- **After start:** With `fetch_enable_o` = 1, the non-scan part of the gate condition is exactly the inverse of `core_sleep_o`.
+- **Scan override:** `scan_cg_en_i` affects only `clk_gated_o`. It works during reset and before fetch enable, and does not change `core_sleep_o` or `fetch_enable_o`.
+- **Reset and clock phase:** Reset clears `fetch_enable_o` and `core_sleep_o` at once. A gated pulse already in its high phase is not truncated by reset or by anything else.
+- **Simultaneous inputs:** Busy inputs are simply ORed, with no priority among them. Wake and recent activity are likewise ORed.
 
 ## Where it is used
 
-`design/cv32e40p_core.v`, module `cv32e40p_core`, instantiates it as `sleep_unit_i` and passes down the core's `COREV_CLUSTER`.
+`design/cv32e40p_core.v` (module `cv32e40p_core`) instantiates it once:
 
-| Sleep unit port | Connection in the core |
+| Port | Connection in the core |
 |---|---|
-| `clk_ungated_i` | core input `clk_i` |
-| `rst_n` | core input `rst_ni` |
-| `clk_gated_o` | internal net `clk`, the gated clock for the core logic (for example `if_stage_i`) |
-| `scan_cg_en_i` | core input `scan_cg_en_i` |
-| `core_sleep_o` | core output `core_sleep_o` |
-| `fetch_enable_i` | core input `fetch_enable_i` |
-| `fetch_enable_o` | internal net `fetch_enable` |
-| `if_busy_i` | `if_busy` |
-| `ctrl_busy_i` | `ctrl_busy` |
-| `lsu_busy_i` | `lsu_busy` |
-| `apu_busy_i` | `apu_busy_o` |
-| `pulp_clock_en_i` | core input `pulp_clock_en_i` |
-| `p_elw_start_i` | `p_elw_start` |
-| `p_elw_finish_i` | `p_elw_finish` |
-| `debug_p_elw_no_sleep_i` | `debug_p_elw_no_sleep` |
-| `wake_from_sleep_i` | `wake_from_sleep` |
+| `clk_ungated_i`, `rst_n` | Core inputs `clk_i`, `rst_ni` |
+| `scan_cg_en_i`, `fetch_enable_i`, `pulp_clock_en_i` | Core inputs of the same names |
+| `if_busy_i` | `if_busy`, from the instruction fetch stage |
+| `ctrl_busy_i` | `ctrl_busy`, from the decode stage/controller |
+| `lsu_busy_i` | `lsu_busy`, from the load/store unit |
+| `apu_busy_i` | `apu_busy_o`, the APU/FPU activity indication |
+| `p_elw_start_i`, `p_elw_finish_i` | `p_elw_start`, `p_elw_finish`, event-load progress indications |
+| `debug_p_elw_no_sleep_i`, `wake_from_sleep_i` | `debug_p_elw_no_sleep`, `wake_from_sleep`, from the decode stage/controller |
+| `clk_gated_o` | Net `clk`, which clocks the core logic (for example the fetch stage) |
+| `fetch_enable_o` | Net `fetch_enable`, used by the core's control logic |
+| `core_sleep_o` | Core output `core_sleep_o` |
 
 ---
 

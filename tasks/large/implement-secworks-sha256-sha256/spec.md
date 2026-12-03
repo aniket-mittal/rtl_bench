@@ -1,110 +1,101 @@
 # Implement `sha256` in secworks_sha256
 
-This folder holds a large design, secworks/sha256 (https://github.com/secworks/sha256), with the body of one module, `sha256`, removed. `sha256.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, secworks/sha256 (https://github.com/secworks/sha256), with the body of one module, `sha256`, removed. `sha256.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `sha256` is used and which submodules you can instantiate (`sha256_core`).
+The rest of the design is in `design/` and is read-only: read it to see how `sha256` is used. You may instantiate modules from `design/`.
 
-It is the top module of this design configuration; its submodules are in `design/`.
+It is the top module of this design configuration.
 
 ## Purpose
 
-`sha256` is the top-level wrapper of a SHA-224/SHA-256 hash core. It provides a simple 32-bit, word-addressed register interface. Through it, a host loads a 512-bit message block, issues init/next commands, selects the mode, polls status and reads the 256-bit digest. All hashing is done by the existing submodule `sha256_core`. The wrapper contains only the bus registers, the address decoding and the read multiplexer.
+`sha256` is a memory-mapped SHA-256 / SHA-224 hashing peripheral. A host writes a 512-bit message block and a command over a 32-bit register bus, polls status, and reads the digest. It hashes one block per command, and multi-block messages are chained. Padding is the host's job. The functions are those of FIPS 180-4.
 
 ## Parameters
 
-The module has no parameters. All addresses and constants below are fixed internal constants.
+None.
 
 ## Ports
 
-| Group | Port | Meaning |
+| Group | Ports | Meaning |
 |---|---|---|
-| Clock/reset | `clk` | Clock. All state updates on the rising edge. |
-| | `reset_n` | Asynchronous, active-low reset. |
-| Control | `cs` | Chip select. Qualifies every bus access. |
-| | `we` | With `cs`: 1 = write, 0 = read. |
-| Data | `address` | Word address of the register being accessed. |
-| | `write_data` | Write data. |
-| | `read_data` | Read data (combinational). |
-| | `error` | Error flag. It is **constant 0** for every input and state, including illegal addresses and writes to read-only addresses. |
+| Clock/reset | `clk`, `reset_n` | Rising-edge clock; asynchronous, active-low reset |
+| Control | `cs`, `we` | `cs`=1 selects the block; `we`=1 means write, `we`=0 means read |
+| Bus | `address`, `write_data`, `read_data` | Word address, write value, read value |
+| Status | `error` | Always 0, for every input and during reset |
 
-The header is preceded by the directive that sets the default net type to none, so declare all nets explicitly.
+## Behaviour and timing contract
 
-## Submodule: `sha256_core`
+**Bus.** There is no handshake or wait state. A write takes effect at each rising edge where `reset_n`=1, `cs`=1 and `we`=1. Back-to-back writes on every cycle are allowed.
 
-Instantiate the existing `sha256_core` once (suggested instance name `core`).
+`read_data` is a combinational function of `cs`, `we`, `address` and the current stored or status values. It is 0 whenever `cs`=0 or `we`=1. Reads have no side effects.
 
-| Core port | Direction (from core) | Connected to |
+## Port encodings
+
+| Address | Access | Read value / write effect |
 |---|---|---|
-| `clk` | in | `clk` |
-| `reset_n` | in | `reset_n` |
-| `init` | in | the init command register |
-| `next` | in | the next command register |
-| `mode` | in | the mode register |
-| `block` (512 bits) | in | concatenation of the 16 block registers, with word 0 in bits [511:480] and word 15 in bits [31:0] |
-| `ready` | out | sampled into the ready register |
-| `digest` (256 bits) | out | captured into the digest register |
-| `digest_valid` | out | sampled into the digest-valid register, and used as the load enable of the digest register |
+| 0x00 | R | 0x73686132 |
+| 0x01 | R | 0x2d323536 |
+| 0x02 | R | 0x312e3830 |
+| 0x08 | R/W | Control: bit 0 init, bit 1 next, bit 2 mode (1 = SHA-256, 0 = SHA-224). Bits 31:3 are ignored on write and read 0 |
+| 0x09 | R | Status: bit 0 ready, bit 1 digest valid; other bits 0 |
+| 0x10–0x1F | R/W | Message block words 0–15. Word 0 (0x10) is the most significant, i.e. SHA word W0 |
+| 0x20–0x27 | R | Digest words H0 (0x20) through H7 (0x27) |
 
-The core's inputs come directly from the wrapper's registers. No bus signal reaches the core combinationally.
+All other addresses read 0 and ignore writes. Writes to read-only addresses are ignored.
 
-## Registers
+**Control readback.**
+- Mode holds the bit 2 value of the most recent control write. Every control write updates it, including writes with neither command bit set and writes made while busy.
+- Init and next read back as the written values only during the single cycle following the edge of a control write. After any edge without a control write they read 0.
 
-All wrapper registers use the rising edge of `clk` with asynchronous reset on the falling edge of, or low level of, `reset_n`. The suggested names help formal equivalence matching.
+**Block words** hold the last value written and may be rewritten at any time.
 
-| Register (suggested name) | Width | Reset value | Update when not in reset |
+## Hash commands and latency
+
+Let E0 be an edge with a control write that has bit 0 or bit 1 set, and let En be the n-th rising edge after it.
+
+**Acceptance.** The command is accepted if no earlier accepted command is in progress. After an accepted command at E0, any command written at edges E1 through E65 is discarded, not queued. A command written at E66 or later is accepted. After reset, the block is immediately able to accept commands, including at the first edge with `reset_n`=1.
+
+**What is hashed.**
+- The message block is the 16 words as they stand just after E0. Writes at E1 or later do not affect this operation.
+- Mode is bit 2 of the E0 write. Later mode writes do not affect this operation.
+- **Init** (bit 0) starts a new message from the FIPS 180-4 initial hash value for SHA-256 or SHA-224, according to mode.
+- **Next** (bit 1 only) continues from the result of the most recently completed operation. Mode has no effect on it. If nothing has completed or been started since reset, the starting hash value is all zeros.
+- If both bits are set, init wins.
+
+The result is the standard 64-round compression of the block, followed by word-wise addition modulo 2^32 to the starting hash value.
+
+**Visible timing for an accepted command.**
+
+| Interval | Ready | Digest valid | Digest words |
 |---|---|---|---|
-| `init_reg` | 1 | 0 | Loaded **every cycle**. It takes `write_data[0]` if this cycle is a CTRL write, otherwise 0. |
-| `next_reg` | 1 | 0 | Loaded **every cycle**. It takes `write_data[1]` if this cycle is a CTRL write, otherwise 0. |
-| `mode_reg` | 1 | **1** (SHA-256) | Takes `write_data[2]` on a CTRL write, otherwise holds. 1 = SHA-256, 0 = SHA-224. |
-| `ready_reg` | 1 | 0 | Loaded every cycle from the core's `ready`. |
-| `digest_valid_reg` | 1 | 0 | Loaded every cycle from the core's `digest_valid`. |
-| `digest_reg` | 256 | 0 | Loads the core's `digest` in any cycle where the core's `digest_valid` is 1 (the unregistered core output), otherwise holds. |
-| `block_reg[0..15]` | 16 × 32 | all 0 | On a block write, the entry indexed by `address[3:0]` takes `write_data`. All others hold. |
+| After E0, before E2 | unchanged (1) | unchanged | unchanged |
+| After E2, before E67 | 0 | 0 | previous values held |
+| After E67 | 1 | 1 | new result |
 
-Definitions:
-- **CTRL write:** `cs` = 1, `we` = 1 and `address` = 0x08.
-- **Block write:** `cs` = 1, `we` = 1 and `address` in 0x10 to 0x1F inclusive.
+Ready, valid and the result then persist until two edges after the next accepted command. If that command is written at E66, ready, valid and the new result still appear after E67, and ready and valid drop after E68.
 
-Writes to any other address have no effect.
+In SHA-224 mode, all eight digest addresses still return the computed words. H7 is not zeroed, and the user ignores it.
 
-## Read behaviour (`read_data`)
+The latency figures above should be confirmed cycle-exactly against the rest of the supplied design in simulation.
 
-`read_data` is purely combinational from `cs`, `we`, `address` and the wrapper registers. It is 0 whenever `cs` = 0 or `we` = 1. When `cs` = 1 and `we` = 0:
+## Reset
 
-| `address` | `read_data` |
-|---|---|
-| 0x00 | 0x73686132 (ASCII "sha2") |
-| 0x01 | 0x2d323536 (ASCII "-256") |
-| 0x02 | 0x312e3830 (ASCII "1.80") |
-| 0x08 (CTRL) | bit 0 = `init_reg`, bit 1 = `next_reg`, bit 2 = `mode_reg`, bits 31:3 = 0 |
-| 0x09 (STATUS) | bit 0 = `ready_reg`, bit 1 = `digest_valid_reg`, bits 31:2 = 0 |
-| 0x10 to 0x1F | `block_reg[address[3:0]]` |
-| 0x20 to 0x27 | digest word *i* = `address` − 0x20, most significant first: bits [255 − 32·*i* : 224 − 32·*i*] of `digest_reg`. So 0x20 gives [255:224] and 0x27 gives [31:0]. |
-| all others | 0 |
+Assertion of `reset_n`=0 takes effect immediately, without a clock. It aborts any operation and discards pending commands. It clears all block words, digest words, the chaining history, init, next, ready and valid, and sets mode to 1.
 
-All 8 address bits are decoded. There is no aliasing.
+`read_data` stays combinational during reset. The ID addresses read their constants, 0x08 reads 0x00000004, and status, block and digest addresses read 0.
 
-## Timing
-
-- **Reads** have zero latency. They show register values as they are before the next clock edge.
-- **CTRL write in cycle N:** `init_reg`, `next_reg` and `mode_reg` show the written bits during cycle N+1, and the core sees them then. `init_reg` and `next_reg` return to 0 in cycle N+2 unless another CTRL write with those bits set occurred in cycle N+1. Back-to-back writes therefore keep them high.
-- **Block write in cycle N:** the new word is visible on readback and on the core's `block` input from cycle N+1.
-- **Status:** `ready_reg` and `digest_valid_reg` lag the core's outputs by exactly one cycle.
-- **Digest:** `digest_reg` reflects the core's digest from the cycle after `digest_valid` was high. It keeps reloading every cycle while `digest_valid` stays high, and holds the last value after it drops.
+After release, ready reads 0 until the first rising edge, then 1. Valid stays 0 until a command completes.
 
 ## Corner cases
 
-- The wrapper does no gating on core busy or ready. Block, CTRL and mode writes are accepted at any time, including during hashing, and are passed to the core as described.
-- `init` and `next` may both be written as 1. Both are forwarded, and any arbitration belongs to the core.
-- Every CTRL write updates the mode from bit 2, even a write intended only to issue init or next. Bits 31:3 of the write are ignored.
-- Reading CTRL in the cycle after a command write returns the still-high command bits. Later reads return them as 0.
-- Because the ready register resets to 0, STATUS reads 0 during reset and until the first clock edge after release has sampled the core.
-- Asserting reset clears all registers immediately, without waiting for a clock edge. Reads remain combinational during reset and return the reset values or constants (for example, CTRL reads 0x4).
-- A cycle with `cs` = 0 changes no block or mode state. `init_reg` and `next_reg` are cleared, and the status and digest registers keep tracking the core.
+- A command written at the first edge after reset leaves ready at 1 after E1 and drops it after E2.
+- A discarded command still updates mode, and its init/next bits still read back for one cycle.
+- A control write of 0 (or 4) starts nothing.
+- A write with `cs`=0 does nothing.
 
 ## Where it is used
 
-`sha256` is the top module of this design configuration, so nothing in the design instantiates it. All its ports are primary I/O, driven by an external bus master (or testbench). In grading, every input may take any value in any cycle.
+This is the top module of this design configuration. Its ports are the external bus interface.
 
 ---
 

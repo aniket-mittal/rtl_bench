@@ -1,8 +1,8 @@
 # Implement `serv_rf_ram_if` in serv
 
-This folder holds a large design, olofk/serv (https://github.com/olofk/serv), with the body of one module, `serv_rf_ram_if`, removed. `serv_rf_ram_if.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, olofk/serv (https://github.com/olofk/serv), with the body of one module, `serv_rf_ram_if`, removed. `serv_rf_ram_if.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `serv_rf_ram_if` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `serv_rf_ram_if` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/serv_rf_top.v` (module `serv_rf_top`).
 
@@ -10,167 +10,109 @@ Graded at parameter values: `width = 2`, `W = 1`, `reset_strategy = "MINI"`, `cs
 
 ## Purpose
 
-`serv_rf_ram_if` connects the bit-serial SERV core to a register file held in a synchronous SRAM with `width`-bit words. The core sees two serial read streams and two serial write streams of `W` bits per cycle. This module:
-
-- deserializes the two write streams into `width`-bit words and time-multiplexes them onto one RAM write port;
-- time-multiplexes reads of two registers onto one RAM read port and serializes the returned words;
-- sequences both with a free-running cycle counter that is realigned by the read and write requests, and produces `o_ready`.
+`serv_rf_ram_if` connects SERV's bit-serial register-file accesses to a synchronous RAM that is `width` bits wide. It serves two read streams and two write streams, one bit per cycle each, by time-multiplexing them onto one RAM read port and one RAM write port. Registers include the GPRs, followed by the CSRs.
 
 ## Parameters
 
-| Name | Graded value | Meaning |
+| Parameter | Graded value | Meaning |
 |---|---|---|
 | `width` | 2 | RAM data width |
-| `W` | 1 | Serial datapath width, in bits per cycle |
-| `reset_strategy` | "MINI" | Any value other than "NONE" enables the synchronous reset of the control registers listed below. "NONE" ignores `i_rst`. |
-| `csr_regs` | 4 | Number of CSR registers stored after the GPRs. It has no effect on this module's logic. |
-| `B` | 0 | MSB index of the serial data ports (`W`−1) |
-| `raw` | 6 | Register address width |
-| `l2w` | 1 | log2 of `width`; need not be used |
-| `aw` | 10 | RAM address width: 6 register bits plus 4 chunk-index bits |
+| `W` | 1 | Serial datapath width |
+| `reset_strategy` | "MINI" | "MINI" resets the minimum needed for control; "NONE" relies on startup values |
+| `csr_regs` | 4 | Number of CSRs stored after the GPRs; no effect on port behaviour |
+| `B` | 0 | MSB index of serial data (`W`−1) |
+| `raw` | 6 | Register number width |
+| `l2w` | 1 | log2(`width`) |
+| `aw` | 10 | RAM address width |
 
-Derived quantities at the graded values: the ratio `width`/`W` is 2. The cycle counter is 5 bits wide (MSB index 4 − log2(`W`)). One 32-bit register occupies 16 RAM words of 2 bits each. Only this configuration is graded.
+Only the graded configuration is specified below.
 
 ## Ports
 
-**Clock and reset**
-- `i_clk`: clock. All state updates on its rising edge.
-- `i_rst`: synchronous, active-high reset.
+- **Clock and reset:** `i_clk` (rising edge); `i_rst` (synchronous, active high).
+- **Requests:** `i_rreq` starts a read access, `i_wreq` starts a write access, and `o_ready` is the grant.
+- **Serial write:** `i_wreg0`/`i_wreg1` are register numbers, `i_wen0`/`i_wen1` are write enables, and `i_wdata0`/`i_wdata1` are serial data, LSB first.
+- **Serial read:** `i_rreg0`/`i_rreg1` are register numbers; `o_rdata0`/`o_rdata1` are serial data, LSB first.
+- **RAM:** `o_waddr`, `o_wdata`, `o_wen` form the write port. `o_raddr`, `o_ren` form the read port, and `i_rdata` is the read data. The RAM normally returns data the cycle after the address.
 
-**Core-side handshake**
-- `i_wreq`: request to start a write sequence.
-- `i_rreq`: request to start a read sequence.
-- `o_ready`: tells the core that the requested sequence may proceed.
+## Behaviour and timing contract
 
-**Core-side write**
-- `i_wreg0`, `i_wreg1`: destination register numbers for write channels 0 and 1.
-- `i_wen0`, `i_wen1`: write enables for the two channels.
-- `i_wdata0`, `i_wdata1`: serial write data, LSB first.
+### Access phase (timing reference)
 
-**Core-side read**
-- `i_rreg0`, `i_rreg1`: source register numbers.
-- `o_rdata0`, `o_rdata1`: serial read data, LSB first.
+"Cycle n" is the interval ending in a rising edge; inputs "in cycle n" are those sampled at that edge. Each cycle has a phase P(n), from 0 to 31, fixed entirely by earlier port events.
 
-**RAM side**
-- `o_waddr`, `o_wdata`, `o_wen`: RAM write port.
-- `o_raddr`, `o_ren`: RAM read port.
-- `i_rdata`: RAM read data. The attached RAM is synchronous, so data arrives the cycle after the address. This module just samples `i_rdata` at the times below.
+Let m be the most recent cycle before n in which `i_rst`, `i_wreq` or `i_rreq` was 1. Then P(n) = (S + n − m − 1) mod 32, where:
 
-## State
-
-Using these register names is recommended, since it helps equivalence matching.
-
-| Register | Bits | Reset by `i_rst`? | Role |
-|---|---|---|---|
-| `rcnt` | 5 | yes, to 0 | cycle counter |
-| `rgate` | 1 | yes, to 0 | read-enable window |
-| `rreq_r` | 1 | yes, to 0 | `i_rreq` delayed one cycle |
-| `rgnt` | 1 | yes, to 0 | `rreq_r` delayed one cycle |
-| `rtrig1` | 1 | **no** | `rcnt[0]` delayed one cycle |
-| `wen0_r`, `wen1_r` | 1 each | **no** | latched write enables |
-| `wdata0_r` | 2 | **no** | channel 0 write shift register |
-| `wdata1_r` | 3 | **no** | channel 1 write shift register |
-| `rdata0` | 2 | **no** | channel 0 read shift register |
-| `rdata1` | 1 | **no** | channel 1 read holding bit |
-
-Registers marked "no" behave identically whether or not `i_rst` is asserted. They need no initial values.
-
-## Behaviour: sequential
-
-All right-hand sides use the values from before the clock edge.
-
-**`rcnt`**, in priority order (highest first):
-1. `i_rst`: becomes 0.
-2. `i_wreq`: becomes 2, including when `i_rreq` is also high.
-3. `i_rreq`: becomes 0.
-4. Otherwise: `rcnt` + 1, wrapping from 31 to 0. It never stops.
-
-**`rgate`**
-1. `i_rst`: becomes 0.
-2. Else, if `i_rreq` is high or `rcnt` = 31: takes the value of `i_rreq`.
-3. Else: holds.
-
-`i_wreq` has no direct effect on `rgate`. It affects it only by changing `rcnt`.
-
-**`rreq_r` and `rgnt`**: `rreq_r` takes `i_rreq`, and `rgnt` takes `rreq_r`. Both become 0 under `i_rst`.
-
-**`rtrig1`**: takes `rcnt[0]` every cycle.
-
-**`wen0_r` and `wen1_r`**: when `rcnt[0]` = 1, they take `i_wen0` and `i_wen1` respectively. Otherwise they hold.
-
-**`wdata0_r`**: every cycle it shifts right by one, and `i_wdata0` enters at bit 1.
-
-**`wdata1_r`**: every cycle it shifts right by one, and `i_wdata1` enters at bit 2.
-
-**`rdata0`**
-- When `rcnt[0]` = 1: loads all of `i_rdata`.
-- Otherwise: shifts right by one, with 0 entering at bit 1.
-
-**`rdata1`**: when `rtrig1` = 1, takes `i_rdata[1]`. Otherwise it holds.
-
-## Behaviour: outputs
-
-All outputs are combinational functions of the current state and inputs.
-
-Define the 5-bit value `wcnt` = (`rcnt` − 4) mod 32. This means `wcnt[0]` equals `rcnt[0]`, and `wcnt[4:1]` = (`rcnt[4:1]` − 2) mod 16.
-
-| Output | Value |
+| Inputs in cycle m (priority order) | S |
 |---|---|
-| `o_ready` | `rgnt` OR `i_wreq` (combinational path from `i_wreq`, also active during reset) |
-| `o_waddr` | upper 6 bits: `i_wreg1` if `rcnt[0]` = 1, else `i_wreg0`. Lower 4 bits: `wcnt[4:1]`. |
-| `o_wdata` | `wdata1_r[1:0]` if `rcnt[0]` = 1, else `wdata0_r[1:0]`. Bit 2 of `wdata1_r`, the newest bit, is not included. |
-| `o_wen` | (`rtrig1` AND `wen0_r`) OR (`rcnt[0]` AND `wen1_r`) |
-| `o_raddr` | upper 6 bits: `i_rreg1` if `rcnt[0]` = 1, else `i_rreg0`. Lower 4 bits: `rcnt[4:1]`, without the −2 offset. |
-| `o_ren` | `rgate` |
-| `o_rdata0` | `rdata0[0]` |
-| `o_rdata1` | `i_rdata[0]` if `rtrig1` = 1 (combinational pass-through), else `rdata1` |
+| `i_rst`=1 | 0 |
+| else `i_wreq`=1 (with or without `i_rreq`) | 2 |
+| else `i_rreq`=1 | 0 |
 
-## Timing (undisturbed sequences)
+The phase runs and wraps continuously, whether or not an access is in progress. "Odd cycle" means a cycle with odd P.
 
-**Read, with `i_rreq` pulsed in cycle T**
+### `o_ready` (combinational from `i_wreq`)
 
-| Cycle | `rcnt` | Activity |
-|---|---|---|
-| T+1 | 0 | `o_ren` = 1; address is {`i_rreg0`, chunk 0} |
-| T+2 | 1 | `o_ready` = 1; address is {`i_rreg1`, chunk 0}; `i_rdata` (register 0 word) is loaded into `rdata0` at the end of the cycle |
-| T+3 | 2 | `o_rdata0` is bit 0 of register 0; `o_rdata1` = `i_rdata[0]`, bit 0 of register 1; `rdata1` captures `i_rdata[1]` |
-| T+4 | 3 | `o_rdata0` and `o_rdata1` give bit 1; the next register 0 word is loaded |
+`o_ready` in cycle n is 1 if `i_wreq`(n)=1. It is also 1 if `i_rreq`(n−2)=1 and `i_rst` was 0 in both cycles n−2 and n−1. Otherwise it is 0. So a read is granted exactly two cycles after its request, and a write is granted in the same cycle. Back-to-back read requests each produce their own grant, unless reset removes it.
 
-The pattern repeats every 2 cycles. `o_ren` stays high through the cycle where `rcnt` = 31 and falls afterwards, unless `i_rreq` is high in that cycle.
+### `o_raddr` (combinational from the register numbers)
 
-**Write, with `i_wreq` pulsed in cycle T**
+`o_raddr` = {R, floor(P(n)/2) as 4 bits}. R is the current `i_rreg1` in odd cycles and the current `i_rreg0` in even cycles. It is driven at all times, regardless of `o_ren`.
 
-| Cycle | `rcnt` / `wcnt` | Activity |
-|---|---|---|
-| T | any | `o_ready` = 1 immediately |
-| T+1 | 2 / 30 | first serial bit (bit 0) is on `i_wdata0` and `i_wdata1` |
-| T+2 | 3 / 31 | bit 1 is presented; the write enables are latched at the end of the cycle |
-| T+3 | 4 / 0 | channel 0 write: address {`i_wreg0`, 0}, data {bit 1, bit 0}, enabled by `wen0_r` |
-| T+4 | 5 / 1 | channel 1 write: address {`i_wreg1`, 0}, data {bit 1, bit 0} of stream 1, enabled by `wen1_r` |
+### `o_ren` (changes only after a clock edge)
 
-This continues with the next chunk every 2 cycles. The write enables are re-latched on every odd count. There is no separate stop condition: writing continues for as long as the latched enables are set.
+Consider the most recent cycle k before n in which `i_rst`=1, or `i_rreq`=1, or P(k)=31. `o_ren`(n) = 1 only if `i_rreq`(k)=1 and `i_rst`(k)=0; otherwise it is 0.
+
+So reading is enabled from the cycle after `i_rreq` until the phase next completes 31 or reset occurs. `i_wreq` alone does not change the enable directly, but by restarting the phase it can postpone the end.
+
+### `o_rdata0` (changes only after a clock edge)
+
+Apply the first matching rule:
+1. If cycle n−1 was odd: `i_rdata`[0] as it was in cycle n−1.
+2. Else if cycle n−2 was odd: `i_rdata`[1] as it was in cycle n−2.
+3. Else: 0.
+
+### `o_rdata1`
+
+- If cycle n−1 was odd: the current `i_rdata`[0] (combinational).
+- Otherwise: `i_rdata`[1] as it was in the most recent cycle j < n for which cycle j−1 was odd. The value is held until the next such cycle.
+
+Neither read output depends on `o_ren`.
+
+### `o_waddr` (combinational from the register numbers)
+
+`o_waddr` = {V, (floor(P(n)/2) − 2) mod 16}. V is the current `i_wreg1` in odd cycles and the current `i_wreg0` in even cycles.
+
+### `o_wdata` (registered data, selected by phase)
+
+Written as {bit1, bit0}:
+- Odd cycle n: {`i_wdata1`(n−2), `i_wdata1`(n−3)}.
+- Even cycle n: {`i_wdata0`(n−1), `i_wdata0`(n−2)}.
+
+### `o_wen`
+
+- Odd cycle n: equals `i_wen1` as sampled in the most recent odd cycle before n.
+- Even cycle n with cycle n−1 odd: equals `i_wen0`(n−1).
+- Even cycle n with cycle n−1 even: 0.
+
+Write enables presented in even cycles are ignored. `o_wen` does not depend on `i_wreq`, so it follows these rules at all times.
+
+## Port encodings
+
+A RAM address is register number × 16 + 2-bit chunk index (0–15). Chunk c holds register bits [2c+1:2c]. All 64 register numbers are passed through unchanged. No arithmetic or range checking is applied to them.
 
 ## Corner cases
 
-- Requests may arrive in any cycle, including back to back or mid-sequence, and always reload `rcnt` as above. Holding a request high keeps `rcnt` at the reload value.
-- `rreq_r` and `rgnt` are a plain two-stage delay of `i_rreq`, so every high cycle of `i_rreq` produces a grant two cycles later unless reset intervenes. This is independent of `i_wreq`.
-- Reset overrides requests for `rcnt`, `rgate`, `rreq_r` and `rgnt`. The datapath registers and `rtrig1` keep updating during reset, based on the pre-edge `rcnt` and `rtrig1`.
-- `o_wen`, `o_wdata`, `o_waddr`, `o_raddr` and `o_rdata1` are not gated by reset, `rgate` or any request.
-- `o_wen` can be driven by both terms at once, for example after a counter reload leaves `rtrig1` = 1 while `rcnt[0]` = 1. The address and data selection still follows `rcnt[0]` alone, so channel 1 is selected in that case.
-- The register number inputs are not registered. Changes appear on the addresses in the same cycle.
-
-## Submodules
-
-None. All logic is local to this module.
+- Requests are never refused or queued. A new request in any cycle, including mid-access or back-to-back, restarts the phase from the next cycle.
+- With `i_rreq` and `i_wreq` together, S=2, read enable is turned on, `o_ready` is 1 immediately, and a grant also follows two cycles later.
+- Reset affects only the phase, `o_ren` and the delayed read grant, and takes effect after the edge. In the following cycle P=0, `o_ren`=0 and `o_ready`=`i_wreq`.
+- Reset does not mask `i_wreq` on `o_ready`.
+- Reset does **not** clear read data, write data history, sampled write enables, or the dependence on earlier cycles' parity. The rules above continue to apply across reset, so `o_wen` can be 1 during reset or just after it.
+- After a restart, "cycle n−1 was odd" refers to the phase that cycle actually had before the restart.
 
 ## Where it is used
 
-`design/serv_rf_top.v` (module `serv_rf_top`) instantiates it as `rf_ram_if`.
-
-- **Parameters:** it overrides `width` (from `RF_WIDTH`), `reset_strategy` (from `RESET_STRATEGY`), `csr_regs` (from `CSR_REGS`) and `W`. The others keep their defaults.
-- **Clock and reset:** `i_clk` is driven by `clk`, and `i_rst` by `i_rst`.
-- **Core side:** `i_wreq`, `i_rreq` and `o_ready` connect to `rf_wreq`, `rf_rreq` and `rf_ready`. The register numbers, write enables and serial data connect to the like-named nets (`wreg0`/`wreg1`, `wen0`/`wen1`, `wdata0`/`wdata1`, `rreg0`/`rreg1`, `rdata0`/`rdata1`), which are shared with the `serv_top` instance `cpu`.
-- **RAM side:** `o_waddr`, `o_wdata`, `o_wen`, `o_raddr`, `o_ren` and `i_rdata` connect through `waddr`, `wdata`, `wen`, `raddr`, `ren` and `rdata` to the `serv_rf_ram` instance `rf_ram`.
+`design/serv_rf_top.v` (module `serv_rf_top`) instantiates it with `width`=`RF_WIDTH`, and passes `reset_strategy`, `csr_regs` and `W`. `i_clk` and `i_rst` come from the top-level `clk` and `i_rst`. The requests, register numbers, write enables and write data come from the `serv_top` CPU, which also receives `o_ready` and the serial read data. The RAM-side ports connect to `serv_rf_ram`, which supplies `i_rdata`.
 
 ---
 

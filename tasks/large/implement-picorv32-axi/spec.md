@@ -1,122 +1,103 @@
 # Implement `picorv32_axi` in picorv32
 
-This folder holds a large design, YosysHQ/picorv32 (https://github.com/YosysHQ/picorv32), with the body of one module, `picorv32_axi`, removed. `picorv32_axi.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, YosysHQ/picorv32 (https://github.com/YosysHQ/picorv32), with the body of one module, `picorv32_axi`, removed. `picorv32_axi.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `picorv32_axi` is used and which submodules you can instantiate (`picorv32`, `picorv32_axi_adapter`).
+The rest of the design is in `design/` and is read-only: read it to see how `picorv32_axi` is used. You may instantiate modules from `design/`.
 
-It is the top module of this design configuration; its submodules are in `design/`.
+It is the top module of this design configuration.
 
 Graded at parameter values: `ENABLE_COUNTERS = 1'b1`, `ENABLE_COUNTERS64 = 1'b1`, `ENABLE_REGS_16_31 = 1'b1`, `ENABLE_REGS_DUALPORT = 1'b1`, `TWO_STAGE_SHIFT = 1'b1`, `BARREL_SHIFTER = 1'b0`, `TWO_CYCLE_COMPARE = 1'b0`, `TWO_CYCLE_ALU = 1'b0`, `COMPRESSED_ISA = 1'b0`, `CATCH_MISALIGN = 1'b1`, `CATCH_ILLINSN = 1'b1`, `ENABLE_PCPI = 1'b0`, `ENABLE_MUL = 1'b1`, `ENABLE_FAST_MUL = 1'b0`, `ENABLE_DIV = 1'b1`, `ENABLE_IRQ = 1'b0`, `ENABLE_IRQ_QREGS = 1'b1`, `ENABLE_IRQ_TIMER = 1'b1`, `ENABLE_TRACE = 1'b0`, `REGS_INIT_ZERO = 1'b0`, `MASKED_IRQ = 0`, `LATCHED_IRQ = 32'b11111111111111111111111111111111`, `PROGADDR_RESET = 0`, `PROGADDR_IRQ = 16`, `STACKADDR = 32'b11111111111111111111111111111111` (the defaults in the header). The module only has to be correct at these values.
 
 ## Purpose
 
-`picorv32_axi` is the top-level wrapper that gives the PicoRV32 RISC-V core an AXI4-Lite master memory interface. It is purely structural. It contains one CPU core and one bus adapter, which converts the core's simple valid/ready memory interface into AXI4-Lite channels. The wrapper adds no logic, registers, state machines or output modifications of its own.
+`picorv32_axi` is the top-level, AXI4-Lite-master version of the PicoRV32 RISC-V processor (RV32IM in the graded configuration). It fetches instructions and loads and stores data over a single AXI4-Lite port.
 
-## Submodules
-
-Both already exist in the read-only design files. Reuse them; do not reimplement the core or the adapter.
-
-| Module | Suggested instance name | Role |
-|---|---|---|
-| `picorv32` | `picorv32_core` | CPU core with the native memory interface, PCPI, IRQ, trace and optional RVFI |
-| `picorv32_axi_adapter` (no parameters to set) | `axi_adapter` | Bridge from the native memory interface to AXI4-Lite |
-
-Using these instance names helps the formal equivalence check match internal state.
-
-### Internal nets between core and adapter
-
-Declare these and connect each to the identically named port on **both** instances:
-
-| Net | Width | Direction | Meaning |
-|---|---|---|---|
-| `mem_valid` | 1 | core → adapter | Memory request active |
-| `mem_instr` | 1 | core → adapter | Request is an instruction fetch |
-| `mem_addr` | 32 | core → adapter | Address |
-| `mem_wdata` | 32 | core → adapter | Write data |
-| `mem_wstrb` | 4 | core → adapter | Byte write strobes; all zero means read |
-| `mem_ready` | 1 | adapter → core | Request completes |
-| `mem_rdata` | 32 | adapter → core | Read data |
-
-### Core connections
-
-- `clk` and `resetn` connect straight from the top-level ports, with no gating, inversion or synchronisation.
-- `trap`, all `pcpi_*` ports, `irq`, `eoi`, `trace_valid` and `trace_data` connect directly to the identically named top-level ports.
-- The seven internal memory nets connect as listed above.
-- The core's look-ahead memory outputs (the `mem_la_*` group) are left unconnected.
-- Under `ifdef RISCV_FORMAL`, every `rvfi_*` top-level port connects to the identically named core port. These connections must sit inside the same conditional.
-
-### Adapter connections
-
-- `clk` and `resetn` are the same top-level signals the core receives.
-- Every `mem_axi_*` port connects to the identically named top-level port.
-- The seven internal memory nets connect as listed above.
+Instruction execution and cycle timing are those of the design's PicoRV32 processor with a native valid/ready memory interface, configured with the identically named parameters. This also covers `trap`, the `pcpi_*` outputs, `eoi` and the trace ports, which behave exactly as that processor's same-named ports. This specification defines how its memory accesses appear on AXI.
 
 ## Parameters
 
-Pass **every** parameter of the wrapper to the `picorv32` instance, by the same name. Do not rely on the core's own defaults, which may differ. Pass the parameters through symbolically rather than hard-coding the values. The core has other parameters or ports only to the extent defined in its source; the wrapper overrides only those listed here.
-
-| Parameter | Meaning | Graded value |
-|---|---|---|
-| `ENABLE_COUNTERS` | Cycle and instruction counter instructions | 1 |
-| `ENABLE_COUNTERS64` | 64-bit counters, including the upper-half reads | 1 |
-| `ENABLE_REGS_16_31` | Full 32-register file | 1 |
-| `ENABLE_REGS_DUALPORT` | Two register-file read ports | 1 |
-| `TWO_STAGE_SHIFT` | Shifter that uses coarse then fine steps | 1 |
-| `BARREL_SHIFTER` | Barrel shifter | 0 |
-| `TWO_CYCLE_COMPARE` | Extra pipeline stage for compares | 0 |
-| `TWO_CYCLE_ALU` | Extra pipeline stage for the ALU | 0 |
-| `COMPRESSED_ISA` | Compressed (C) instructions | 0 |
-| `CATCH_MISALIGN` | Detect misaligned accesses | 1 |
-| `CATCH_ILLINSN` | Detect illegal instructions | 1 |
-| `ENABLE_PCPI` | External coprocessor interface | 0 |
-| `ENABLE_MUL` | Internal iterative multiplier | 1 |
-| `ENABLE_FAST_MUL` | Fast multiplier | 0 |
-| `ENABLE_DIV` | Internal divider | 1 |
-| `ENABLE_IRQ` | Interrupt support | 0 |
-| `ENABLE_IRQ_QREGS` | IRQ shadow registers | 1 |
-| `ENABLE_IRQ_TIMER` | IRQ timer | 1 |
-| `ENABLE_TRACE` | Execution trace | 0 |
-| `REGS_INIT_ZERO` | Zero-initialise the register file | 0 |
-| `MASKED_IRQ` | Permanently masked IRQ bits | 0 |
-| `LATCHED_IRQ` | IRQ bits that are latched | all ones (32 bits) |
-| `PROGADDR_RESET` | Reset program counter | 0 |
-| `PROGADDR_IRQ` | IRQ handler address | 16 |
-| `STACKADDR` | Initial stack pointer; all ones means not initialised | all ones (32 bits) |
+Every parameter has the same name, meaning and default as on the PicoRV32 processor, and applies to it unchanged. They select counters, register file options, shifter and ALU timing, compressed instructions, misalignment and illegal-instruction trapping, coprocessor, multiply and divide support, interrupts, tracing, register initialisation, and the reset, interrupt and stack addresses. All parameters must take effect. Grading uses the listed configuration, which matches the header defaults.
 
 ## Ports
 
-| Group | Ports | Meaning | Source or sink |
-|---|---|---|---|
-| Clock and reset | `clk`, `resetn` | Rising-edge clock; active-low reset | Both instances |
-| Status | `trap` | Core has trapped | Driven by core |
-| AXI write address | `mem_axi_awvalid`, `mem_axi_awready`, `mem_axi_awaddr`, `mem_axi_awprot` | Write address handshake, address and protection bits | Adapter |
-| AXI write data | `mem_axi_wvalid`, `mem_axi_wready`, `mem_axi_wdata`, `mem_axi_wstrb` | Write data handshake, data and byte strobes | Adapter |
-| AXI write response | `mem_axi_bvalid`, `mem_axi_bready` | Write response handshake (no response code) | Adapter |
-| AXI read address | `mem_axi_arvalid`, `mem_axi_arready`, `mem_axi_araddr`, `mem_axi_arprot` | Read address handshake, address and protection bits | Adapter |
-| AXI read data | `mem_axi_rvalid`, `mem_axi_rready`, `mem_axi_rdata` | Read data handshake and data (no response code) | Adapter |
-| PCPI outputs | `pcpi_valid`, `pcpi_insn`, `pcpi_rs1`, `pcpi_rs2` | Coprocessor request, instruction and operands | Driven by core |
-| PCPI inputs | `pcpi_wr`, `pcpi_rd`, `pcpi_wait`, `pcpi_ready` | Coprocessor response | Into core |
-| Interrupts | `irq` (in), `eoi` (out) | Interrupt requests and end-of-interrupt flags | Core |
-| Trace | `trace_valid`, `trace_data` | Execution trace | Driven by core |
-| Formal (conditional) | `rvfi_*` | RISC-V formal interface | Driven by core |
+| Group | Meaning |
+|---|---|
+| `clk`, `resetn` | Rising-edge clock; synchronous, active-low reset |
+| `trap` | Processor has halted on a trap |
+| `mem_axi_aw*` | Write address channel |
+| `mem_axi_w*` | Write data and byte strobes |
+| `mem_axi_b*` | Write response (no response code) |
+| `mem_axi_ar*` | Read address channel |
+| `mem_axi_r*` | Read data (no response code) |
+| `pcpi_*` | Coprocessor interface |
+| `irq`, `eoi` | Interrupt requests and end-of-interrupt |
+| `trace_valid`, `trace_data` | Trace output |
 
-## Behaviour and timing
+## Behaviour and timing contract
 
-Every output's value, reset behaviour and latency is exactly that of the submodule output driving it. The wrapper adds zero cycles and no combinational terms.
+### The processor's memory access
 
-- Do not tie off any output or input because of a parameter value. For example, connect the PCPI, `eoi` and trace signals even though `ENABLE_PCPI`, `ENABLE_IRQ` and `ENABLE_TRACE` are 0. The core determines what they do. In particular, the internal multiply and divide units remain enabled.
-- The adapter sits in a loop with the core: the core's request signals feed the adapter, and the adapter's `mem_ready` and `mem_rdata` return to the core. Any combinational paths through this loop come from the submodules. Add no pipeline registers.
-- For orientation, the adapter maps requests with nonzero `mem_wstrb` onto the AW, W and B channels, and requests with zero `mem_wstrb` onto the AR and R channels. It tracks which address and data handshakes have already been accepted. Its source in the design files is authoritative for the exact timing.
+At any time the processor either has a memory request active or does not. It supplies an address, write data, four byte strobes and an instruction-fetch indication. Nonzero strobes mean a write; zero strobes mean a read.
+
+- The processor's acknowledge is `mem_axi_bvalid` OR `mem_axi_rvalid`, combinationally.
+- Its read data is `mem_axi_rdata`, combinationally.
+- A request **completes** at a rising edge where it is active and the acknowledge is 1.
+
+The acknowledge is **not** qualified by access type, by either ready output, or by whether any address or data handshake has occurred. `mem_axi_rvalid` completes a write, and `mem_axi_bvalid` completes a read, taking whatever is on `mem_axi_rdata`.
+
+### AXI outputs
+
+All of these follow the processor's current request combinationally.
+
+| Output | Value |
+|---|---|
+| `mem_axi_awaddr`, `mem_axi_araddr` | Processor address, always, whatever the access type or activity |
+| `mem_axi_wdata`, `mem_axi_wstrb` | Processor write data and strobes, always |
+| `mem_axi_awprot` | Constant 3'b000 |
+| `mem_axi_arprot` | 3'b100 when the instruction-fetch indication is 1, else 3'b000 (also when idle) |
+| `mem_axi_bready` | Request active AND write |
+| `mem_axi_rready` | Request active AND read |
+| `mem_axi_awvalid` | Request active AND write AND AW not already accepted |
+| `mem_axi_wvalid` | Request active AND write AND W not already accepted |
+| `mem_axi_arvalid` | Request active AND read AND AR not already accepted |
+
+No output depends combinationally on `mem_axi_awready`, `mem_axi_wready` or `mem_axi_arready`.
+
+### "Already accepted"
+
+This is tracked independently for AW, W and AR.
+
+- A channel becomes accepted after a rising edge, with `resetn` = 1, where its valid and ready are both 1. Its valid is then low from the next cycle.
+- It stays accepted until a **release edge**. A release edge is a rising edge with `resetn` = 1 where either:
+  - no request is active in the cycle ending at that edge, or
+  - a request completed at the previous rising edge that had `resetn` = 1.
+- Release has priority: a handshake occurring on a release edge is not remembered.
+- Release after completion is therefore one edge late. If a request is active in the cycle right after a completion, earlier acceptances (including one made on the completion edge) still suppress the valids during that cycle.
+- Reset discards all acceptance history.
+
+AW and W may be accepted in either order or together. A response may arrive in the same cycle as the address handshake, or before it.
+
+### Reset
+
+`resetn` takes effect at the clock edge. In the first cycle where it is low, outputs still reflect the pre-edge condition. After a reset edge no request is active, so all AXI valid and ready outputs are 0. `trap`, `pcpi_valid`, `eoi` and `trace_valid` take the processor's reset value, 0. Reset can abandon a transaction at any point.
+
+## Port encodings
+
+- **Protection:** 3'b100 marks an instruction read; 3'b000 marks data reads and is the only write value.
+- **Strobes:** bit n enables byte lane `mem_axi_wdata[8n+7:8n]`. Values are generated by the processor for byte, halfword and word stores.
+- **Instructions:** standard RV32I and M encodings (M: opcode 0110011, funct7 0000001), plus the processor's supported counter reads.
 
 ## Corner cases
 
-- Random or protocol-violating inputs need no special handling in the wrapper. Examples include `mem_axi_rvalid` or `mem_axi_bvalid` with no outstanding request, ready signals toggling arbitrarily, reset during a transfer, and random PCPI or IRQ inputs. Connecting the submodules faithfully reproduces the original response to all of them.
-- Do not add extra reset logic or initial values.
-- Leave the header's macro definitions, parameter list and port list unchanged. Only the module body needs to be written.
+- With `ENABLE_PCPI` = 0, the external `pcpi_wr`, `pcpi_rd`, `pcpi_wait` and `pcpi_ready` inputs do not serve instructions. Multiply and divide are still executed, and `pcpi_valid`, `pcpi_insn`, `pcpi_rs1` and `pcpi_rs2` remain live as on the processor.
+- With `ENABLE_IRQ` = 0, `irq` has no effect and `eoi` is 0 after reset.
+- With `ENABLE_TRACE` = 0, `trace_valid` is 0 and `trace_data` is never given a meaningful value.
+- Responses arriving with no active request produce no AXI handshake, since both ready outputs are 0.
+- Random read data can cause illegal instructions or misaligned accesses; the resulting trap behaviour is the processor's. A request still outstanding while trapped follows the same AXI rules.
 
 ## Where it is used
 
-`picorv32_axi` is the top module of this design configuration, and no other module in this configuration instantiates it. All of its inputs are therefore primary inputs, driven during grading by random stimulus (including `resetn`). All of its outputs are primary outputs and are compared every cycle.
+It is the top module of this design configuration; nothing else instantiates it.
 
 ---
 

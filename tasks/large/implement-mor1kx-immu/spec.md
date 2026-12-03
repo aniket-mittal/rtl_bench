@@ -1,8 +1,8 @@
 # Implement `mor1kx_immu` in mor1kx
 
-This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_immu`, removed. `mor1kx_immu.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_immu`, removed. `mor1kx_immu.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_immu` is used and which submodules you can instantiate (`mor1kx_true_dpram_sclk`).
+The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_immu` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/mor1kx_fetch_cappuccino.v` (module `mor1kx_fetch_cappuccino`).
 
@@ -10,170 +10,111 @@ Graded at parameter values: `FEATURE_IMMU_HW_TLB_RELOAD = "NONE"`, `OPTION_OPERA
 
 ## Purpose
 
-`mor1kx_immu` is the instruction MMU of the mor1kx CPU. It translates the fetch virtual address into a physical address using a TLB held in on-chip RAM. It supports 8 KiB pages and 16 MiB "huge" pages. It reports TLB misses, execute-permission faults and the cache-inhibit attribute, and gives the SPR bus read and write access to the TLB entries.
+`mor1kx_immu` is the instruction MMU of the fetch stage. It translates a fetch address using software-loaded TLB entries (8 KiB pages and 16 MiB "huge" pages), reports misses, execute-permission faults and cache inhibit, and gives the SPR bus access to the TLB words.
 
 ## Parameters
 
-| Parameter | Graded value | Meaning |
+| Parameter | Meaning | Graded value |
 |---|---|---|
-| FEATURE_IMMU_HW_TLB_RELOAD | "NONE" | Selects hardware page-table walking ("ENABLED") or none. Only "NONE" is graded, so the walker is not specified here. |
-| OPTION_OPERAND_WIDTH | 32 | Data and address width, and TLB word width. |
-| OPTION_IMMU_SET_WIDTH | 6 | Log2 of the number of TLB sets (64). |
-| OPTION_IMMU_WAYS | 1 | Number of ways. The way-index width is 1 bit when there are fewer than 2 ways, otherwise 2 bits. |
+| `FEATURE_IMMU_HW_TLB_RELOAD` | Hardware page-table reload | "NONE" (disabled) |
+| `OPTION_OPERAND_WIDTH` | Address and data width | 32 |
+| `OPTION_IMMU_SET_WIDTH` | log2 of the entries per table | 6 (64 entries) |
+| `OPTION_IMMU_WAYS` | Associativity | 1 |
 
 ## Ports
 
-| Group | Ports | Meaning |
-|---|---|---|
-| Clock and reset | clk, rst | Rising-edge clock and active-high reset. |
-| Control | enable_i, busy_o | MMU enable, and a stall request raised around SPR accesses to the TLB. |
-| Lookup | virt_addr_i | Address used to index the TLB RAMs, which have synchronous reads. |
-| | virt_addr_match_i | Address compared with the RAM outputs and used for the page offset. In normal use it is the address presented on virt_addr_i one cycle earlier. |
-| Results | phys_addr_o, cache_inhibit_o, tlb_miss_o, pagefault_o | Translation results. |
-| Privilege | supervisor_mode_i | Selects supervisor or user execute permission. |
-| Hardware reload | tlb_reload_req_o, tlb_reload_ack_i, tlb_reload_addr_o, tlb_reload_data_i, tlb_reload_pagefault_o, tlb_reload_pagefault_clear_i, tlb_reload_busy_o | Page-walker interface, inactive in the graded configuration. |
-| SPR bus | spr_bus_addr_i, spr_bus_we_i, spr_bus_stb_i, spr_bus_dat_i, spr_bus_dat_o, spr_bus_ack_o | Access to the special-purpose registers. |
+- **Clock and reset:** `clk` (rising edge) and `rst` (active high).
+- **Lookup:** `virt_addr_i` is the address presented for table reading ahead of the edge. `virt_addr_match_i` is the address compared and translated in the current cycle. `enable_i` only gates `busy_o`. `supervisor_mode_i` selects which permission applies.
+- **Results:** `phys_addr_o`, `cache_inhibit_o`, `tlb_miss_o`, `pagefault_o`, `busy_o`.
+- **Reload:** all `tlb_reload_*` ports.
+- **SPR:** all `spr_bus_*` ports.
 
-## TLB storage and submodules
+## Port encodings
 
-Reuse `mor1kx_true_dpram_sclk`, a dual-port RAM in the read-only files. Its parameters are ADDR_WIDTH (set to OPTION_IMMU_SET_WIDTH) and DATA_WIDTH (set to OPTION_OPERAND_WIDTH). Take its read timing and read-during-write behaviour from its source.
+An SPR request exists when `spr_bus_stb_i` = 1 and `spr_bus_addr_i[15:11]` = 2.
 
-Each way has two instances, one for **match** words and one for **translate** words. For formal matching, it helps to put them in a generate loop labelled `itlb`, with instance names `itlb_match_regs` and `itlb_translate_regs`. Both RAM clocks of each instance connect to clk.
-
-| Connection | Match RAM | Translate RAM |
-|---|---|---|
-| Port A role | normal-page lookup and SPR access | normal-page lookup and SPR access |
-| Port A address | SPR address bits 5:0 during a match transaction start (defined below), otherwise virt_addr_i bits 18:13 | The same rule, using the translate transaction start |
-| Port A write data | spr_bus_dat_i when a match transaction start coincides with spr_bus_we_i, otherwise the match reload-data register | The same rule for translate, falling back to the translate reload-data register |
-| Port A write enable | per way, see "Write enables" | per way, see "Write enables" |
-| Port B address | virt_addr_i bits 29:24 | virt_addr_i bits 29:24 |
-| Port B write data | match reload-data register | translate reload-data register |
-| Port B write enable | match reload-write flag AND reload-huge flag | translate reload-write flag AND reload-huge flag |
-
-In general, the set-index fields are OPTION_IMMU_SET_WIDTH bits wide, starting at bit 0 of the SPR address, bit 13 of the virtual address (port A) and bit 24 (port B).
-
-### Word formats
-
-| Word | Fields used |
+| `spr_bus_addr_i` bits (within a request) | Meaning |
 |---|---|
-| Match | bits 31:13 virtual page number (31:24 for a huge page); bit 1 huge-page flag; bit 0 valid |
-| Translate | bits 31:13 physical page number (31:24 for a huge page); bit 7 user execute enable; bit 6 supervisor execute enable; bit 1 cache inhibit |
+| [10:9] = 00 | No table word: writes ignored, reads return 0 (including IMMUCR) |
+| [10:9] ≠ 00, [7] = 0 | Match table |
+| [10:9] ≠ 00, [7] = 1 | Translate table |
+| [8] | Way number. Only way 0 exists; [8] = 1 names a nonexistent way, even when [10] = 0 |
+| [5:0] | Entry index |
+| [6] | Ignored |
 
-## SPR interface
+- **Match word:** [31:13] virtual tag (huge entries compare only [31:24]), [1] huge flag, [0] valid.
+- **Translate word:** [31:13] physical page (huge entries use [31:24]), [7] user execute, [6] supervisor execute, [1] cache inhibit.
+- All 32 bits are stored and read back.
 
-### Decode
+## Behaviour and timing contract
 
-The IMMU group is selected when address bits 15:11 equal 2. A TLB access requires all of the following: strobe high, group selected, and at least one of address bits 10 and 9 set. Address bit 7 then picks the target: 0 for the **match select**, 1 for the **translate select**. Write enable does not affect either select.
+### Reset-cleared history
 
-The two-bit full way index is formed from address bit 10 (upper) and bit 8 (lower). It is truncated to the way-index width. With one way, the index is therefore address bit 8 alone.
+SPR history marked "reset-cleared" follows the design's `` `OR_ASYNC_RST `` convention from `mor1kx-defines.v`. A request in a cycle with `rst` = 1 never counts as history at the following edge. If the macro makes reset asynchronous, earlier history is also treated as absent throughout any cycle with `rst` = 1. Otherwise, it is still visible in the first reset cycle.
 
-### Registers
+### Table accesses and `busy_o`
 
-| State | Reset value | Next value at each clock |
+A **new match access** occurs in a cycle that selects the match table, unless the previous cycle's reset-cleared history also selected the match table. A **new translate access** is defined independently in the same way. Holding a selection gives only one access, even if index, way, data or write enable change. Switching tables with the strobe held starts a new access.
+
+`busy_o` = `enable_i` AND (a new access of either kind occurs in this cycle OR one occurred in the previous cycle). The previous-cycle term is not cleared by a later reset. `busy_o` is combinational in the current inputs.
+
+A table is **written** at the edge ending a new access to it if `spr_bus_we_i` = 1 and address bit [8] = 0. The stored value is that cycle's `spr_bus_dat_i`. `rst` does not block writes. Table contents are never reset and are unknown until written.
+
+### Words used for translation
+
+These are sampled at each edge and used during the following cycle:
+
+- **Small-page match and translate words (Ms, Ts):** for each table separately, the index is `spr_bus_addr_i[5:0]` if that table has a new access in the sampling cycle (read or write, either way number). Otherwise it is `virt_addr_i[18:13]`. If that table is written at this edge, the word is the new data.
+- **Huge-page match and translate words (Mh, Th):** the index is always `virt_addr_i[29:24]`. A write to the same entry at this edge is not yet visible; the old word is returned.
+
+### Translation outputs
+
+These are combinational in the current `virt_addr_match_i`, `supervisor_mode_i` and `enable_i` (through `busy_o`), using the sampled words.
+
+- An entry is **huge** when Mh[1] = Mh[0] = 1.
+- A **huge hit** requires huge and Mh[31:24] = `virt_addr_match_i[31:24]`.
+- A **small hit** requires not huge, Ms[0] = 1 and Ms[31:13] = `virt_addr_match_i[31:13]`. A huge entry suppresses small hits even when its own tag mismatches.
+
+| Case | `phys_addr_o` | Permissions and cache inhibit from |
 |---|---|---|
-| ack flag | 0 | 1 if strobe is high and the group is selected (any address within group 2), otherwise 0 |
-| delayed ack | none | the ack flag |
-| held read data | none | loads the live read data only when the ack flag is 1 and the delayed ack is 0; otherwise holds |
-| delayed match select | 0 | the match select |
-| delayed translate select | 0 | the translate select |
-| delayed IMMUCR select | 0 | the IMMUCR select, which is constantly 0 here |
-| delayed way index | 0 | the current way index |
-| delayed match start | none | the current match transaction start |
-| delayed translate start | none | the current translate transaction start |
-| IMMUCR | none | cleared to 0 on every clock, regardless of rst or SPR writes |
+| Huge hit | Th[31:24], then `virt_addr_match_i[23:0]` | Th |
+| Small hit | Ts[31:13], then `virt_addr_match_i[12:0]` | Ts |
+| Miss | 8 zero bits, then `virt_addr_match_i[23:0]` | all zero |
 
-The registers with a reset value use the clock plus the `OR_ASYNC_RST` macro from `mor1kx-defines.v` in their sensitivity, with rst taking priority. The others are clocked on clk only and ignore rst.
+- `cache_inhibit_o` is bit [1] of the selected word, or 0 on a miss.
+- `tlb_miss_o` = no hit AND not `busy_o`.
+- `pagefault_o` = NOT(bit [6] if `supervisor_mode_i` = 1, else bit [7]) AND not `busy_o`. So a non-busy miss also raises `pagefault_o`.
+- `phys_addr_o` and `cache_inhibit_o` are not gated by `busy_o`, `enable_i` or `rst`.
 
-### Transaction start and busy
+### Reload outputs
 
-- A **match transaction start** is true when the match select is high and its delayed copy is low. The translate start is defined the same way. These are combinational, so each marks the first cycle of a select.
-- busy_o is high when enable_i is high and any of these is true: match start, translate start, delayed match start, delayed translate start.
+`tlb_reload_busy_o` and `tlb_reload_pagefault_o` are constant 0. `tlb_reload_req_o` and `tlb_reload_addr_o` are 0 after every clock edge. All reload inputs are ignored.
 
-### Write enables
+### SPR acknowledge and read data
 
-For each way j, compare j, truncated to the way-index width, with the current way index.
+Let P(n) be true when cycle n−1 held a request in reset-cleared history. `spr_bus_ack_o` = P(n) AND a request is present now. It therefore rises one cycle after the request starts, stays high while the request is held, and drops combinationally when the request goes away. Reset clears P as described above.
 
-| Condition | Match port A write enable | Translate port A write enable |
-|---|---|---|
-| j matches the way index | match start AND spr_bus_we_i | translate start AND spr_bus_we_i |
-| j does not match | match reload-write flag AND NOT reload-huge flag | translate reload-write flag AND NOT reload-huge flag |
+A **first response cycle** is one where P(n) is true and P(n−1) was false. This does not depend on the current strobe. In that cycle, `spr_bus_dat_o` is determined by the address in cycle n−1:
 
-The reload flags are zero in this configuration. With one way, an SPR write therefore happens only when address bit 8 is 0. SPR writes do not depend on enable_i.
+| Cycle n−1 address | `spr_bus_dat_o` |
+|---|---|
+| [10:9] = 00 | 0 |
+| Table selected, [8] = 0 | Ms (match) or Ts (translate) as seen in cycle n. This is the entry at that address's [5:0], or the written data for a write |
+| Table selected, [8] = 1 | **Unknown: all 32 bits X** |
 
-### Acknowledge and read data
+The [8] = 1 value is what Verilog returns when reading element 1 of a one-element array of 32-bit words. It is **not** way 0's word, zero or the previously held value, and it is not replaced by `spr_bus_dat_i` on writes. The reference defines no binary number here, so a four-state comparison expects X. A two-state flow gets a tool-dependent out-of-range result, which should be excluded from comparison if it cannot be matched.
 
-- spr_bus_ack_o is high when the ack flag is set, strobe is currently high and the group is currently selected.
-- The live read data is chosen in this priority order:
-  1. If the delayed match select is set: the match RAM port A output of the way given by the delayed way index.
-  2. Else if the delayed translate select is set: the translate RAM port A output of that way.
-  3. Else if the delayed IMMUCR select is set: IMMUCR.
-  4. Else zero.
-- spr_bus_dat_o shows the live read data while the ack flag is 1 and the delayed ack is 0. At all other times it shows the held read data. It is not gated by strobe or address.
-- With one way, a delayed way index of 1 is out of range. Keep the per-way outputs as an array of OPTION_IMMU_WAYS entries and index it directly with the delayed way index, adding no clamp or default, so this case behaves as in the original.
+In every other cycle, `spr_bus_dat_o` holds the value it had in the most recent first response cycle, regardless of strobe or address. This includes holding the unknown value from a [8] = 1 access, until another first response cycle replaces it. Later table writes do not change the held value. Reset does not clear it, and it is unknown before the first response.
 
-## Translation (combinational)
+## Corner cases
 
-For each way:
-
-- **Huge entry**: bits 1 and 0 of the match RAM **port B** output are both 1.
-- **Normal hit**: bits 31:13 of the match port A output equal bits 31:13 of virt_addr_match_i, and bit 0 of that output is 1.
-- **Huge hit**: bits 31:24 of the match port B output equal bits 31:24 of virt_addr_match_i, and bit 0 of that output is 1.
-
-A way produces an effective hit in one of two cases. If it is a huge entry, it needs a huge hit. If it is not, it needs a normal hit. A huge entry that misses suppresses any normal hit in that way. If several ways hit, the highest-numbered way wins.
-
-| Result | Huge effective hit | Normal effective hit | No hit |
-|---|---|---|---|
-| phys_addr_o upper part | bits 31:24 from translate port B output | bits 31:13 from translate port A output | bits 31:24 are zero |
-| phys_addr_o lower part | bits 23:0 of virt_addr_match_i | bits 12:0 of virt_addr_match_i | bits 23:0 of virt_addr_match_i |
-| supervisor execute permission | translate port B bit 6 | translate port A bit 6 | 0 |
-| user execute permission | translate port B bit 7 | translate port A bit 7 | 0 |
-| cache_inhibit_o | translate port B bit 1 | translate port A bit 1 | 0 |
-
-- tlb_miss_o is high when there is no effective hit, busy_o is low and the reload-pagefault flag is clear.
-- pagefault_o is high when the permission selected by supervisor_mode_i (supervisor if 1, user if 0) is 0, busy_o is low and tlb_reload_busy_o is low. It is therefore also high on an ordinary miss.
-- enable_i affects these results only through busy_o. A busy cycle does not force phys_addr_o or cache_inhibit_o to any special value.
-
-## Hardware reload signals in the "NONE" configuration
-
-- tlb_reload_busy_o and tlb_reload_pagefault_o are constant 0.
-- tlb_reload_req_o and tlb_reload_addr_o are registered outputs, loaded with zero on every clock edge.
-- The internal reload-huge flag, reload-pagefault flag, both reload-write flags and both reload-data words are likewise registers loaded with zero on every clock.
-- None of these depends on rst.
-- tlb_reload_ack_i, tlb_reload_data_i and tlb_reload_pagefault_clear_i have no effect.
-
-## Timing and corner cases
-
-- **Lookup**: the RAM outputs reflect the index sampled at the previous clock edge. Comparison, offset insertion and permission selection use the current inputs.
-- **SPR access, first cycle**: the transaction start is true, port A of the targeted RAM takes the SPR index, any write is issued, and busy_o rises if enabled.
-- **SPR access, second cycle**: with the request held, the ack is given and read data comes directly from the RAM. Port A returns to the virtual index. busy_o remains high through the delayed start.
-- **Later cycles**: while the request is held, the ack stays high, read data comes from the holding register and no further write occurs.
-- **New transaction**: a select must fall for at least one sampled cycle before it can start again. Changing the index or data while it stays high does not restart it. Switching between match and translate targets does start a new transaction on the newly selected one.
-- **Group 2 without a TLB select** (address bits 10:9 both zero, including the IMMUCR address): the access is acknowledged, causes no busy or write, and reads zero in its first ack cycle.
-- **Reset**: while rst holds the delayed selects at zero, an active select keeps counting as a transaction start. It can therefore raise busy_o and write the RAM.
-- **Port independence**: port A's SPR redirection does not change the port B index.
+- Back-to-back requests with no idle cycle share one acknowledge run, so there is no new first response and read data stays held, even if a table switch causes a new access, write and `busy_o`.
+- With asynchronous reset, a table selection held during `rst` = 1 is a new access in every such cycle, including repeated writes if enabled.
+- With `enable_i` = 0, SPR accesses and translation still operate; only `busy_o` is forced low.
 
 ## Where it is used
 
-`design/mor1kx_fetch_cappuccino.v` (module `mor1kx_fetch_cappuccino`) instantiates the module when the instruction MMU is included, passing through all four parameters.
-
-| Port | Connected to in the parent |
-|---|---|
-| clk, rst, supervisor_mode_i | the parent signals of the same names |
-| enable_i | immu_enable |
-| virt_addr_i | virt_addr |
-| virt_addr_match_i | pc_fetch |
-| tlb_reload_ack_i, tlb_reload_data_i | tlb_reload_ack, tlb_reload_data |
-| tlb_reload_pagefault_clear_i | except_ipagefault_clear |
-| spr_bus_addr_i | low 16 bits of the parent SPR address |
-| spr_bus_we_i, spr_bus_dat_i | the parent SPR write enable and write data |
-| spr_bus_stb_i | immu_spr_bus_stb |
-| busy_o, phys_addr_o, cache_inhibit_o | immu_busy, immu_phys_addr, immu_cache_inhibit |
-| tlb_miss_o, pagefault_o | tlb_miss, pagefault |
-| tlb_reload_req_o, tlb_reload_addr_o | tlb_reload_req, tlb_reload_addr |
-| tlb_reload_pagefault_o, tlb_reload_busy_o | tlb_reload_pagefault, tlb_reload_busy |
-| spr_bus_dat_o, spr_bus_ack_o | spr_bus_dat_immu_o, spr_bus_ack_immu_o |
-
-When the MMU is not included, the parent ties immu_busy, immu_cache_inhibit, tlb_miss and pagefault to zero.
+`design/mor1kx_fetch_cappuccino.v` (module `mor1kx_fetch_cappuccino`) instantiates it. There, `enable_i` is `immu_enable`, `virt_addr_i` is `virt_addr`, `virt_addr_match_i` is `pc_fetch`, and `spr_bus_stb_i` is `immu_spr_bus_stb`. `tlb_reload_pagefault_clear_i` is `except_ipagefault_clear`, and the reload acknowledge and data are `tlb_reload_ack` and `tlb_reload_data`. `supervisor_mode_i` and the remaining SPR signals come from the like-named fetch-module signals.
 
 ---
 

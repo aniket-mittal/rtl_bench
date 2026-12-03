@@ -1,24 +1,18 @@
 # Implement `aes_key_mem` in secworks_aes
 
-This folder holds a large design, secworks/aes (https://github.com/secworks/aes), with the body of one module, `aes_key_mem`, removed. `aes_key_mem.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, secworks/aes (https://github.com/secworks/aes), with the body of one module, `aes_key_mem`, removed. `aes_key_mem.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `aes_key_mem` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `aes_key_mem` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/aes_core.v` (module `aes_core`).
 
 ## Purpose
 
-`aes_key_mem` is the AES round-key expansion unit and round-key store. On request it expands a 128-bit or 256-bit cipher key into round keys, one 128-bit round key per clock, and stores them in a 15-entry memory. The cipher datapaths read that memory combinationally by round number. The module has no S-box of its own. It sends one 32-bit word out on `sboxw` and receives the substituted word on `new_sboxw`.
+`aes_key_mem` is the AES key expansion unit and round key store. On request it expands a 128-bit or 256-bit cipher key into round keys (11 or 14+1 entries), keeps them in a table of 15 entries (indices 0–14, 128 bits each), and serves any entry by index. It has no S-box of its own: it sends a 32-bit word out on `sboxw` and receives the substituted word on `new_sboxw`.
 
 ## Parameters
 
-The module has no parameters, so there are no graded parameter values. The fixed constants are:
-
-| Item | Value |
-|---|---|
-| `keylen` = 0 | AES-128, last round index N = 10 |
-| `keylen` = 1 | AES-256, last round index N = 14 |
-| Round-key memory | 15 entries (indices 0 to 14), 128 bits each |
+The module has no parameters.
 
 ## Ports
 
@@ -26,125 +20,82 @@ The module has no parameters, so there are no graded parameter values. The fixed
 |---|---|---|
 | Clock/reset | `clk` | Rising-edge clock |
 | | `reset_n` | Asynchronous, active-low reset |
-| Key input | `key` | Cipher key. AES-128 uses only `key[255:128]`. AES-256 uses all 256 bits. |
-| | `keylen` | Key size select (0 = 128, 1 = 256) |
-| Control | `init` | Start key expansion |
-| | `ready` | Registered idle/done flag |
-| Read port | `round` | Index of the round key to read |
-| | `round_key` | Combinational read data |
-| S-box | `sboxw` | Word to be substituted (combinational from state) |
-| | `new_sboxw` | Substituted word returned by the external S-box. Treat it as an arbitrary input. |
+| Command | `init` | Request to start an expansion |
+| | `key` | Cipher key; a 128-bit key occupies `key[255:128]` |
+| | `keylen` | Key length select |
+| Read | `round` | Table index to read |
+| | `round_key` | Contents of the selected entry |
+| Status | `ready` | High when no expansion is in progress |
+| S-box | `sboxw` | Word to be substituted |
+| | `new_sboxw` | Substitution result, expected in the same cycle |
 
-## Behaviour
+## Port encodings
 
-### State
-
-| Register | Width | Reset value |
+| `keylen` | Key | Final step index N |
 |---|---|---|
-| Round-key memory, entries 0 to 14 | 15 × 128 | all zero |
-| `prev0` (older previous key) | 128 | 0 |
-| `prev1` (newest previous key) | 128 | 0 |
-| Round counter `ctr` | 4 | 0 |
-| Round constant `rcon` | 8 | 0x00 |
-| `ready` register | 1 | **1** |
-| Control FSM | states IDLE, INIT, GENERATE, DONE | IDLE |
+| 0 | AES-128 | 10 |
+| 1 | AES-256 | 14 |
 
-All registers, including the whole memory, reset asynchronously while `reset_n` is low. FSM encodings are not visible at any output. Any unused encodings are unreachable.
+`round` values 0–14 select an entry. There is no entry 15; `round_key` is then undefined (don't care).
+
+## Behaviour and timing contract
+
+### Reset
+While `reset_n` is low (effective immediately, without a clock), `ready` = 1, all table entries are 0 (so `round_key` = 0 for valid `round`), and `sboxw` = 0. All expansion history is cleared, and any expansion in progress is abandoned.
+
+### Sequencing
+- **Accept:** a rising edge E0 with the unit idle and `init` = 1 starts an expansion. `ready` is 0 after E0.
+- **Preparation:** the next edge, E1, produces no table write.
+- **Steps:** edges E2, E3, … are expansion steps with index i = 0, 1, 2, …, 15, 0, 1, … (modulo 16). Each step computes a 128-bit value V and writes it to table entry i. At i = 15, V is not stored, but it still counts as history below.
+- **Termination:** a step is the last one if i equals N for the `keylen` sampled **at that edge**. If `keylen` changes during expansion, the match can be missed. Stepping then continues, wrapping and overwriting entries, until some step matches.
+- **Completion:** the edge after the last step writes nothing, and `ready` becomes 1 after it. The unit is idle from the following edge.
+- With constant `keylen`, `ready` is low for 13 cycles (AES-128) or 17 cycles (AES-256).
+- `init` is ignored at every edge from E1 through the completion edge. If it is held high, a new expansion is accepted at the first edge after `ready` rises.
+
+`key`, `keylen` and `new_sboxw` are **not latched at acceptance**. Each step uses the values present at its own edge.
 
 ### Outputs
+- `ready` changes only at clock edges (or on reset).
+- `round_key` is combinational from `round` and the current table contents. A written entry is visible after the writing edge, including during expansion. Entries not yet rewritten keep their old values. Nothing clears the table except reset.
+- `sboxw` is not a combinational function of any current input. It always equals bits [31:0] of L (defined below), whether idle or busy. It holds between expansions and is not cleared by `init`.
 
-- `ready` is the `ready` register.
-- `sboxw` always equals `prev1[31:0]`, in every state and for either `keylen`.
-- `round_key` is the memory entry selected by `round`, read combinationally with no read enable. It shows the current register contents, so a newly written entry appears in the cycle after the write edge.
-  - `round` = 15 is outside the memory. The original does not define this value (X in simulation, don't-care for synthesis). Declaring a 15-entry array (indices 0 to 14) and indexing it directly with `round` reproduces this.
+### History values (defined over step edges since reset)
+- **L:** V of the most recent step, excluding steps that had i = 0 with `keylen` = 1. It is 0 if there is no such step.
+- **H:** determined by the most recent earlier step that had `keylen` = 1 and i ≠ 1. If that step had i = 0, H is the `key[255:128]` sampled there. If it had i ≥ 2, H is the value L had just before that edge. H is 0 if there is no such step.
 
-### FSM
+Both persist across idle periods and across expansions. At a given step, L and H mean their values before that edge.
 
-| State | Condition | Actions at the clock edge | Next state |
-|---|---|---|---|
-| IDLE | `init` = 1 | `ready` ← 0 | INIT |
-| IDLE | `init` = 0 | none | IDLE |
-| INIT | always | `ctr` ← 0 | GENERATE |
-| GENERATE | `ctr` = N | `ctr` ← `ctr`+1, plus key generation step | DONE |
-| GENERATE | `ctr` ≠ N | `ctr` ← `ctr`+1, plus key generation step | GENERATE |
-| DONE | always | `ready` ← 1 | IDLE |
+- **C (8-bit round constant):** a step is "advancing" if (`keylen` = 0, any i) or (`keylen` = 1 and i odd, including 1). Let n be the number of earlier advancing steps in the current expansion (since its E0, not reduced by index wrap). If n = 0, C = 0x8d. Otherwise C is 0x01 doubled n−1 times in GF(2^8), reduction polynomial 0x11b (01, 02, 04, …, 80, 1b, 36, …).
 
-- N is chosen from the **current** value of `keylen` in each cycle (10 or 14). The comparison is exact equality against the pre-increment `ctr`.
-- `ctr` is 4 bits and wraps from 15 to 0. It holds its value in IDLE and DONE.
-- `init` is ignored outside IDLE.
+### Value computed at each step
+Let T = `new_sboxw` and R = {T[23:0], T[31:24]} XOR {C, 24'h0}.
 
-### Round constant
+For a 128-bit base B made of 32-bit words a, b, c, d (a most significant) and a 32-bit mask X, define F(B, X) = { a^X, a^b^X, a^b^c^X, a^b^c^d^X }.
 
-- In every cycle where the FSM is **not** in GENERATE (IDLE, INIT, DONE), `rcon` ← 0x8d at the clock edge. The reset value 0x00 therefore becomes 0x8d on the first clock out of reset.
-- In GENERATE, `rcon` either holds or advances, as listed below. "Advance" means GF(2^8) doubling: the new value is (`rcon` shifted left by 1, truncated to 8 bits), XORed with 0x1b if the old `rcon[7]` was 1.
-- Advancing 0x8d gives 0x01. The sequence then continues 0x02, 0x04, …, 0x80, 0x1b, 0x36, …
-
-### Derived words (combinational)
-
-- T = `new_sboxw`.
-- R = {`new_sboxw[23:0]`, `new_sboxw[31:24]`} XOR {`rcon`, 24 zero bits}. This is the substituted word rotated left by one byte, with the current (pre-update) `rcon` XORed into the top byte.
-- For a 128-bit source P split into words p0 (bits 127:96), p1, p2, p3 (bits 31:0), and a 32-bit word t, define Expand(P, t) as the 128-bit value {n0, n1, n2, n3}, where:
-  - n0 = p0 ⊕ t
-  - n1 = p1 ⊕ p0 ⊕ t
-  - n2 = p2 ⊕ p1 ⊕ p0 ⊕ t
-  - n3 = p3 ⊕ p2 ⊕ p1 ⊕ p0 ⊕ t
-
-### Key generation step (only in GENERATE)
-
-Every GENERATE cycle writes a value V to memory entry `ctr`. The case is selected by the current `keylen` and `ctr`. All right-hand sides use pre-edge register values and current inputs. Registers not listed hold.
-
-| `keylen` | `ctr` | V (written to memory[`ctr`]) | `prev1` ← | `prev0` ← | `rcon` |
-|---|---|---|---|---|---|
-| 0 | 0 | `key[255:128]` | V | hold | advance |
-| 0 | 1 to 15 | Expand(`prev1`, R) | V | hold | advance |
-| 1 | 0 | `key[255:128]` | hold | V | hold |
-| 1 | 1 | `key[127:0]` | V | hold | advance |
-| 1 | even, 2 to 14 | Expand(`prev0`, R) | V | old `prev1` | hold |
-| 1 | odd, 3 to 15 | Expand(`prev0`, T) | V | old `prev1` | advance |
-
-When `ctr` = 15, the memory write is discarded: no entry changes, and it must not alias onto another index. The `prev0`, `prev1`, `rcon` and counter updates still happen as in the table.
-
-Outside GENERATE the memory, `prev0` and `prev1` never change.
-
-## Timing
-
-Let E0 be the clock edge at which IDLE samples `init` = 1, with `keylen` held stable.
-
-| Edge | Effect |
-|---|---|
-| E0 | `ready` falls; FSM enters INIT |
-| E1 | `ctr` ← 0; FSM enters GENERATE; `rcon` is 0x8d |
-| E2 to E(N+2) | Round keys 0 to N are written, one per edge; the last of these edges moves to DONE |
-| E(N+3) | `ready` rises; FSM returns to IDLE; `rcon` ← 0x8d |
-
-- `ready` is low for N+3 cycles: 13 for AES-128 and 17 for AES-256.
-- After completion `ctr` holds N+1 (11 or 15).
-- `key` is not latched at `init`. It is sampled live in the GENERATE cycles with `ctr` = 0 and, for AES-256, `ctr` = 1.
+| `keylen` | i | V |
+|---|---|---|
+| 0 | 0 | `key[255:128]` |
+| 0 | 1–15 | F(L, R) |
+| 1 | 0 | `key[255:128]` |
+| 1 | 1 | `key[127:0]` |
+| 1 | even, 2–14 | F(H, R) |
+| 1 | odd, 3–15 | F(H, T) |
 
 ## Corner cases
 
-- **`init` held high:** after DONE, `ready` is high for exactly one cycle (the IDLE cycle). The next edge starts a new expansion and drops `ready`.
-- **No clearing on `init`:** memory, `prev0` and `prev1` keep their old contents. AES-128 overwrites only entries 0 to 10, so entries 11 to 14 keep earlier data.
-- **Reads during expansion:** these are allowed and return whatever the entry currently holds.
-- **`keylen` changing mid-expansion:** each cycle follows the table and the N for that cycle's `keylen`. For example, if `keylen` becomes 0 when `ctr` is already above 10, GENERATE continues through 15, wraps to 0 and carries on until the exit condition matches. At the wrap, the `ctr` = 0 rules apply again, and `rcon` is not reinitialised while the FSM stays in GENERATE.
-- **Reset mid-operation:** it immediately restores all reset values, so `ready` = 1, `sboxw` = 0 and `round_key` = 0 for `round` 0 to 14.
-
-## Submodules
-
-`aes_key_mem` instantiates no submodules. The S-box is external and must not be instantiated inside this module.
+- `init` pulses while busy are neither queued nor remembered.
+- `keylen` may differ from step to step. Apply the table and the history definitions per edge, including mixed sequences (for example, F(L, R) with n = 0 uses C = 0x8d).
+- `new_sboxw` affects only the V of steps that use F. It has no effect at other edges.
+- Back-to-back expansions restart the index at 0 and restart C, but L, H and unwritten table entries carry over.
+- `round` may change at any time and has no effect on expansion.
 
 ## Where it is used
 
-`design/aes_core.v` (module `aes_core`) instantiates it as `keymem`:
-
-| Port | Connection in `aes_core` |
-|---|---|
-| `clk`, `reset_n`, `key`, `keylen`, `init` | Signals of the same names in `aes_core` |
-| `round` | `muxed_round_nr`, the multiplexed round number from the core's datapath side |
-| `round_key` | `round_key`, used by the cipher datapaths |
-| `ready` | `key_ready` |
-| `sboxw` | `keymem_sboxw`, one source of the core's S-box input mux (`muxed_sboxw`) |
-| `new_sboxw` | `new_sboxw`, the output of the shared `aes_sbox` instance `sbox_inst`, which is fed by `muxed_sboxw` |
+`design/aes_core.v` (module `aes_core`) instantiates it once:
+- `clk`, `reset_n`, `key`, `keylen` and `init` connect to the core's signals of the same names.
+- `round` is driven by `muxed_round_nr`, the round number selected from the cipher datapath.
+- `round_key` supplies the round key to that datapath, and `ready` drives `key_ready`.
+- `sboxw` drives `keymem_sboxw` into a shared S-box multiplexer feeding `aes_sbox`. The S-box output `new_sboxw` returns combinationally.
 
 ---
 

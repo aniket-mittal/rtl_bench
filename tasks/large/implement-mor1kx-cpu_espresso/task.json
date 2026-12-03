@@ -2,7 +2,7 @@
   "task_id": "large/implement-mor1kx-cpu_espresso",
   "suite": "large-implement",
   "kind": "implement",
-  "difficulty": "unknown",
+  "difficulty": "hard",
   "top_module": "mor1kx_cpu_espresso",
   "interface": {
     "clock": "clk",
@@ -537,7 +537,36 @@
       "mor1kx_utils.vh": "rtl/verilog/mor1kx_utils.vh",
       "mor1kx_cpu_espresso.v": "rtl/verilog/mor1kx_cpu_espresso.v"
     },
-    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
-    "converter": "harness/convert_large_implement.py"
+    "spec_writer": "claude -p --model sonnet (headless, no tools), port-level spec written from the reference module (v3)",
+    "converter": "harness/convert_large_implement.py",
+    "spec_words": 886,
+    "spec_feedback": "The spec must correct its claim that overflow is maintained and range exceptions are supported for arithmetic: at the graded configuration, add, subtract, multiply and divide results (including signed overflow and divide-by-zero) never set or clear SR[OV] on spr_sr_o, and so never trigger the range exception (vector 0xB00) through ALU overflow, even though FEATURE_OVERFLOW is ENABLED at the top level. Carry (SR[CY]) is still updated. It should also fix the value returned and acknowledge behaviour for SPR accesses to the data and instruction cache groups, which have no external ports.",
+    "solve_results": {
+      "note": "single attempt per model (solve.py, max 120 turns); difficulty is a single-attempt label: easy = Haiku solved, medium = Haiku failed and Sonnet solved on the first spec within half its turn budget, hard = otherwise",
+      "sonnet": [
+        {
+          "reward": 0.0,
+          "turns": 44,
+          "agent_status": "success",
+          "formal": "sim_only",
+          "cost_usd": 1.2295159999999998
+        },
+        {
+          "reward": 1.0,
+          "turns": 41,
+          "agent_status": "success",
+          "formal": "sim_only",
+          "cost_usd": 1.2290917000000003
+        }
+      ],
+      "sonnet_failure_triage": "spec",
+      "haiku": {
+        "reward": 0.0,
+        "turns": 30,
+        "agent_status": "success",
+        "formal": "sim_only",
+        "cost_usd": 0.13220471
+      }
+    }
   }
 }

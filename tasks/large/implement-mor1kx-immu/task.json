@@ -2,7 +2,7 @@
   "task_id": "large/implement-mor1kx-immu",
   "suite": "large-implement",
   "kind": "implement",
-  "difficulty": "unknown",
+  "difficulty": "easy",
   "top_module": "mor1kx_immu",
   "interface": {
     "clock": "clk",
@@ -353,7 +353,36 @@
       "mor1kx_utils.vh": "rtl/verilog/mor1kx_utils.vh",
       "mor1kx_immu.v": "rtl/verilog/mor1kx_immu.v"
     },
-    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
-    "converter": "harness/convert_large_implement.py"
+    "spec_writer": "claude -p --model sonnet (headless, no tools), port-level spec written from the reference module (v3)",
+    "converter": "harness/convert_large_implement.py",
+    "spec_words": 1223,
+    "spec_feedback": "The spec must correct the 'don't-care' for match or translate reads with address bit 8 = 1 and state exactly what the grader expects on `spr_bus_dat_o`, both in that first response cycle and while the value is held afterwards (the original reads a nonexistent way, which is an undefined or out-of-range value, not way 0's word). Alternatively, the grader must exclude those cycles and the held value from comparison.",
+    "solve_results": {
+      "note": "single attempt per model (solve.py, max 120 turns); difficulty is a single-attempt label: easy = Haiku solved, medium = Haiku failed and Sonnet solved on the first spec within half its turn budget, hard = otherwise",
+      "sonnet": [
+        {
+          "reward": 0.0,
+          "turns": 28,
+          "agent_status": "success",
+          "formal": "sim_only",
+          "cost_usd": 0.45132059999999996
+        },
+        {
+          "reward": 1.0,
+          "turns": 21,
+          "agent_status": "success",
+          "formal": "sim_only",
+          "cost_usd": 0.43132459999999995
+        }
+      ],
+      "sonnet_failure_triage": "spec",
+      "haiku": {
+        "reward": 1.0,
+        "turns": 12,
+        "agent_status": "success",
+        "formal": "sim_only",
+        "cost_usd": 0.03032004
+      }
+    }
   }
 }

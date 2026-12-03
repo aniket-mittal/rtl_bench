@@ -1,8 +1,8 @@
 # Implement `cv32e40p_prefetch_buffer` in cv32e40p
 
-This folder holds a large design, openhwgroup/cv32e40p (https://github.com/openhwgroup/cv32e40p), with the body of one module, `cv32e40p_prefetch_buffer`, removed. `cv32e40p_prefetch_buffer.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openhwgroup/cv32e40p (https://github.com/openhwgroup/cv32e40p), with the body of one module, `cv32e40p_prefetch_buffer`, removed. `cv32e40p_prefetch_buffer.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `cv32e40p_prefetch_buffer` is used and which submodules you can instantiate (`cv32e40p_fifo`, `cv32e40p_obi_interface`, `cv32e40p_prefetch_controller`).
+The rest of the design is in `design/` and is read-only: read it to see how `cv32e40p_prefetch_buffer` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/cv32e40p_if_stage.v` (module `cv32e40p_if_stage`).
 
@@ -12,168 +12,124 @@ The original is SystemVerilog; every file here was converted to Verilog-2005 wit
 
 ## Purpose
 
-`cv32e40p_prefetch_buffer` is the instruction prefetcher of the IF stage. It requests 32-bit instruction words over an OBI-style bus, buffers returned words in a 2-entry FIFO with a bypass path, and presents them to the fetch consumer through a valid/ready handshake. It also handles redirects from branches and jumps (`branch_i`) and hardware-loop jumps (`hwlp_jump_i`).
-
-The module is purely structural. It instantiates three existing modules, adds one 2:1 data multiplexer and ties off some constants. It has **no registers or state machines of its own**. All sequential behaviour comes from the submodules, so reuse them rather than reimplementing them.
+`cv32e40p_prefetch_buffer` is the instruction prefetcher of the fetch stage. It issues word-aligned, read-only requests on an OBI-like instruction bus. It fetches sequentially, redirects on branches and hardware-loop jumps, and delivers 32-bit words in order to the consumer. It buffers up to **2** words and discards stale responses after a redirect.
 
 ## Parameters
 
-| Parameter | Meaning | Graded value |
-|---|---|---|
-| `PULP_OBI` | Selects legacy PULP OBI behaviour. Passed to the prefetch controller. | 0 |
-| `COREV_PULP` | Enables the PULP ISA extension, including hardware loops. Passed to the prefetch controller. | 1 |
-
-Keep the header defaults, and pass both parameters through to the controller rather than hard-coding them.
-
-Internal constant: the FIFO depth is **2**. This also sets the controller's outstanding-request depth. The FIFO occupancy count signal is therefore **2 bits** wide (range 0 to 2).
+| Parameter | Meaning |
+|---|---|
+| `PULP_OBI` | 0: a new request does not need to wait for a response in the same cycle. Graded at 0. |
+| `COREV_PULP` | 1: hardware-loop jumps (`hwlp_jump_i`/`hwlp_target_i`) are supported. Graded at 1. |
 
 ## Ports
 
-**Clock and reset**
-- `clk`: clock.
-- `rst_n`: asynchronous, active-low reset, passed to all three submodules.
+- **Clock and reset:** `clk` (rising edge) and `rst_n` (asynchronous, active low).
+- **Control:**
+  - `req_i` enables fetching.
+  - `branch_i` with `branch_addr_i` redirects and flushes.
+  - `hwlp_jump_i` with `hwlp_target_i` is a hardware-loop redirect.
+- **Consumer:** `fetch_valid_o`, `fetch_ready_i`, `fetch_rdata_o`.
+- **Bus:** `instr_req_o`, `instr_gnt_i`, `instr_addr_o` (request); `instr_rvalid_i`, `instr_rdata_i` (response). `instr_err_i` and `instr_err_pmp_i` are **ignored**.
+- **Status:** `busy_o`.
 
-**Control from the IF stage**
-- `req_i`: instruction fetching is requested.
-- `branch_i`: redirect (taken branch, jump or PC set).
-- `branch_addr_i`: redirect target. It is normally halfword aligned.
-- `hwlp_jump_i`: hardware-loop jump.
-- `hwlp_target_i`: hardware-loop target address.
-- `busy_o`: prefetcher busy status.
+## Behaviour and timing contract, at the ports
 
-**Fetch interface**
-- `fetch_ready_i`: the consumer accepts a word.
-- `fetch_valid_o`: a word is available.
-- `fetch_rdata_o`: the fetched 32-bit word.
+The quantities below are defined from port history. All "current" values reflect events up to the previous rising edge. Inputs of the current cycle affect them only after the next edge.
 
-**Instruction bus (OBI)**
-- `instr_req_o`: request.
-- `instr_gnt_i`: grant.
-- `instr_addr_o`: request address.
-- `instr_rdata_i`: response data.
-- `instr_rvalid_i`: response valid.
-- `instr_err_i`: bus error. It is routed to the OBI interface, whose error output goes nowhere.
-- `instr_err_pmp_i`: PMP error. It is completely unused.
+### Request holding
 
-## Submodules and connections
+A request is **held** in a cycle if, in the previous cycle, `instr_req_o`=1 and `instr_gnt_i`=0 (outside reset). While held:
 
-You need these internal signals:
+- `instr_req_o`=1.
+- `instr_addr_o` is unchanged, regardless of `req_i`, `branch_i` or `hwlp_jump_i`.
+- No new request can be launched, including in the cycle where the grant finally arrives.
 
-| Group | Signals |
-|---|---|
-| Transaction | `trans_valid`, `trans_ready`, `trans_addr` (32 bits) |
-| Response | `resp_valid`, `resp_rdata` (32 bits), `resp_err` (unused) |
-| FIFO | `fifo_flush`, `fifo_flush_but_first`, `fifo_push`, `fifo_pop`, `fifo_empty`, `fifo_cnt` (2 bits), `fifo_rdata` (32 bits) |
+### Launching
 
-Declare all of them explicitly with the stated widths, so that no implicit 1-bit nets are created.
+The **want** condition is `req_i` AND (buffered words + outstanding count < 2). For this test, buffered words counts as 0 whenever `branch_i` or `hwlp_jump_i` is 1. The comparison does not wrap.
 
-### 1. `cv32e40p_prefetch_controller`
+A **launch** is a cycle with no held request and want true. When not held, `instr_req_o` equals want, combinationally.
 
-Parameters: `DEPTH` = 2, `PULP_OBI` = `PULP_OBI`, `COREV_PULP` = `COREV_PULP`.
+The **outstanding count** is a 2-bit, modulo-4 number. It gains 1 on each launch (at its first presented cycle, whether or not granted) and loses 1 on each cycle with `instr_rvalid_i`=1. Both together leave it unchanged. A response with count 0 wraps it to 3.
 
-| Submodule port | Connected to |
-|---|---|
-| `clk`, `rst_n` | `clk`, `rst_n` |
-| `req_i`, `branch_i`, `branch_addr_i` | same-named top ports |
-| `hwlp_jump_i`, `hwlp_target_i` | same-named top ports |
-| `busy_o` | top `busy_o` |
-| `fetch_ready_i`, `fetch_valid_o` | same-named top ports |
-| `trans_valid_o` | `trans_valid` |
-| `trans_ready_i` | `trans_ready` |
-| `trans_addr_o` | `trans_addr` |
-| `resp_valid_i` | `resp_valid` |
-| `fifo_push_o`, `fifo_pop_o` | `fifo_push`, `fifo_pop` |
-| `fifo_flush_o` | `fifo_flush` |
-| `fifo_flush_but_first_o` | `fifo_flush_but_first` |
-| `fifo_cnt_i` | `fifo_cnt` |
-| `fifo_empty_i` | `fifo_empty` |
+`busy_o` = (outstanding count ≠ 0) OR want. It uses want even while a request is held.
 
-### 2. `cv32e40p_fifo`
+### Address
 
-Parameters: `FALL_THROUGH` = 0, `DATA_WIDTH` = 32, `DEPTH` = 2.
+When not held, `instr_addr_o` is combinational, whether or not `instr_req_o` is 1. Bits [1:0] are always 0. By priority:
 
-| Submodule port | Connected to |
-|---|---|
-| `clk_i`, `rst_ni` | `clk`, `rst_n` |
-| `flush_i` | `fifo_flush` |
-| `flush_but_first_i` | `fifo_flush_but_first` |
-| `testmode_i` | constant 0 |
-| `full_o` | unconnected |
-| `empty_o` | `fifo_empty` |
-| `cnt_o` | `fifo_cnt` |
-| `data_i` | `resp_rdata` |
-| `push_i` | `fifo_push` |
-| `data_o` | `fifo_rdata` |
-| `pop_i` | `fifo_pop` |
+1. `branch_i`=1: `branch_addr_i` with bits [1:0] cleared.
+2. Otherwise, `hwlp_jump_i`=1: `hwlp_target_i` with bits [1:0] cleared.
+3. Otherwise, if a redirect (branch or hwlp) has occurred and no launch has happened in or since the cycle of the most recent redirect: that most recent redirect's aligned target.
+4. Otherwise: the reference address + 4, modulo 2^32.
 
-### 3. `cv32e40p_obi_interface`
+The reference address is the aligned address chosen by these rules at the most recent launch or redirect cycle. It is 0 after reset, so the first sequential address is 4.
 
-Parameter: `TRANS_STABLE` = 0. It must be 0, because the transaction address is not guaranteed stable while waiting, and hardware loops rely on this.
+A redirect during a held request leaves the bus address alone. Its target is used by the next launch.
 
-| Submodule port | Connected to |
-|---|---|
-| `clk`, `rst_n` | `clk`, `rst_n` |
-| `trans_valid_i` | `trans_valid` |
-| `trans_ready_o` | `trans_ready` |
-| `trans_addr_i` | `trans_addr` bits [31:2], with bits [1:0] forced to 00 |
-| `trans_we_i` | constant 0 |
-| `trans_be_i` | constant 4'b1111 |
-| `trans_wdata_i` | 32-bit zero |
-| `trans_atop_i` | 6-bit zero |
-| `resp_valid_o`, `resp_rdata_o`, `resp_err_o` | `resp_valid`, `resp_rdata`, `resp_err` |
-| `obi_req_o` | `instr_req_o` |
-| `obi_gnt_i` | `instr_gnt_i` |
-| `obi_addr_o` | `instr_addr_o` |
-| `obi_we_o`, `obi_be_o`, `obi_wdata_o`, `obi_atop_o` | unconnected |
-| `obi_rdata_i` | `instr_rdata_i` |
-| `obi_rvalid_i` | `instr_rvalid_i` |
-| `obi_err_i` | `instr_err_i` |
+### Fetch output
 
-For the formal equivalence check, using the instance names `prefetch_controller_i`, `fifo_i` and `instruction_obi_i` is recommended so that internal state matches by name.
+- `fetch_valid_o` = (buffered words > 0 OR `instr_rvalid_i`) AND NOT `branch_i` AND (discard allowance = 0). It is combinational. `hwlp_jump_i` does not mask it.
+- `fetch_rdata_o` is the oldest buffered word if any exists, otherwise `instr_rdata_i` (combinationally, even when not valid). A response therefore reaches the consumer with zero latency when nothing is buffered.
 
-## Behaviour
+### Buffering (in-order, capacity 2)
 
-| Output | Source |
-|---|---|
-| `fetch_valid_o` | directly from the controller |
-| `busy_o` | directly from the controller |
-| `instr_req_o` | directly from the OBI interface |
-| `instr_addr_o` | directly from the OBI interface |
-| `fetch_rdata_o` | local combinational mux: `resp_rdata` when `fifo_empty` is 1, otherwise `fifo_rdata` |
+- A response word is **stored** if `instr_rvalid_i`=1, `branch_i`=0, the discard allowance is 0, and either words are already buffered or `fetch_ready_i`=0. With nothing buffered and `fetch_ready_i`=1, it is consumed directly.
+- The oldest buffered word is **removed** whenever one exists and `fetch_ready_i`=1, even if `fetch_valid_o`=0.
+- A word arriving when 2 are already buffered is lost, even if one is removed in the same cycle.
+- Storing and removing with 1 buffered leaves 1, which is the new word.
 
-The `fetch_rdata_o` mux is selected only by `fifo_empty`. It is not gated by `fetch_valid_o`, `resp_valid`, `branch_i` or any other signal, so it drives a defined path even when `fetch_valid_o` is 0.
+Redirect effects on the buffer take effect after the edge, by priority:
 
-There is no other gating or registering at this level. Do not add qualification of `branch_i` with `req_i`, error handling, or extra alignment of `branch_addr_i` or `hwlp_target_i`. The only alignment done here is the zeroing of bits [1:0] on the address entering the OBI interface.
+1. `branch_i`: the buffer is emptied, and the incoming word is dropped.
+2. `hwlp_jump_i` with words buffered and `fetch_ready_i`=1: emptied, and the incoming word is dropped.
+3. `hwlp_jump_i` with words buffered and `fetch_ready_i`=0: only the oldest word survives. All others, including an incoming one, are dropped.
+4. `hwlp_jump_i` with nothing buffered: normal storing rules apply.
 
-## Timing
+### Discard allowance (stale responses; 2-bit, 0 after reset)
 
-- **Fall-through:** while the FIFO is empty, response data appears on `fetch_rdata_o` combinationally in the same cycle it arrives. The controller decides whether it is valid, consumed or pushed.
-- **Buffered data:** the FIFO is not itself fall-through. A pushed word is available from `fifo_rdata` from the following cycle, and the output mux switches to it once `fifo_empty` is deasserted.
-- **Handshakes:** the fetch transfer is `fetch_valid_o` with `fetch_ready_i`. The bus address phase is `instr_req_o` with `instr_gnt_i`, and responses are flagged by `instr_rvalid_i`. Request acceptance, address holding while ungranted, outstanding-transaction counting, and discarding of stale responses after a redirect are all implemented inside the submodules. Their sources are authoritative for cycle-level detail.
-- **Reset:** this level needs no reset logic beyond connecting `rst_n` to the submodules.
+A hardware-loop jump is **deferred** if `hwlp_jump_i`=1, `branch_i`=0, nothing is buffered and `instr_rvalid_i`=0.
+
+The new allowance after each edge is the first matching case:
+
+1. `branch_i`, or a non-deferred `hwlp_jump_i`: the current outstanding count (excluding any launch this cycle), minus 1 if `instr_rvalid_i`=1 and that count is nonzero.
+2. This cycle's response completes a pending deferred jump: (outstanding count during the most recent deferred-jump cycle − 1) modulo 4.
+3. `instr_rvalid_i`=1 and allowance > 0: allowance − 1.
+4. Otherwise unchanged. A deferred jump alone does not change it.
+
+A deferred jump stays pending until the first later cycle with `instr_rvalid_i`=1, or until `branch_i` cancels it. A newer deferred jump replaces the saved value. The completing response is itself delivered or stored normally if the current allowance is 0. If that cycle also has a branch or hwlp jump, case 1 applies and the pending jump is finished.
+
+### Reset
+
+Reset clears the outstanding count, buffer, discard allowance, held request, pending redirect and pending deferred jump, and sets the reference address to 0. Outputs remain combinational during reset:
+
+- `instr_req_o` = `req_i`, and `busy_o` = `req_i`.
+- `instr_addr_o` follows the address rules (4 if there is no redirect).
+- `fetch_valid_o` = `instr_rvalid_i` AND NOT `branch_i`.
+- `fetch_rdata_o` = `instr_rdata_i`.
+
+## Port encodings
+
+There are no opcodes. Addresses are byte addresses and fetches are whole 32-bit words. Data passes through unmodified.
 
 ## Corner cases
 
-- Grading drives illegal combinations, such as `branch_i` without `req_i`, odd branch addresses, unsolicited `instr_rvalid_i`, simultaneous branch and hardware-loop jump, and mid-transaction reset. Exact equivalence follows from wiring the submodules exactly as above, with no protective logic added.
-- `instr_err_i` and `instr_err_pmp_i` must not affect any logic at this level. `instr_err_i` is only connected to `obi_err_i`.
-- The original's simulation assertions (aligned addresses, branch implies request, no bus errors) are not functional logic and need not be reproduced.
+- `branch_i` and `hwlp_jump_i` together: the branch wins for address, buffer and allowance.
+- `branch_i` with `req_i`=0 still redirects and flushes. No new launch occurs.
+- Back-to-back redirects: the latest target wins.
+- Unsolicited responses are not filtered. They follow all the rules above, including count wrap.
 
 ## Where it is used
 
-`design/cv32e40p_if_stage.v`, module `cv32e40p_if_stage`, instance `prefetch_buffer_i`. Both `PULP_OBI` and `COREV_PULP` are passed down from the IF stage.
+It is instantiated in `design/cv32e40p_if_stage.v` (module `cv32e40p_if_stage`):
 
-| Port | Connection in the IF stage |
-|---|---|
-| `clk`, `rst_n` | stage clock and reset |
-| `req_i` | the stage's `req_i` |
-| `branch_i` | `branch_req`, which is 1 exactly when `pc_set_i` is 1 |
-| `branch_addr_i` | bits [31:1] of `branch_addr_n`, with bit 0 forced to 0 |
-| `hwlp_jump_i`, `hwlp_target_i` | the stage's same-named inputs |
-| `fetch_ready_i` | `fetch_ready`, which equals `aligner_ready` when `pc_set_i` is 0 and `fetch_valid`, `req_i` and `if_valid` are all 1; otherwise 0 |
-| `fetch_valid_o` | `fetch_valid`, also used for `fetch_ready`, `if_ready` and `perf_imiss_o` |
-| `fetch_rdata_o` | `fetch_rdata` |
-| `instr_req_o`, `instr_addr_o`, `instr_gnt_i`, `instr_rvalid_i`, `instr_rdata_i`, `instr_err_i`, `instr_err_pmp_i` | the stage's same-named instruction bus signals |
-| `busy_o` | `prefetch_busy`, which drives `if_busy_o` |
+- `req_i` comes from the stage's `req_i`.
+- `branch_i` is driven when `pc_set_i` is set, and `branch_addr_i` has bit 0 forced to 0.
+- The `hwlp_*` inputs come straight from stage inputs.
+- `fetch_ready_i` is asserted only when `fetch_valid_o`=1, there is no `pc_set_i`, `req_i` and `if_valid` are set, and the aligner is ready.
+- Bus signals connect to the core's instruction interface, and `busy_o` drives `if_busy_o`.
+
+The random test does not obey these usage restrictions.
 
 ---
 

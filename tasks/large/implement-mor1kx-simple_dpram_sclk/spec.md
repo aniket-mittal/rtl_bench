@@ -1,120 +1,83 @@
 # Implement `mor1kx_simple_dpram_sclk` in mor1kx
 
-This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_simple_dpram_sclk`, removed. `mor1kx_simple_dpram_sclk.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_simple_dpram_sclk`, removed. `mor1kx_simple_dpram_sclk.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_simple_dpram_sclk` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_simple_dpram_sclk` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/mor1kx_dcache.v` (module `mor1kx_dcache`), `design/mor1kx_icache.v` (module `mor1kx_icache`), `design/mor1kx_rf_cappuccino.v` (module `mor1kx_rf_cappuccino`).
 
 Graded at parameter values: `ADDR_WIDTH = 5`, `DATA_WIDTH = 32`, `CLEAR_ON_INIT = 0`, `ENABLE_BYPASS = 0` (the defaults in the header). The module only has to be correct at these values.
 
-## Specification: `mor1kx_simple_dpram_sclk`
-
 ## Purpose
 
-A generic simple dual-port synchronous RAM with a single clock. It has one write port and one read port, with independent addresses and enables. The read is synchronous (registered), with one cycle of latency. An optional bypass (write-through) path returns newly written data when the same address is read and written in the same cycle. The design uses it for cache data RAMs, cache tag RAMs and register-file copies.
+`mor1kx_simple_dpram_sclk` is a single-clock, simple dual-port RAM with one write port and one independent read port with a registered (synchronous) read. The design uses it for cache data and tag storage and for register-file copies. It behaves as a memory of 2^ADDR_WIDTH words, each DATA_WIDTH bits wide.
 
 ## Parameters
 
-| Name | Default | Graded value | Meaning |
-|---|---|---|---|
-| `ADDR_WIDTH` | 5 | 5 | Address width. The memory holds 2^`ADDR_WIDTH` words (32 when graded). |
-| `DATA_WIDTH` | 32 | 32 | Word width in bits. |
-| `CLEAR_ON_INIT` | 0 | 0 | If nonzero, every memory word is initialised to all zeros at time zero (an initial-time initialisation, not a reset). If zero, the contents are left uninitialised. |
-| `ENABLE_BYPASS` | 0 | 0 | If nonzero, adds the same-address read/write bypass described below. If zero, there is no bypass logic. |
+| Parameter | Meaning | Graded value |
+|---|---|---|
+| `ADDR_WIDTH` | Address width. Depth is 2^ADDR_WIDTH words. | 5 (32 words) |
+| `DATA_WIDTH` | Word width. | 32 |
+| `CLEAR_ON_INIT` | Nonzero: every memory word is zero at the start of simulation (power-up initialisation, not a reset). Zero: initial contents are undefined. It does not define an initial value for `dout`. | 0 |
+| `ENABLE_BYPASS` | Selects what a read returns when it collides with a write to the same address. Zero: old data. Nonzero: new data (write-through). | 0 |
 
 ## Ports
 
 | Group | Port | Direction | Meaning |
 |---|---|---|---|
-| Clock | `clk` | in | Single clock. All state updates on its rising edge. |
-| Read | `raddr` | in | Read word address. |
+| Clock | `clk` | in | All activity occurs on its rising edge. |
+| Read | `raddr` | in | Read address. |
 | Read | `re` | in | Read enable, active high. |
-| Read | `dout` | out | Read data. |
-| Write | `waddr` | in | Write word address. |
+| Write | `waddr` | in | Write address. |
 | Write | `we` | in | Write enable, active high. |
-| Write | `din` | in | Write data, always a full word. There are no byte enables. |
+| Write | `din` | in | Write data. |
+| Read | `dout` | out | Read data. |
 
-There is **no reset port**. Any reset in the surrounding test environment has no connection to this module.
+There is no reset port, and there are no handshake, stall or byte-enable signals.
 
-## Behaviour
+## Behaviour and timing contract
 
-### State (all configurations)
+**Write.** At a rising edge of `clk` where `we` is 1, the whole word at address `waddr` becomes the value of `din`. When `we` is 0, no memory word changes. A written word keeps its value until that address is written again.
 
-| State | Size | Reset value | Update at rising `clk` |
-|---|---|---|---|
-| Memory array (suggested name `mem`) | 2^`ADDR_WIDTH` words of `DATA_WIDTH` bits | None. Zero at time zero only if `CLEAR_ON_INIT` is nonzero. | If `we` is 1, the word at `waddr` takes `din`. All other words hold. |
-| Read data register (suggested name `rdata`) | `DATA_WIDTH` bits | None. Not initialised, even when `CLEAR_ON_INIT` is nonzero. | If `re` is 1, it takes the word at `raddr` **as it was before this clock edge**. If `re` is 0, it holds. |
+**Read.** At a rising edge where `re` is 1, a read of address `raddr` is performed. Its result appears on `dout` after that edge (one cycle of latency) and stays there until the next edge where `re` is 1.
 
-- The write and read operations are independent. Neither enable gates or takes priority over the other.
-- When `we` and `re` are both 1 and `waddr` equals `raddr`, `rdata` captures the **old** word (read-first), and the memory takes `din`.
+**Output timing.** `dout` changes only as a result of a rising edge with `re` equal to 1. There is no combinational path from any input to `dout`. Changes on `raddr`, `waddr`, `din` or `we` between edges have no immediate effect.
 
-### Output with `ENABLE_BYPASS` = 0 (the graded configuration)
+**Hold.** At an edge where `re` is 0, `dout` keeps its previous value. This applies even if `we` is 1 and `waddr` equals the address last read, or equals the current `raddr`. A later write never updates previously read data on `dout`; a new read is required.
 
-`dout` equals `rdata` at all times. It is a registered output, with no combinational path from any input to `dout`. There is no forwarding of `din` in any case.
+**Read value, no collision.** If, at the read edge, `we` is 0 or `waddr` differs from `raddr`, `dout` takes the contents of address `raddr` as established by all writes at earlier edges.
 
-### Output with `ENABLE_BYPASS` nonzero (used elsewhere in the design)
+**Read value, collision** (`re` = 1, `we` = 1 and `waddr` = `raddr` at the same edge). The write always takes effect in memory.
+- With `ENABLE_BYPASS` = 0 (the graded configuration), `dout` takes the **old** contents of that address, from before this edge's write. A read at any later edge returns the new data.
+- With `ENABLE_BYPASS` nonzero, `dout` takes the value `din` had at that edge. It holds this value while `re` stays 0, regardless of later changes on `din` or later writes. The next read edge is evaluated afresh by these same rules.
 
-Two additional registers exist, neither with a reset or initial value.
+**Throughput.** A read and a write can both be accepted on every cycle, back to back, with no restrictions. A read at the edge immediately after a write to the same address returns the newly written data in either configuration.
 
-| Register | Width | Update at rising `clk` |
-|---|---|---|
-| `din_r` | `DATA_WIDTH` | If `re` is 1, it takes `din`, regardless of `we` or the addresses. Otherwise it holds. |
-| `bypass` | 1 | If `re`, `we` and (`waddr` == `raddr`) are all true, it becomes 1. Otherwise, if `re` is 1, it becomes 0. Otherwise (`re` = 0) it holds. |
+**Reset and initial state.** Nothing resets `dout` or the memory contents. `dout` has no defined value before the first edge with `re` = 1.
 
-`dout` is `din_r` when `bypass` is 1, and `rdata` otherwise. This selection is combinational, from registers only.
+## Port encodings
 
-The result is that a colliding read and write returns the new data on the next cycle. `rdata` and the memory behave exactly as in the non-bypass case.
-
-These two registers and the selection should exist only when `ENABLE_BYPASS` is nonzero (use a conditional generate). With `ENABLE_BYPASS` = 0 they should add no state.
-
-## Timing
-
-- **Read:** `re` and `raddr` are sampled at edge N, and the data appears on `dout` after edge N. It stays there until the next edge at which `re` is 1.
-- **Write:** `we`, `waddr` and `din` are sampled at edge N. A read of that address sampled at edge N+1 or later returns the new data, until it is overwritten.
-- **Collision at edge N:** without bypass, `dout` shows the old word after edge N. With bypass, it shows the `din` value from edge N.
-- There are no handshakes, wait states or busy conditions. A read and a write can both be accepted every cycle.
+`re` and `we` are plain active-high enables. All address values from 0 to 2^ADDR_WIDTH − 1 are legal. Data is stored and returned bit for bit, with no arithmetic or interpretation. Address 0 is an ordinary writable location, with no hard-wired zero.
 
 ## Corner cases
 
-- With `re` = 0, `dout` does not change, even if the address last read is written. This holds in both configurations.
-- Changing `raddr` while `re` = 0 has no effect.
-- Writing to the address last read does not change `dout` until another read is enabled.
-- With `we` = 0, the values of `waddr` and `din` do not affect the memory. In bypass mode `din_r` still captures `din` whenever `re` = 1, but it is not visible unless `bypass` is set.
-- All addresses from 0 to 2^`ADDR_WIDTH` − 1 are valid ordinary storage. Address 0 is not special (there is no hardwired zero register).
-- Before a word has been written (with `CLEAR_ON_INIT` = 0), or before the first enabled read, the corresponding values are undefined. Do not add any reset or initialisation to the graded configuration.
-- For formal equivalence, keep the structure minimal: one memory array and one read register in the graded configuration. Using the suggested names may help state matching. No formal properties or assertions are required.
-
-## Submodules
-
-None. The module is a leaf and should be written behaviourally so that it can be inferred as block RAM.
+- Reading a never-written address with `CLEAR_ON_INIT` = 0 gives undefined data. With `CLEAR_ON_INIT` nonzero it gives zero.
+- A read and a write to different addresses at the same edge are fully independent.
+- Consecutive writes to one address: the most recent one wins.
+- With `re` held at 1 and `raddr` constant, `dout` re-reads every cycle. A write to that address therefore shows on `dout` one edge later with bypass disabled, or right after the write edge with bypass enabled.
+- With both enables at 0, nothing observable changes.
 
 ## Where it is used
 
-### `design/mor1kx_dcache.v` (module `mor1kx_dcache`)
-
-| Instance | Parameters | Port driving |
+| File (module) | Use | Inputs and configuration |
 |---|---|---|
-| `way_data_ram` (one per cache way) | `ADDR_WIDTH` = `WAY_WIDTH`−2, `DATA_WIDTH` = `OPTION_OPERAND_WIDTH`, `ENABLE_BYPASS` = 1 | `re` tied to 1. `raddr` and `waddr` are the low `WAY_WIDTH`−2 bits of the per-way `way_raddr[i]` and `way_waddr[i]`. `we` = `way_we[i]`, `din` = `way_din[i][31:0]`, `dout` drives `way_dout[i]`. |
-| `tag_ram` | `ADDR_WIDTH` = `OPTION_DCACHE_SET_WIDTH`, `DATA_WIDTH` = `TAGMEM_WIDTH`, `ENABLE_BYPASS` = (`OPTION_DCACHE_SNOOP` != "NONE") | `re` tied to 1. `raddr` = `tag_rindex`, `waddr` = `tag_windex`, `we` = `tag_we`, `din` = `tag_din`, `dout` drives `tag_dout`. |
-| Additional tag RAM, present only when `OPTION_DCACHE_SNOOP` != "NONE" | `ADDR_WIDTH` = `OPTION_DCACHE_SET_WIDTH`, `DATA_WIDTH` = `TAGMEM_WIDTH`, `ENABLE_BYPASS` = 1 | Used for snooping. See the source file for its port connections. |
-
-### `design/mor1kx_icache.v` (module `mor1kx_icache`)
-
-- **`way_data_ram`, one per way:** `ADDR_WIDTH` = `WAY_WIDTH`−2, `DATA_WIDTH` = `OPTION_OPERAND_WIDTH`, `ENABLE_BYPASS` = 0. `re` is tied to 1. The low `WAY_WIDTH`−2 bits of `way_raddr[i]` and `way_waddr[i]` drive the addresses. `we` = `way_we[i]`, `din` = `way_din[i][31:0]`, and `dout` drives `way_dout[i]`.
-- **Tag RAM:** a further instance follows, with `dout` driving `tag_dout`, `raddr` = `tag_rindex` and `re` tied to 1. See the source file for the remaining connections and parameters.
-
-### `design/mor1kx_rf_cappuccino.v` (module `mor1kx_rf_cappuccino`)
-
-All instances use `ADDR_WIDTH` = `RF_ADDR_WIDTH`, `DATA_WIDTH` = `OPTION_OPERAND_WIDTH`, `CLEAR_ON_INIT` = `OPTION_RF_CLEAR_ON_INIT` and `ENABLE_BYPASS` = 0. All share the write port: `waddr` = `rf_wradr`, `we` = `rf_wren`, `din` = `rf_wrdat`.
-
-| Instance | `raddr` | `re` | `dout` |
-|---|---|---|---|
-| `rfa` (operand A) | `rfa_rdad` | `rfa_rden` | `rfa_ram_o` |
-| `rfb` (operand B) | `rfb_rdad` | `rfb_rden` | `rfb_ram_o` |
-| `rfspr` (SPR-bus access to the GPRs) | low `RF_ADDR_WIDTH` bits of `spr_bus_addr_i` | 1 | `spr_gpr_dat_o` |
-
-`rfspr` exists only if the debug unit or fast contexts are enabled, or `OPTION_RF_NUM_SHADOW_GPR` > 0. Otherwise `spr_gpr_dat_o` is tied to 0.
+| `design/mor1kx_dcache.v` (`mor1kx_dcache`) | Per-way data RAMs | `raddr` and `waddr` are the way's read and write word addresses, `we` is the way write enable, `din` is the way write data, `re` is tied to 1. Bypass enabled. |
+| same | Tag RAM | `raddr` = `tag_rindex`, `waddr` = `tag_windex`, `we` = `tag_we`, `din` = `tag_din`, `re` = 1. Bypass is enabled when snooping is configured. |
+| same | Additional snoop tag RAM (present when snooping is configured) | Bypass enabled. |
+| `design/mor1kx_icache.v` (`mor1kx_icache`) | Per-way data RAMs | Way read and write addresses, way write enable and way write data; `re` = 1. Bypass disabled. |
+| same | Tag RAM | Read at the tag read index, with `re` = 1. |
+| `design/mor1kx_rf_cappuccino.v` (`mor1kx_rf_cappuccino`) | Register-file copies for operands A and B | Each has its own read address and read enable. Both share the register-file write address, write enable and write data. Bypass disabled; clear-on-init follows `OPTION_RF_CLEAR_ON_INIT`. |
+| same | SPR-bus read copy (present with the debug unit, fast contexts or shadow GPRs) | `raddr` comes from the low bits of `spr_bus_addr_i`, `re` = 1, and the write port is shared as above. Bypass disabled. |
 
 ---
 

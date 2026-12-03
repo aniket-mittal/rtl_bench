@@ -1,8 +1,8 @@
 # Implement `mor1kx_decode` in mor1kx
 
-This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_decode`, removed. `mor1kx_decode.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_decode`, removed. `mor1kx_decode.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_decode` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_decode` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/mor1kx_cpu_cappuccino.v` (module `mor1kx_cpu_cappuccino`), `design/mor1kx_cpu_espresso.v` (module `mor1kx_cpu_espresso`), `design/mor1kx_cpu_prontoespresso.v` (module `mor1kx_cpu_prontoespresso`).
 
@@ -10,217 +10,134 @@ Graded at parameter values: `OPTION_OPERAND_WIDTH = 32`, `OPTION_RESET_PC = 256`
 
 ## Purpose
 
-`mor1kx_decode` is the instruction decoder of the mor1kx OpenRISC (OR1K) CPU. It takes the 32-bit instruction from fetch and produces operation-class flags, ALU opcodes, immediates, register addresses, load/store attributes, adder controls and decode-stage exceptions.
+`mor1kx_decode` is the OpenRISC 1000 (ORBIS32) instruction decoder of the mor1kx CPUs. It turns the current 32-bit instruction word into operation flags, register addresses, immediates, ALU and load/store controls, and decode-time exception flags.
 
-It is **purely combinational**. It has no registers, state machines, latency or handshakes. `clk` and `rst` are unused, and no output depends on them. Every output is a function of the current `decode_insn_i` only, including while reset is asserted. It instantiates no submodules.
+**The module is entirely combinational.** Every output depends only on `decode_insn_i` in the same cycle (latency 0). `clk` and `rst` have no effect on any output. There is no state, handshake, stall, flush or reset value. During reset, outputs still decode `decode_insn_i`.
 
 ## Parameters
 
-| Parameter | Graded value | Effect |
-|---|---|---|
-| OPTION_OPERAND_WIDTH | 32 | Width of `decode_immediate_o`. l.ld and l.sd are legal only if it is 64 |
-| OPTION_RESET_PC | 256 | Unused |
-| OPTION_RF_ADDR_WIDTH | 5 | Register address width |
-| FEATURE_SYSCALL, FEATURE_TRAP | "ENABLED" | l.sys and l.trap are legal only when "ENABLED" |
-| FEATURE_RANGE | "ENABLED" | Unused |
-| FEATURE_MAC | "NONE" | "NONE" makes l.maci and the MAC opcode illegal |
-| FEATURE_MULTIPLIER | "THREESTAGE" | "NONE" would make l.muli, l.mul and l.mulu illegal |
-| FEATURE_DIVIDER | "SERIAL" | "NONE" would make l.div and l.divu illegal |
-| FEATURE_ADDC | "ENABLED" | "NONE" would make l.addic and l.addc illegal and force `decode_adder_do_carry_o` to 0 |
-| FEATURE_SRA | "ENABLED" | "NONE" would make arithmetic right shifts illegal |
-| FEATURE_ROR | "NONE" | "NONE" makes rotates illegal |
-| FEATURE_EXT | "NONE" | "NONE" makes the extend ops illegal and holds `decode_op_ext_o` at 0 |
-| FEATURE_CMOV, FEATURE_FFL1 | "ENABLED" | "NONE" would make l.cmov or l.ff1/l.fl1 illegal |
-| FEATURE_ATOMIC | "ENABLED" | When not "NONE", l.lwa and l.swa are decoded and legal |
-| FEATURE_MSYNC | "ENABLED" | When not "NONE", enables `decode_op_msync_o` (it does not affect legality) |
-| FEATURE_PSYNC, FEATURE_CSYNC | "NONE" | "NONE" makes l.psync and l.csync illegal |
-| FEATURE_FPU | "NONE" | "NONE" makes `decode_op_fpu_o` all zero and the FPU opcode illegal. If enabled, its MSB is (opcode is FPU) AND NOT insn[double bit, `OR1K_FPUOP_DOUBLE_BIT`], and its lower bits are insn[`OR1K_FPUOP_WIDTH`-2:0] |
-| FEATURE_CUST1..8 | "NONE" | "NONE" makes the corresponding custom opcode illegal |
+- `OPTION_OPERAND_WIDTH` (32): width of `decode_immediate_o`. The 64-bit load/store opcodes are legal only if it is 64.
+- `OPTION_RF_ADDR_WIDTH` (5): width of the register addresses.
+- `OPTION_RESET_PC`, `FEATURE_RANGE`: no effect.
+- `FEATURE_SYSCALL`, `FEATURE_TRAP`: when "ENABLED", the corresponding system instruction is legal.
+- `FEATURE_ATOMIC`: unless "NONE", enables l.lwa/l.swa (legality, load/store/atomic flags).
+- `FEATURE_MSYNC`: unless "NONE", enables `decode_op_msync_o`. l.msync is never illegal, whatever this value.
+- `FEATURE_PSYNC`, `FEATURE_CSYNC`, `FEATURE_MAC`, `FEATURE_MULTIPLIER`, `FEATURE_DIVIDER`, `FEATURE_ADDC`, `FEATURE_SRA`, `FEATURE_ROR`, `FEATURE_CMOV`, `FEATURE_FFL1`, `FEATURE_CUST1`..`FEATURE_CUST8`: the value "NONE" makes the matching instructions illegal.
+- `FEATURE_ADDC`: "NONE" also forces `decode_adder_do_carry_o` to 0.
+- `FEATURE_EXT`: "NONE" makes extend instructions illegal and holds `decode_op_ext_o` at 0.
+- `FEATURE_FPU`: when "NONE", `decode_op_fpu_o` is all zeros and the FPU opcode is illegal.
 
 ## Ports
 
-- **Inputs:** `clk` and `rst` (unused); `decode_insn_i` (the instruction).
-- **ALU:** `decode_opc_alu_o` (primary ALU opcode), `decode_opc_alu_secondary_o` (compare condition or secondary opcode).
-- **Immediates:** `decode_imm16_o` (reassembled 16-bit immediate), `decode_immediate_o` (extended immediate), `decode_immediate_sel_o` (an immediate is used), `decode_immjbr_upper_o` (upper jump/branch offset bits).
-- **Register file:** `decode_rfd_adr_o`, `decode_rfa_adr_o`, `decode_rfb_adr_o` (D, A and B addresses), `decode_rf_wb_o` (writeback).
-- **Branches:** `decode_op_jbr_o` (PC-relative), `decode_op_jr_o` (register target), `decode_op_jal_o` (link), `decode_op_bf_o`, `decode_op_bnf_o`, `decode_op_brcond_o`, `decode_op_branch_o` (any branch).
-- **LSU:** `decode_op_lsu_load_o`, `decode_op_lsu_store_o`, `decode_op_lsu_atomic_o`, `decode_lsu_length_o` (access size), `decode_lsu_zext_o` (zero-extend a load).
-- **Other operation flags:** the remaining `decode_op_*_o` outputs.
-- **Adder:** `decode_adder_do_sub_o`, `decode_adder_do_carry_o`.
-- **Exceptions:** `decode_except_illegal_o`, `decode_except_syscall_o`, `decode_except_trap_o`.
+- Inputs: `clk`, `rst` (unused); `decode_insn_i` (instruction word).
+- ALU: `decode_opc_alu_o`, `decode_opc_alu_secondary_o`, `decode_adder_do_sub_o`, `decode_adder_do_carry_o`.
+- Immediates: `decode_imm16_o`, `decode_immediate_o`, `decode_immediate_sel_o` (an immediate is selected), `decode_immjbr_upper_o`.
+- Registers: `decode_rfd_adr_o`, `decode_rfa_adr_o`, `decode_rfb_adr_o`, `decode_rf_wb_o` (writes a register).
+- Class flags: the `decode_op_*` outputs. `decode_lsu_length_o` and `decode_lsu_zext_o` qualify memory accesses.
+- Exceptions: `decode_except_illegal_o`, `decode_except_syscall_o`, `decode_except_trap_o`.
 - `decode_opc_insn_o`: the major opcode.
 
-## Behaviour
+## Port encodings
 
-### Fields
+Fields of `decode_insn_i` (the macros are in `mor1kx-defines.v`):
 
-Use the macros in `mor1kx-defines.v`. They are authoritative for the field positions and numeric encodings. The numbers below are the standard OR1K/mor1kx values; confirm them against that file.
-
-| Name used here | Bits | Macro |
-|---|---|---|
-| `opc` | [31:26] | `OR1K_OPCODE_SELECT` |
-| D | [25:21] | `OR1K_RD_SELECT` |
-| A | [20:16] | `OR1K_RA_SELECT` |
-| B | [15:11] | `OR1K_RB_SELECT` |
-| imm | [15:0] | `OR1K_IMM_SELECT` |
-| `aop` | [3:0] | `OR1K_ALU_OPC_SELECT` |
-| `sec` | nominally [8:6] | `OR1K_ALU_OPC_SECONDARY_SELECT` |
-| `cmp` | nominally [24:21] | `OR1K_COMP_OPC_SELECT` |
-| `sys` | nominally [25:23] | `OR1K_SYSTRAPSYNC_OPC_SELECT` |
-
-### Major opcodes (hex)
-
-J 00, JAL 01, BNF 03, BF 04, NOP 05, MOVHI 06, SYSTRAPSYNC 08, RFE 09, JR 11, JALR 12, MACI 13, LWA 1B, CUST1–4 1C–1F, LD 20, LWZ 21, LWS 22, LBZ 23, LBS 24, LHZ 25, LHS 26, ADDI 27, ADDIC 28, ANDI 29, ORI 2A, XORI 2B, MULI 2C, MFSPR 2D, SHRTI 2E, SFIMM 2F, MTSPR 30, MAC 31, FPU 32, SWA 33, SD 34, SW 35, SB 36, SH 37, ALU 38, SF 39, CUST5–8 3C–3F.
-
-### ALU encodings
-
-- `aop`: ADD 0, ADDC 1, SUB 2, AND 3, OR 4, XOR 5, MUL 6, SHRT 8, DIV 9, DIVU A, MULU B, EXTBH C, EXTW D, CMOV E, FFL1 F. Value 7 is not accepted.
-- `sec` shift types: SLL 0, SRL 1, SRA 2, ROR 3. The whole `sec` field is compared, so any other value is unlisted.
-- `sys`: SYSCALL 000, TRAP 010, MSYNC 100, PSYNC 101, CSYNC 110.
-
-### Straight field outputs
-
-- `decode_opc_insn_o` = `opc`.
-- `decode_rfa_adr_o` = A. `decode_rfb_adr_o` = B.
-- `decode_rfd_adr_o` = 9 (link register) if `decode_op_jal_o`, else D.
-- `decode_immjbr_upper_o` = insn[25:16].
-- `decode_imm16_o` = {insn[25:21], insn[10:0]} if `opc` is MTSPR or `decode_op_lsu_store_o` is 1. Otherwise it is insn[15:0].
-
-### ALU opcodes
-
-- `decode_opc_alu_o`: OR (4) if `opc` is ORI; AND (3) if ANDI; XOR (5) if XORI. Otherwise it is `aop` = insn[3:0], for **every** other opcode, including ADDI, MULI, loads and so on.
-- `decode_opc_alu_secondary_o`: `cmp` if `opc` is SF or SFIMM. Otherwise it is `sec` zero-extended to the output width, again for every other opcode.
-
-### Immediate
-
-Let the following be true:
-
-- **S** (sign-extend): (`opc` in 20..2F, excluding ANDI 29 and ORI 2A) or `opc` in {SWA, LWA, SW, SH, SB}. This includes LD, XORI, MFSPR, SHRTI and SFIMM.
-- **Z** (zero-extend): `opc` in {ANDI, ORI, MTSPR}.
-- **H** (high): `opc` is MOVHI.
-
-`decode_immediate_o` is the sign extension of `decode_imm16_o` to 32 bits if S; else its zero extension if Z; else {`decode_imm16_o`, 16 zero bits}. The high form is therefore the **default for all remaining opcodes**, not only MOVHI.
-
-`decode_immediate_sel_o` = S or Z or H.
-
-### Load/store
-
-| Output | Function |
+| Field | Bits |
 |---|---|
-| `decode_op_lsu_load_o` | `opc` in 20..26 (includes LD 20, even though it is illegal), or LWA |
-| `decode_op_lsu_store_o` | `opc` in {SW, SB, SH, SWA}. SD is **not** included |
-| `decode_op_lsu_atomic_o` | `opc` in {LWA, SWA} |
-| `decode_lsu_length_o` | 00 for SB, LBZ, LBS; 01 for SH, LHZ, LHS; 10 for **everything else** |
-| `decode_lsu_zext_o` | `opc` bit 0 (insn[26]), for every opcode |
+| OP (major opcode) | 31:26 |
+| D / A / B | 25:21 / 20:16 / 15:11 |
+| K (immediate) | 15:0 |
+| F (compare condition) | 24:21 |
+| Y (system/sync sub-op) | 25:23 |
+| S (ALU secondary, `OR1K_ALU_OPC_SECONDARY_SELECT`) | 8:6 |
+| L (ALU op) | 3:0 |
 
-The LWA and SWA terms depend on FEATURE_ATOMIC not being "NONE".
+Major opcodes (hex):
+- 00 J, 01 JAL, 03 BNF, 04 BF, 05 NOP, 06 MOVHI, 08 SYS/TRAP/SYNC, 09 RFE
+- 11 JR, 12 JALR, 13 MACI, 1B LWA, 1C–1F CUST1–4
+- 20 LD, 21 LWZ, 22 LWS, 23 LBZ, 24 LBS, 25 LHZ, 26 LHS
+- 27 ADDI, 28 ADDIC, 29 ANDI, 2A ORI, 2B XORI, 2C MULI, 2D MFSPR, 2E shift-immediate, 2F SFIMM
+- 30 MTSPR, 31 MAC, 32 FPU, 33 SWA, 34 SD, 35 SW, 36 SB, 37 SH, 38 ALU, 39 SF, 3C–3F CUST5–8
 
-### Branches
+ALU L values: 0 ADD, 1 ADDC, 2 SUB, 3 AND, 4 OR, 5 XOR, 6 MUL, 8 shift, 9 DIV, A DIVU, B MULU, C EXTBH, D EXTW, E CMOV, F FF1/FL1.
 
-- `decode_op_jbr_o`: `opc` numerically less than NOP, i.e. 00..04, including the unused 02.
-- `decode_op_jr_o`: JR or JALR.
-- `decode_op_jal_o`: JAL or JALR.
-- `decode_op_bf_o`: BF. `decode_op_bnf_o`: BNF. `decode_op_brcond_o`: BF or BNF.
-- `decode_op_branch_o`: jbr or jr or jal.
+Shift S values: 0 SLL, 1 SRL, 2 SRA, 3 ROR.
 
-### Operation flags
+Y values: 0 syscall, 2 trap, 4 msync, 5 psync, 6 csync.
 
-None of these depend on `decode_except_illegal_o`, and apart from msync and ext none are gated by feature parameters.
+## Behaviour and timing contract
 
-| Output | True when |
+"ALU:n" means OP=38 with L=n. Flags are 1 exactly for the listed cases and 0 otherwise. They depend on no other bits unless stated.
+
+| Output | Asserted when |
 |---|---|
-| `decode_op_alu_o` | `opc` in {ALU, ORI, ANDI, XORI} (any `aop`; ADDI is not included) |
-| `decode_op_add_o` | (ALU and `aop` in {ADD, ADDC, SUB}) or ADDI or ADDIC |
-| `decode_op_mul_signed_o` | (ALU and `aop`=MUL) or MULI |
-| `decode_op_mul_unsigned_o` | ALU and `aop`=MULU |
-| `decode_op_mul_o` | either of the two above |
-| `decode_op_div_signed_o` | ALU and `aop`=DIV |
-| `decode_op_div_unsigned_o` | ALU and `aop`=DIVU |
-| `decode_op_div_o` | either of the two above |
-| `decode_op_shift_o` | (ALU and `aop`=SHRT) or SHRTI, with any `sec` |
-| `decode_op_ffl1_o` | ALU and `aop`=FFL1 and insn[9]=0 (insn[9:8] is 00 or 01) |
-| `decode_op_movhi_o` | MOVHI |
-| `decode_op_ext_o` | ALU, `aop` in {EXTBH, EXTW} and FEATURE_EXT not "NONE", so constant 0 as graded |
-| `decode_op_setflag_o` | SF or SFIMM |
-| `decode_op_mfspr_o` | MFSPR |
-| `decode_op_mtspr_o` | MTSPR |
-| `decode_op_rfe_o` | RFE |
-| `decode_op_msync_o` | SYSTRAPSYNC, `sys`=MSYNC and FEATURE_MSYNC not "NONE" |
-| `decode_op_fpu_o` | all zeros as graded |
+| `decode_op_jbr_o` | OP 00–04 (includes the unused 02) |
+| `decode_op_jr_o` | OP 11, 12 |
+| `decode_op_jal_o` | OP 01, 12 |
+| `decode_op_bf_o` / `decode_op_bnf_o` | OP 04 / OP 03 |
+| `decode_op_brcond_o` | bf or bnf |
+| `decode_op_branch_o` | jbr, jr or jal |
+| `decode_op_alu_o` | OP 38, 29, 2A, 2B (not ADDI, MULI or shift-immediate) |
+| `decode_op_lsu_load_o` | OP 20–26, or 1B with atomics |
+| `decode_op_lsu_store_o` | OP 35, 36, 37, or 33 with atomics (not 34) |
+| `decode_op_lsu_atomic_o` | OP 1B, 33, with atomics |
+| `decode_op_mfspr_o` / `decode_op_mtspr_o` | OP 2D / OP 30 |
+| `decode_op_rfe_o` | OP 09 |
+| `decode_op_setflag_o` | OP 39, 2F |
+| `decode_op_add_o` | ALU:0, ALU:1, ALU:2, OP 27, 28 |
+| `decode_op_mul_signed_o` | ALU:6, OP 2C |
+| `decode_op_mul_unsigned_o` | ALU:B |
+| `decode_op_div_signed_o` / `decode_op_div_unsigned_o` | ALU:9 / ALU:A |
+| `decode_op_mul_o` / `decode_op_div_o` | OR of the corresponding signed and unsigned flags |
+| `decode_op_shift_o` | ALU:8, OP 2E (any S) |
+| `decode_op_ffl1_o` | ALU:F with instruction bit 9 = 0 |
+| `decode_op_movhi_o` | OP 06 (any other bits) |
+| `decode_op_ext_o` | ALU:C or ALU:D, only if `FEATURE_EXT` is not "NONE" |
+| `decode_op_msync_o` | OP 08, Y=4, msync enabled |
+| `decode_except_syscall_o` / `decode_except_trap_o` | OP 08 with Y=0 / Y=2 |
+| `decode_adder_do_sub_o` | ALU:2, or setflag |
+| `decode_adder_do_carry_o` | ALU:1 or OP 28, if ADDC is enabled |
 
-### Register writeback
+Other outputs:
+- `decode_opc_insn_o` = OP.
+- `decode_opc_alu_o` = 4 if OP=2A, 3 if OP=29, 5 if OP=2B; otherwise L, for every other opcode.
+- `decode_opc_alu_secondary_o` = F when setflag; otherwise S zero-extended to 4 bits.
+- `decode_rfa_adr_o` = A and `decode_rfb_adr_o` = B, always.
+- `decode_rfd_adr_o` = 9 when jal; otherwise D.
+- `decode_immjbr_upper_o` = instruction bits 25:16, always.
+- `decode_lsu_length_o`: 0 for OP 23, 24, 36; 1 for OP 25, 26, 37; **2 for every other opcode**.
+- `decode_lsu_zext_o` = instruction bit 26, always.
+- `decode_op_fpu_o` = 0 when there is no FPU. If an FPU is configured, bits [width−2:0] copy the same instruction bits. The MSB is 1 when OP=32 and instruction bit `OR1K_FPUOP_DOUBLE_BIT` is 0.
+- `decode_rf_wb_o` = 1 for OP 01, 06, 12, 1B (regardless of atomic support), for every OP 20–2E, and for every OP 30–3F except 30, 39 and stores as defined above. Thus 31, 32, 34, 38 and 3A–3F assert it, even when illegal. With an FPU, it is additionally cleared for OP 30–3F when the `decode_op_fpu_o` MSB and instruction bit 3 are both 1.
 
-`decode_rf_wb_o` is 1 if any of these hold:
+### Immediates
 
-- `opc` in {JAL, JALR, MOVHI, LWA}. LWA is included regardless of FEATURE_ATOMIC.
-- `opc` in 20..2F except SFIMM.
-- `opc` in 30..3F except SF, MTSPR and the opcodes for which `decode_op_lsu_store_o` is 1. With FPU enabled, it is also suppressed when `decode_op_fpu_o`'s MSB and insn[3] are both 1; this never happens as graded.
+- `decode_imm16_o` = {bits 25:21, bits 10:0} when mtspr or store; otherwise K.
+- `decode_immediate_o` takes one of these forms:
+  - Sign-extended `decode_imm16_o`: OP 20–28, 2B–2F, 1B, 33, 35, 36, 37 (these include 1B and 33 regardless of atomic support).
+  - Zero-extended `decode_imm16_o`: OP 29, 2A, 30.
+  - Otherwise, including MOVHI and all non-immediate opcodes: `decode_imm16_o` shifted left 16, low 16 bits zero.
+- `decode_immediate_sel_o` = 1 for the sign-extended set, the zero-extended set, and OP 06; else 0.
 
-As graded, the opcodes in 30..3F that write back are therefore 31, 32, 34, 38 and 3A..3F, even though most of them are illegal. Destination register 0 gets no special treatment.
+### Illegal instruction (graded configuration)
 
-### Adder control
+`decode_except_illegal_o` = 0 only for:
+- OP 00, 01, 03, 04, 05, 06, 09, 11, 12, 1B, 21–2D, 2F, 30, 33, 35, 36, 37, 39, with any other bits.
+- OP 2E with S = 0, 1 or 2.
+- OP 38 with L in {0–6, 9, A, B, E, F}, with any other bits.
+- OP 38 with L=8 and S = 0, 1 or 2.
+- OP 08 with Y = 0, 2 or 4.
 
-- `decode_adder_do_sub_o` = (ALU and `aop`=SUB) or `decode_op_setflag_o`.
-- `decode_adder_do_carry_o` = FEATURE_ADDC not "NONE" and ((ALU and `aop`=ADDC) or ADDIC).
+Everything else gives 1. This includes OP 02, 13, 1C–1F, 20, 31, 32, 34, 3C–3F, all unlisted opcodes, ALU L=7, C or D, ROR, and S = 4–7 on shifts.
 
-### Exceptions
+## Corner cases
 
-- `decode_except_syscall_o` = SYSTRAPSYNC and `sys`=SYSCALL.
-- `decode_except_trap_o` = SYSTRAPSYNC and `sys`=TRAP.
-- Neither is gated by its feature parameter.
-
-`decode_except_illegal_o` (a combinational `output reg`) is determined by `opc` as follows, with graded results:
-
-| `opc` | Illegal |
-|---|---|
-| J, JAL, BNF, BF, NOP, MOVHI, RFE, JR, JALR | 0 |
-| LWZ, LWS, LBZ, LBS, LHZ, LHS | 0 |
-| ADDI, ANDI, ORI, XORI, MFSPR, SFIMM, MTSPR, SW, SB, SH, SF | 0 (no sub-field checks, including the compare condition) |
-| LWA, SWA | 1 only if FEATURE_ATOMIC is "NONE" → 0 |
-| ADDIC | per FEATURE_ADDC → 0 |
-| MULI | per FEATURE_MULTIPLIER → 0 |
-| LD, SD | 1 unless OPTION_OPERAND_WIDTH is 64 → 1 |
-| MAC, MACI | per FEATURE_MAC → 1 |
-| FPU | FEATURE_FPU is "NONE", or the FPU double bit of the instruction is set → 1 |
-| CUST1..CUST8 | per the matching FEATURE_CUSTn → 1 |
-| SHRTI | by `sec`: SLL and SRL → 0; SRA per FEATURE_SRA → 0; ROR per FEATURE_ROR → 1; any other → 1 |
-| ALU | by `aop`, see below |
-| SYSTRAPSYNC | by `sys`, see below |
-| any other value | 1 (e.g. 02, 07, 0A–10, 14–1A, 3A, 3B) |
-
-**ALU, by `aop`:**
-
-- ADD, SUB, AND, OR, XOR → 0.
-- ADDC, CMOV, FFL1, DIV, DIVU, MUL, MULU → illegal only if the corresponding feature is "NONE", so 0 as graded.
-- EXTBH, EXTW → per FEATURE_EXT, so 1.
-- SHRT → the same `sec` rule as SHRTI.
-- Any other value (7) → 1.
-
-Other instruction bits are not checked. For example, FFL1 with insn[9]=1 is legal although `decode_op_ffl1_o` is 0.
-
-**SYSTRAPSYNC, by `sys`:** legal (0) for:
-
-- SYSCALL, if FEATURE_SYSCALL is "ENABLED".
-- TRAP, if FEATURE_TRAP is "ENABLED".
-- MSYNC, always.
-- PSYNC, if FEATURE_PSYNC is not "NONE".
-- CSYNC, if FEATURE_CSYNC is not "NONE".
-
-Everything else is 1. As graded, only 000, 010 and 100 are legal. Lower instruction bits are ignored.
-
-## Timing
-
-There is zero latency: all outputs follow `decode_insn_i` within the same cycle. Nothing is carried between cycles, and reset has no effect. The design must not infer latches, so `decode_lsu_length_o` and `decode_except_illegal_o` must be assigned for every input.
+- `decode_except_illegal_o` never gates other outputs. Illegal encodings still drive every flag, address and immediate by the rules above (for example, ROR still sets `decode_op_shift_o`, and OP 20 sets load and writeback).
+- ALU:F with bit 9 = 1 is legal but does not set `decode_op_ffl1_o`.
+- Setflag condition values are not checked for legality.
 
 ## Where it is used
 
-It is instantiated as `mor1kx_decode` in:
-
-- `design/mor1kx_cpu_cappuccino.v` (module `mor1kx_cpu_cappuccino`)
-- `design/mor1kx_cpu_espresso.v` (module `mor1kx_cpu_espresso`)
-- `design/mor1kx_cpu_prontoespresso.v` (module `mor1kx_cpu_prontoespresso`)
-
-In all three, `decode_insn_i` is driven by `insn_fetch_to_decode`, `clk` and `rst` are the CPU clock and reset, and parameters are passed down from the CPU module. Espresso and prontoespresso leave `decode_op_lsu_atomic_o` unconnected. The instantiation excerpts for those two do not pass FEATURE_ATOMIC or FEATURE_FPU, so the module defaults apply. The other outputs feed the surrounding pipeline control and execute logic.
+It is instantiated in `design/mor1kx_cpu_cappuccino.v` (module `mor1kx_cpu_cappuccino`), `design/mor1kx_cpu_espresso.v` (module `mor1kx_cpu_espresso`) and `design/mor1kx_cpu_prontoespresso.v` (module `mor1kx_cpu_prontoespresso`). In each, `decode_insn_i` is driven by `insn_fetch_to_decode`, the instruction from the fetch stage, and `clk`/`rst` are the CPU clock and reset. The espresso and prontoespresso CPUs leave `decode_op_lsu_atomic_o` unconnected.
 
 ---
 

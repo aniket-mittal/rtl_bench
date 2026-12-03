@@ -1,8 +1,8 @@
 # Implement `mor1kx_dmmu` in mor1kx
 
-This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_dmmu`, removed. `mor1kx_dmmu.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_dmmu`, removed. `mor1kx_dmmu.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_dmmu` is used and which submodules you can instantiate (`mor1kx_true_dpram_sclk`).
+The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_dmmu` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/mor1kx_lsu_cappuccino.v` (module `mor1kx_lsu_cappuccino`).
 
@@ -10,202 +10,115 @@ Graded at parameter values: `FEATURE_DMMU_HW_TLB_RELOAD = "NONE"`, `OPTION_OPERA
 
 ## Purpose
 
-`mor1kx_dmmu` is the data MMU of the mor1kx load/store unit. It holds a direct-mapped data TLB in two synchronous RAMs, one of "match" words and one of "translate" words. It:
-
-- translates a virtual data address to a physical address,
-- reports TLB miss, page fault and cache-inhibit, and
-- gives the SPR bus read and write access to the TLB entries.
-
-It also has an optional hardware page-table reload engine, which is **disabled in the graded configuration**.
+`mor1kx_dmmu` is the data-side MMU of mor1kx. It holds software-managed data TLB match and translate entries, accessed over the SPR bus. It translates a data virtual address into a physical address, and reports TLB miss, protection fault and cache-inhibit.
 
 ## Parameters
 
 | Parameter | Meaning | Graded value |
 |---|---|---|
-| `FEATURE_DMMU_HW_TLB_RELOAD` | `"ENABLED"` selects hardware TLB reload and huge-page support. Any other value disables both. | `"NONE"` |
-| `OPTION_OPERAND_WIDTH` | Data, address and TLB word width | 32 |
-| `OPTION_DMMU_SET_WIDTH` | log2 of the number of TLB sets (TLB RAM address width) | 6 (64 sets) |
-| `OPTION_DMMU_WAYS` | Number of TLB ways | 1 |
-
-Everything below describes the graded configuration. The behaviour with `"ENABLED"` is not graded and is not specified here.
-
-A local constant for the way-index width is 1 when `OPTION_DMMU_WAYS` < 2, otherwise 2. It is therefore **1** here.
+| `FEATURE_DMMU_HW_TLB_RELOAD` | Hardware page-table walk and huge-page support | `"NONE"` (neither exists) |
+| `OPTION_OPERAND_WIDTH` | Address and data width | 32 |
+| `OPTION_DMMU_SET_WIDTH` | log2 of entries per way | 6 (64 entries) |
+| `OPTION_DMMU_WAYS` | Number of ways | 1 |
 
 ## Ports
 
-| Group | Port | Meaning |
-|---|---|---|
-| Clock/reset | `clk`, `rst` | Clock; active-high reset |
-| Lookup | `enable_i` | DMMU enable. It has no effect on any behaviour in this configuration. |
-| | `virt_addr_i` | Virtual address used to index the TLB RAMs (the lookup address, one cycle ahead) |
-| | `virt_addr_match_i` | Virtual address compared with the RAM output and used for the page offset (the current cycle's address) |
-| | `phys_addr_o` | Translated address |
-| | `cache_inhibit_o` | Cache-inhibit attribute of the hit entry |
-| Access type | `op_store_i`, `op_load_i`, `supervisor_mode_i` | Current access and privilege level |
-| Status | `tlb_miss_o`, `pagefault_o` | Miss and permission fault |
-| HW reload | `tlb_reload_req_o`, `tlb_reload_addr_o` | Page-table fetch request and address (idle here) |
-| | `tlb_reload_busy_o`, `tlb_reload_pagefault_o` | Reload status (idle here) |
-| | `tlb_reload_ack_i`, `tlb_reload_data_i`, `tlb_reload_pagefault_clear_i` | Reload responses and fault clear (ignored here) |
-| SPR bus | `spr_bus_addr_i`, `spr_bus_we_i`, `spr_bus_stb_i`, `spr_bus_dat_i` | SPR request |
-| | `spr_bus_dat_o`, `spr_bus_ack_o` | SPR read data and acknowledge |
+- **Clock and reset:** `clk` (rising edge) and `rst` (active high). Use the `mor1kx-defines.v` reset convention (`` `OR_ASYNC_RST ``) for the resettable behaviour below.
+- **Lookup:** `virt_addr_i` is the address used to fetch TLB entries at a clock edge. `virt_addr_match_i` is the address compared and translated in the current cycle. `op_load_i`, `op_store_i` and `supervisor_mode_i` qualify the current access.
+- **Results:** `phys_addr_o`, `cache_inhibit_o`, `tlb_miss_o`, `pagefault_o`.
+- **`enable_i`:** MMU enable. In the graded configuration it affects **no output**.
+- **Reload interface:** `tlb_reload_*`, used only with hardware reload.
+- **SPR bus:** `spr_bus_addr_i`, `spr_bus_we_i`, `spr_bus_stb_i`, `spr_bus_dat_i` in; `spr_bus_dat_o`, `spr_bus_ack_o` out.
 
-## TLB word formats
+## Port encodings
 
-**Match word:**
-- Bits [31:13] are the virtual page number (8 KiB pages).
-- Bit [0] is valid.
-- All other bits are stored and readable over SPR but do not affect lookup.
+### SPR address
 
-**Translate word:**
+An address belongs to this block when `spr_bus_addr_i[15:11]` = 5'd1.
 
-| Bits | Meaning |
+| Condition (with block selected and `spr_bus_stb_i`=1) | Meaning |
 |---|---|
-| [31:13] | Physical page number |
-| [9] | Supervisor write enable (SWE) |
-| [8] | Supervisor read enable (SRE) |
-| [7] | User write enable (UWE) |
-| [6] | User read enable (URE) |
-| [1] | Cache inhibit |
+| bits [10:9] ≠ 0 and bit 7 = 0 | **Match-table access** |
+| bits [10:9] ≠ 0 and bit 7 = 1 | **Translate-table access** |
+| bits [10:9] = 0 (e.g. DMMUCR) | No table access; writes ignored, reads return 0 |
 
-Other bits are only stored and read back.
+- Bits [5:0] are the entry index.
+- Bit 6 is ignored.
+- All three nonzero values of bits [10:9] alias the same tables.
+- Bit 8 selects the way. Only way 0 exists, so a write happens only when bit 8 = 0 (and `spr_bus_we_i`=1). An access with bit 8 = 1 writes nothing, but otherwise counts as an access to that table (see below).
 
-## SPR decode (combinational)
+### Entry formats (32 bits, all bits stored and readable)
 
-| Signal | Condition |
+| Table | Bits used by lookup |
 |---|---|
-| group select | `spr_bus_addr_i[15:11]` == 1 |
-| match-RAM select | `spr_bus_stb_i`, and group select, and `spr_bus_addr_i[10:9]` != 0, and `spr_bus_addr_i[7]` == 0 |
-| translate-RAM select | the same, but with `spr_bus_addr_i[7]` == 1 |
-| way index | `spr_bus_addr_i[8]` (1 bit; bit 10 does not take part in way selection with 1 way) |
-| set index | `spr_bus_addr_i[5:0]` |
+| Match | [31:13] virtual page number; [0] valid |
+| Translate | [31:13] physical page number; [9] supervisor write enable; [8] supervisor read enable; [7] user write enable; [6] user read enable; [1] cache inhibit |
 
-Bit 6 and, apart from the nonzero test, bits [10:9] are ignored. For example, addresses with bits [10:9] = 01, 10 or 11 all alias to the same RAM entry.
+Pages are 8 KB.
 
-A **DMMUCR select** exists structurally but is constant 0 in this configuration. There is no readable or writable DMMUCR: an access to its address (group 1, bits [10:0] = 0) is acknowledged, writes nothing and reads 0.
+## Behaviour and timing contract
 
-### RAM port A (SPR access and normal lookup)
+### Table access at each rising edge
 
-- **Match RAM address:** the set index when match-RAM select is true, otherwise `virt_addr_i[18:13]` (in general `virt_addr_i[13+OPTION_DMMU_SET_WIDTH-1:13]`).
-- **Translate RAM address:** the same rule, using translate-RAM select. The two address muxes are independent, so while one RAM serves SPR, the other still follows `virt_addr_i`. The select does not depend on `spr_bus_we_i` or the way index.
-- **Write enable (way 0):** the corresponding RAM select AND `spr_bus_we_i`, and only when the way index is 0. When the way index is 1, nothing is written (see the reload registers below).
-- **Write data:** `spr_bus_dat_i`.
+The match and translate tables are independent 64 × 32 memories with synchronous read (one-cycle latency). At every rising edge, each table separately fetches one word, which is what it presents during the following cycle:
 
-RAM writes are not blocked by `rst`. An SPR write during reset still updates the RAM.
+- **Index:** `spr_bus_addr_i[5:0]` if there is an SPR access to *that* table in the cycle ending at the edge (read or write, either value of bit 8). Otherwise it is `virt_addr_i[18:13]`.
+- **Write:** if that access is a write with bit 8 = 0, `spr_bus_dat_i` is stored at that index. The word presented next cycle is the **new** data (write-first).
+- An SPR access to one table does not disturb the other table's fetch, which still uses `virt_addr_i[18:13]`.
 
-## Lookup outputs (combinational)
+Table accesses do not depend on `enable_i`, the load/store inputs or `rst`; writes occur even during reset. Table contents and fetched words are never cleared by reset.
 
-Let M and T be the current port-A read data of the match and translate RAMs.
+### Lookup outputs (combinational)
 
-**hit** = (M[31:13] == `virt_addr_match_i[31:13]`) AND M[0].
+These combine the two words fetched at the previous edge with the current inputs. A **hit** means the fetched match word has bit 0 = 1 and its bits [31:13] equal `virt_addr_match_i[31:13]`.
 
-| Output / internal permission | hit | no hit |
+| Output | Hit | No hit |
 |---|---|---|
 | `tlb_miss_o` | 0 | 1 |
-| `phys_addr_o` | {T[31:13], `virt_addr_match_i[12:0]`} | {8'h00, `virt_addr_match_i[23:0]`} |
-| URE, UWE, SRE, SWE | T[6], T[7], T[8], T[9] | all 0 |
-| `cache_inhibit_o` | T[1] | 0 |
+| `phys_addr_o` | {translate[31:13], `virt_addr_match_i[12:0]`} | {8'h00, `virt_addr_match_i[23:0]`} |
+| `cache_inhibit_o` | translate[1] | 0 |
+| permissions | translate[9:6] | all 0 |
 
-Note the no-hit physical address: the top 8 bits are zero and bits [23:0] pass through. It is not the full virtual address.
+`pagefault_o` is combinational:
 
-Huge pages are never matched in this configuration.
+- If `supervisor_mode_i`=1: (`op_store_i` and not SWE) or (`op_load_i` and not SRE).
+- Otherwise: (`op_store_i` and not UWE) or (`op_load_i` and not URE).
 
-**`pagefault_o`:**
-- If `supervisor_mode_i`: (`op_store_i` AND NOT SWE) OR (`op_load_i` AND NOT SRE).
-- Otherwise: (`op_store_i` AND NOT UWE) OR (`op_load_i` AND NOT URE).
+So on a miss, `pagefault_o` = `op_load_i` | `op_store_i`. With neither op it is 0. With both ops, either violation raises it. None of these lookup outputs is gated by `enable_i`, SPR activity or `rst`.
 
-It is not gated by `enable_i` or `tlb_miss_o`. So on a miss, any load or store raises `pagefault_o`. With neither op it is 0. With both ops set, the two terms are ORed.
+### SPR responses
 
-The lookup uses whatever M and T currently hold, even if that read was an SPR access (SPR set index, or write data).
+- `spr_bus_ack_o` is 1 when all of these hold:
+  - the block was selected with `spr_bus_stb_i`=1 in the previous cycle;
+  - `rst` did not clear that history;
+  - the block is selected with `spr_bus_stb_i`=1 in the current cycle.
+- The two addresses may differ. A continuous strobe keeps ack high from the second cycle on; a dropped strobe or deselected address removes ack combinationally.
+- `spr_bus_dat_o` depends on the previous cycle's access, whether read or write, and is not gated by the current strobe or address:
+  - after a match-table access, it is the match word fetched at that edge;
+  - after a translate-table access, it is the translate word fetched at that edge;
+  - otherwise it is 0.
+- Reset clears both response histories, so ack = 0 and data = 0.
+- If the previous access had bit 8 = 1 (nonexistent way), the read data is unspecified in the original (out-of-range way); driving 0 is suggested.
 
-## Reload outputs and registers
+### Reload outputs
 
-- `tlb_reload_busy_o` is constant 0, and `tlb_reload_pagefault_o` is constant 0.
-- `tlb_reload_req_o` and `tlb_reload_addr_o` are registers loaded with 0 on every rising `clk` edge, unconditionally (no dependence on `rst` and no asynchronous reset).
+`tlb_reload_req_o`, `tlb_reload_addr_o`, `tlb_reload_busy_o` and `tlb_reload_pagefault_o` are always 0. `tlb_reload_ack_i`, `tlb_reload_data_i` and `tlb_reload_pagefault_clear_i` are ignored. There are no huge pages.
 
-The original also has these internal registers, each loaded with 0 on every rising `clk` edge in the same unconditional way. Keep them, with these names, to help equivalence checking:
+## Corner cases
 
-| Register | Role |
-|---|---|
-| `tlb_reload_pagefault` | `tlb_miss_o` starts as the inverse of this bit and is forced to 0 on a hit. It is effectively "miss = not hit". |
-| `tlb_reload_huge` | Used only for the port-B write enables |
-| `dtlb_match_reload_we`, `dtlb_trans_reload_we` | Reload write strobes |
-| `dtlb_match_reload_din`, `dtlb_trans_reload_din` (32 bits) | Reload write data |
-
-How the strobes connect:
-- Each port-A write enable is first the matching reload strobe (0 or 1). It is then **overridden** by (RAM select AND `spr_bus_we_i`) when the way index equals the way number.
-- Each port-A write data is the reload data if that RAM's reload strobe is set, otherwise `spr_bus_dat_i`.
-
-A register `dmmucr` (32 bits) is likewise loaded with 0 on every rising `clk` edge.
-
-## SPR sequential logic and read data
-
-The following registers use `posedge clk` plus the `` `OR_ASYNC_RST `` macro from `mor1kx-defines.v` in the sensitivity list. All reset to 0 when `rst` is high.
-
-| Register | Next value when not in reset |
-|---|---|
-| `spr_bus_ack` | `spr_bus_stb_i` AND group select |
-| `dtlb_match_spr_cs_r` | match-RAM select |
-| `dtlb_trans_spr_cs_r` | translate-RAM select |
-| `dmmucr_spr_cs_r` | DMMUCR select (always 0) |
-| `spr_way_idx_r` (1 bit) | way index (`spr_bus_addr_i[8]`), loaded every cycle |
-
-**`spr_bus_ack_o`** (combinational) = `spr_bus_ack` AND current `spr_bus_stb_i` AND current group select.
-
-**`spr_bus_dat_o`** (combinational), in priority order:
-1. If `dtlb_match_spr_cs_r`: match RAM port-A read data of way `spr_way_idx_r`.
-2. Else if `dtlb_trans_spr_cs_r`: translate RAM port-A read data of way `spr_way_idx_r`.
-3. Else if `dmmucr_spr_cs_r`: `dmmucr`.
-4. Else 0.
-
-It is not gated by the current `spr_bus_stb_i` or address.
-
-With 1 way, `spr_way_idx_r` = 1 indexes out of range. To reproduce the original, declare the RAM outputs as an unpacked array of `OPTION_DMMU_WAYS` words and index it directly with `spr_way_idx_r`. Do not clamp the index or force the result to 0.
-
-## Timing
-
-- **Lookup:** `virt_addr_i` is sampled at a clock edge. In the following cycle, the outputs compare that entry with the then-current `virt_addr_match_i`. Changes to `virt_addr_match_i`, the op signals or `supervisor_mode_i` act combinationally.
-- **SPR access:** a request in cycle N gives `spr_bus_ack_o` and read data in cycle N+1. The ack appears only if strobe and a group-1 address are still present in N+1. While they are held, the ack stays high.
-- **SPR write:** the RAM is written at the edge ending each cycle in which the write enable is true. The ack plays no part in this.
-- **Reset:** it clears only the SPR registers in the table above (and, through the unconditional zero loads, nothing depends on it elsewhere). RAM contents and RAM read registers are not reset.
-
-## Submodules
-
-Reuse `mor1kx_true_dpram_sclk` from the design, with `ADDR_WIDTH` = `OPTION_DMMU_SET_WIDTH` and `DATA_WIDTH` = `OPTION_OPERAND_WIDTH`. It is a true dual-port synchronous RAM with registered read data; check its file for the exact read-during-write behaviour.
-
-Instantiate two per way, inside a generate loop labelled `dtlb` over the ways, with instance names `dtlb_match_regs` and `dtlb_translate_regs`. Both `clk_a` and `clk_b` connect to `clk`.
-
-| Pin | `dtlb_match_regs` | `dtlb_translate_regs` |
-|---|---|---|
-| `addr_a` | match RAM address | translate RAM address |
-| `we_a` | match port-A write enable for this way | translate port-A write enable for this way |
-| `din_a` | match port-A write data | translate port-A write data |
-| `dout_a` | M | T |
-| `addr_b` | `virt_addr_i[29:24]` (`[24+OPTION_DMMU_SET_WIDTH-1:24]`) | same |
-| `we_b` | `dtlb_match_reload_we` AND `tlb_reload_huge` | `dtlb_trans_reload_we` AND `tlb_reload_huge` |
-| `din_b` | `dtlb_match_reload_din` | `dtlb_trans_reload_din` |
-| `dout_b` | huge-page read data, unused here | same |
+- Changing `virt_addr_i` affects results only after an edge. Changing `virt_addr_match_i` affects them immediately.
+- In the cycle after an SPR access to a table, lookup uses the word at the SPR index from that table, possibly paired with a word at the virtual index from the other table. Hit and translation are still evaluated as above.
+- Only the tag comparison and valid bit determine a hit; the translate word has no valid bit.
+- Back-to-back SPR writes and reads take effect every cycle, without waiting for ack.
 
 ## Where it is used
 
-It is instantiated as `mor1kx_dmmu` in `design/mor1kx_lsu_cappuccino.v` (module `mor1kx_lsu_cappuccino`), inside a generate branch. The other branch ties the DMMU outputs to 0. All four parameters are passed through.
+`design/mor1kx_lsu_cappuccino.v` (module `mor1kx_lsu_cappuccino`) instantiates it when the data MMU is present, and otherwise ties its outputs to 0. There:
 
-| Port | Connected to in the LSU |
-|---|---|
-| `clk`, `rst` | `clk`, `rst` |
-| `enable_i` | `dmmu_enable` |
-| `virt_addr_i` | `virt_addr` |
-| `virt_addr_match_i` | `ctrl_lsu_adr_i` |
-| `op_store_i`, `op_load_i` | `ctrl_op_lsu_store_i`, `ctrl_op_lsu_load_i` |
-| `supervisor_mode_i` | `supervisor_mode_i` |
-| `tlb_reload_ack_i`, `tlb_reload_data_i`, `tlb_reload_pagefault_clear_i` | `tlb_reload_ack`, `tlb_reload_data`, `tlb_reload_pagefault_clear` |
-| `spr_bus_addr_i` | `spr_bus_addr_i[15:0]` |
-| `spr_bus_we_i`, `spr_bus_stb_i`, `spr_bus_dat_i` | `spr_bus_we_i`, `dmmu_spr_bus_stb`, `spr_bus_dat_i` |
-| `phys_addr_o`, `cache_inhibit_o` | `dmmu_phys_addr`, `dmmu_cache_inhibit` |
-| `tlb_miss_o`, `pagefault_o` | `tlb_miss`, `pagefault` |
-| `tlb_reload_req_o`, `tlb_reload_busy_o`, `tlb_reload_addr_o`, `tlb_reload_pagefault_o` | `tlb_reload_req`, `tlb_reload_busy`, `tlb_reload_addr`, `tlb_reload_pagefault` |
-| `spr_bus_dat_o`, `spr_bus_ack_o` | `spr_bus_dat_dmmu_o`, `spr_bus_ack_dmmu_o` |
-
-The grading testbench randomizes all inputs independently. Do not rely on any LSU-level guarantee, such as one-hot load/store or `virt_addr_match_i` being a delayed copy of `virt_addr_i`.
+- `virt_addr_i` is driven by `virt_addr`, and `virt_addr_match_i` by `ctrl_lsu_adr_i`.
+- The load/store inputs come from `ctrl_op_lsu_load_i` and `ctrl_op_lsu_store_i`.
+- `enable_i` is `dmmu_enable`, and `spr_bus_stb_i` is `dmmu_spr_bus_stb`.
+- The SPR address is `spr_bus_addr_i[15:0]`.
 
 ---
 

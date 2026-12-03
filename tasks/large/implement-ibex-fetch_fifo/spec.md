@@ -1,8 +1,8 @@
 # Implement `ibex_fetch_fifo` in ibex
 
-This folder holds a large design, lowRISC/ibex (https://github.com/lowRISC/ibex), with the body of one module, `ibex_fetch_fifo`, removed. `ibex_fetch_fifo.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, lowRISC/ibex (https://github.com/lowRISC/ibex), with the body of one module, `ibex_fetch_fifo`, removed. `ibex_fetch_fifo.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `ibex_fetch_fifo` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `ibex_fetch_fifo` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/ibex_prefetch_buffer.v` (module `ibex_prefetch_buffer`).
 
@@ -12,182 +12,107 @@ The original is SystemVerilog; every file here was converted to Verilog-2005 wit
 
 ## Purpose
 
-`ibex_fetch_fifo` is the instruction fetch FIFO and realigner of the Ibex core. It buffers 32-bit, word-aligned memory responses (each with a bus-error flag) and presents one instruction at a time to the consumer, with its halfword-aligned address. An instruction may be 16-bit (compressed) or 32-bit, and may straddle two fetched words. An empty FIFO has a combinational bypass from the input to the output. The module also tracks the instruction address (PC).
+`ibex_fetch_fifo` is the instruction fetch FIFO. It accepts 32-bit, word-aligned memory fetch results, each with an error flag, and presents a stream of instructions that may start on any halfword boundary. Instructions are 16-bit (compressed) or 32-bit and may straddle two fetch words. An arriving word can be used at the output in the same cycle (zero-latency bypass).
 
 ## Parameters
 
-| Name | Meaning | Graded value |
-|---|---|---|
-| `NUM_REQS` | Maximum number of outstanding memory requests. The FIFO depth is DEPTH = NUM_REQS + 1. | 2 (so DEPTH = 3) |
-| `ResetAll` | If 1, the data, error and address registers are also asynchronously reset to 0. If 0, only the valid bits are reset. | 1'b0 |
+| Parameter | Meaning |
+|---|---|
+| `NUM_REQS` (graded: 2) | Maximum number of outstanding memory requests. The block can buffer up to `NUM_REQS`+1 words, which is 3 here. |
+| `ResetAll` (graded: 0) | If 1, address and data storage are also cleared by reset. If 0, `out_addr_o` has no reset. |
 
 ## Ports
 
-**Clock and reset**
-- `clk_i`: clock; all state updates on the rising edge.
-- `rst_ni`: asynchronous, active-low reset.
-
-**Control and status**
-- `clear_i`: flushes the FIFO and loads a new instruction address.
-- `busy_o`: occupancy of the upper NUM_REQS FIFO entries.
-
-**Input side (memory responses; no ready signal)**
-- `in_valid_i`: a word is presented this cycle.
-- `in_addr_i`: new instruction address. It is used only when `clear_i` is high, and bit 0 is always ignored.
-- `in_rdata_i`: fetched 32-bit word.
-- `in_err_i`: bus error for that word.
-
-**Output side (valid/ready handshake)**
-- `out_valid_o`: an instruction is available.
-- `out_ready_i`: the consumer accepts it.
-- `out_addr_o`: address of the current instruction.
-- `out_rdata_o`: instruction bits.
-- `out_err_o`: error associated with the instruction.
-- `out_err_plus2_o`: the error is attributable to the second halfword of an unaligned instruction.
-
-The outputs declared `reg` in the header are purely combinational.
-
-## State
-
-| Register (suggested name; matching names helps equivalence checking) | Width | Reset (with `ResetAll` = 0) |
+| Group | Ports | Meaning |
 |---|---|---|
-| `valid_q` | 3 bits, one per entry 0..2 | asynchronously cleared to 0 while `rst_ni` is low |
-| `rdata_q` | 3 entries × 32 bits (entry 0 in the least significant bits if flattened) | **none** |
-| `err_q` | 3 bits, one per entry | **none** |
-| `instr_addr_q` | bits [31:1] | **none** |
+| Clock and reset | `clk_i`, `rst_ni` | Rising-edge clock; asynchronous, active-low reset |
+| Control | `clear_i` | Flush all buffered words and load a new instruction address |
+| Status | `busy_o` | Buffer fill level |
+| Input | `in_valid_i`, `in_rdata_i`, `in_err_i` | A fetched word and its bus error flag. There is no input ready or backpressure. |
+| Input address | `in_addr_i` | New instruction address, used only when `clear_i`=1. Bit 0 is ignored. |
+| Output | `out_valid_o`, `out_ready_i`, `out_addr_o`, `out_rdata_o`, `out_err_o`, `out_err_plus2_o` | Instruction stream with valid/ready handshake |
 
-Entry 0 is the head (oldest). In normal operation the valid entries are contiguous from entry 0. All equations below must nevertheless be implemented literally for every state and input combination, including non-contiguous or otherwise unreachable `valid_q` patterns. Do not simplify them using reachability assumptions.
+## Behaviour and timing contract
 
-With `ResetAll` = 0, `rdata_q`, `err_q` and `instr_addr_q` are plain clocked flops with only their enables. **They still load on clock edges while `rst_ni` is low** if the enable is true. The enables are evaluated with the (cleared) `valid_q` and the current random inputs. Do not gate them with reset.
+### Buffered words
 
-With `ResetAll` = 1, all of them use an asynchronous active-low reset to 0, which takes priority over the enable.
+Let N (0 to 3) be the number of words that, as of the start of the cycle, have been accepted and not yet retired or flushed. They are ordered oldest first, and each keeps its `in_rdata_i` and `in_err_i` values.
 
-## Combinational behaviour
+Define two (data, error) pairs for the current cycle:
 
-Below, v0, v1, v2 are the bits of `valid_q`, D0..D2 are the entries of `rdata_q`, and e0..e2 are the bits of `err_q`.
+- **Current word (D, E):** the oldest buffered word if N≥1; otherwise (`in_rdata_i`, `in_err_i`).
+- **Following word (D2, E2):** the second-oldest buffered word if N≥2; otherwise (`in_rdata_i`, `in_err_i`).
 
-### Head-word view (with bypass)
-- W (head word) = v0 ? D0 : `in_rdata_i`
-- E (head error) = v0 ? e0 : `in_err_i`
-- V (head valid) = v0 OR `in_valid_i`
+When N=0, both pairs are the live inputs. These selections do **not** depend on `in_valid_i`.
 
-### Compression detection
-- AC (aligned compressed) = (W[1:0] ≠ 2'b11) AND NOT E
-- UC (unaligned compressed) = (W[17:16] ≠ 2'b11) AND NOT E
+Define two flags:
 
-A head word with an error is therefore never treated as compressed.
-
-### Unaligned candidates
-- **Data:** bits [15:0] = W[31:16]. Bits [31:16] = v1 ? D1[15:0] : `in_rdata_i`[15:0]. The selection depends only on v1.
-- **Error:**
-  - If v1: (e1 AND NOT UC) OR e0. This uses the raw e0, not E, and is not qualified by v0.
-  - Else: (v0 AND e0) OR (`in_err_i` AND (NOT v0 OR NOT UC)).
-- **Plus-2 flag:**
-  - If v1: e1 AND NOT e0.
-  - Else: `in_err_i` AND v0 AND NOT e0.
-  - It is *not* qualified by UC.
-- **Valid for a 32-bit unaligned instruction:** v1 ? 1 : (v0 AND `in_valid_i`).
+- A = (D[1:0] ≠ 3) and not E
+- C = (D[17:16] ≠ 3) and not E
 
 ### Outputs
-- `out_addr_o` = {`instr_addr_q`, 1'b0}. It is registered, so bit 0 is always 0.
-- The alignment case is selected by `out_addr_o`[1], i.e. `instr_addr_q`[1].
 
-| Output | Aligned (bit 1 = 0) | Unaligned (bit 1 = 1) |
+All outputs except `out_addr_o` and `busy_o` are combinational functions of the buffered history, `out_addr_o[1]` and the current `in_*` inputs. None depends combinationally on `clear_i`, `out_ready_i` or `in_addr_i`.
+
+| Output | When `out_addr_o[1]`=0 | When `out_addr_o[1]`=1 |
 |---|---|---|
-| `out_rdata_o` | W (all 32 bits, even if compressed) | unaligned data |
-| `out_err_o` | E | unaligned error |
-| `out_err_plus2_o` | 0 | plus-2 flag (may be 1 regardless of UC or validity) |
-| `out_valid_o` | V | UC ? V : unaligned-32-bit valid |
+| `out_rdata_o` | D (all 32 bits, even if compressed) | {D2[15:0], D[31:16]} (even if compressed) |
+| `out_err_o` | E | E or (not C and E2) |
+| `out_err_plus2_o` | 0 | E2 and not E (not qualified by C or any valid) |
+| `out_valid_o` | N≥1 or `in_valid_i` | If C: N≥1 or `in_valid_i`. If not C: N≥2, or (N=1 and `in_valid_i`). |
 
-Data and error outputs are driven by these formulas even when `out_valid_o` is 0. `out_valid_o` does not depend on `out_ready_i` or `clear_i`.
+Data and error outputs are never forced to zero or held when `out_valid_o`=0. They always follow the formulas above. For example, with N=0 and `out_addr_o[1]`=1, `out_rdata_o` is `in_rdata_i` with its halves swapped. With N=1, `in_err_i` can affect the error outputs even while `in_valid_i`=0.
 
-- `busy_o`[0] = v1 and `busy_o`[1] = v2. In general it is `valid_q`[DEPTH−1 : DEPTH−NUM_REQS]. It is purely a function of registered state.
+### `out_addr_o`
 
-## Sequential behaviour
+`out_addr_o` changes only at a rising clock edge. Bit 0 is always 0. At each edge, in priority order:
 
-### Handshake and pop
-- handshake = `out_ready_i` AND `out_valid_o`
-- pop (remove the head word) = handshake AND (NOT AC OR `instr_addr_q`[1])
+1. If `clear_i`=1, it becomes {`in_addr_i[31:1]`, 0}.
+2. Otherwise, if `out_valid_o` and `out_ready_i` are both 1 (a handshake), it advances by 2 if the instruction is compressed, else by 4. "Compressed" means A when `out_addr_o[1]`=0, and C when `out_addr_o[1]`=1. Addition wraps modulo 2^32.
+3. Otherwise it holds.
 
-So consuming an aligned compressed instruction does not pop. Every unaligned handshake pops, whether the instruction is compressed or not. An aligned 32-bit instruction, or an aligned instruction with an error, also pops.
+A word with an error therefore always advances the address by 4.
 
-### Instruction address
-- **Enable:** `clear_i` OR handshake.
-- **Next value:** if `clear_i`, then `in_addr_i`[31:1]. This has priority over any increment.
-- **Otherwise:** increment the 31-bit halfword address by 1 (+2 bytes) if the consumed instruction is compressed, else by 2 (+4 bytes). "Compressed" means UC when `instr_addr_q`[1] = 1 and AC when it is 0. The addition wraps modulo 2^31.
+### Accepting, retiring and flushing (at each rising edge, out of reset)
 
-### Valid bits
-**Write-slot flags:**
-- f0 = NOT v0
-- f1 = NOT v1 AND v0
-- f2 = NOT v2 AND v1
+- **Flush:** if `clear_i`=1, N becomes 0. All buffered words and any word arriving that cycle are discarded, whatever the handshake does. The outputs during that cycle are still computed normally.
+- **Accept:** otherwise, if `in_valid_i`=1 and N<3, the input word is appended as the newest. If N=3, the input word is silently dropped, **even if a word is retired in the same cycle**.
+- **Retire:** a handshake removes the oldest word (counting a word accepted in this cycle) when `out_addr_o[1]`=1, or when `out_addr_o[1]`=0 and A=0. A handshake on an aligned compressed instruction retires nothing, so the same word then supplies its upper half.
+- Accept and retire may happen together. With N=0, a word that arrives and is retired in the same cycle is never buffered.
 
-In unreachable patterns more than one flag can be set.
+Without a handshake, nothing is retired. `out_ready_i` has no effect while `out_valid_o`=0. Nothing enforces holding `out_valid_o` or data stable beyond the formulas above.
 
-**After push:** pi = vi OR (`in_valid_i` AND fi).
+### `busy_o`
 
-**Next valid bits, after pop and shift:**
+`busy_o` depends only on buffered history, so it changes after clock edges or on reset. `busy_o[0]` = (N≥2) and `busy_o[1]` = (N=3). In general, bit k means N≥k+2.
 
-| Entry | pop = 1 | pop = 0 |
-|---|---|---|
-| 0 | p1 | p0 |
-| 1 | p2 | p1 |
-| 2 | 0 | p2 |
+### Reset
 
-Each result is then forced to 0 if `clear_i` is high. `valid_q` loads this every clock; the asynchronous reset overrides it.
+- While `rst_ni`=0, N is 0, taking effect asynchronously, so `busy_o`=0 and no input word is stored. The other outputs follow the N=0 formulas, so `out_valid_o` can be 1 during reset.
+- With `ResetAll`=0, `out_addr_o` is **not** reset. It keeps its value, and it still updates on clock edges during reset by the same rules (`clear_i` load, or handshake increment). It is undefined until first loaded.
+- With `ResetAll`=1, reset forces `out_addr_o` to 0.
 
-### Data and error entries
-Each entry's `rdata_q` and `err_q` share one enable. `clear_i` does **not** gate or alter these enables or their data.
+## Port encodings
 
-| Entry | Load enable | Loaded data and error |
-|---|---|---|
-| 0 | (p1 AND pop) OR (`in_valid_i` AND f0 AND NOT pop) | v1 ? entry 1 : input |
-| 1 | (p2 AND pop) OR (`in_valid_i` AND f1 AND NOT pop) | v2 ? entry 2 : input |
-| 2 | `in_valid_i` AND f2 (**not** qualified by pop) | input |
-
-"Input" means `in_rdata_i` and `in_err_i`. Shifts use the pre-edge values of the higher entry.
-
-## Timing
-
-- **Bypass:** with an empty FIFO, an incoming word can appear on the outputs and be consumed in the same cycle (zero latency).
-- **Stored words:** a word that is not consumed is visible from its entry on the following cycle.
-- **Clear:** in the cycle `clear_i` is high, the outputs still reflect the old state and current inputs. On the next cycle all valid bits are 0 and `out_addr_o` equals the new address (bit 0 cleared). A word presented during the clear cycle is not retained as valid.
-- **Handshake:** the address advances on the next cycle. If a pop occurred, entries shift down by one on that same edge.
+The low two bits of an instruction's first halfword give its length: value 3 means 32-bit; values 0, 1 and 2 mean 16-bit. No other decoding or legality checking is done. `out_err_plus2_o`=1 indicates that the error comes from the second halfword's fetch word (address `out_addr_o`+2) and not the first. It is meaningful to users only together with `out_err_o`, but it must match the formula in every cycle.
 
 ## Corner cases
 
-- **Empty FIFO, aligned, bypass:**
-  - A compressed instruction accepted in the same cycle leaves the word stored in entry 0 (no pop), and the address advances by 2.
-  - A 32-bit instruction accepted in the same cycle pops, so nothing remains valid.
-- **Empty FIFO, unaligned:**
-  - If the upper half of the incoming word is compressed (and error-free), it is valid immediately. If accepted, the word is popped and discarded.
-  - Otherwise `out_valid_o` is 0 and the word is stored in entry 0.
-  - If `in_err_i` is high, UC is false, so `out_valid_o` stays 0 while v0 = v1 = 0.
-- **Only entry 0 valid, unaligned 32-bit:** valid only when `in_valid_i` is high, combining the two halves.
-- **Unaligned with `in_valid_i` low and an empty FIFO:** UC is still computed from `in_rdata_i` and `in_err_i`, but `out_valid_o` is 0 in both branches.
-- **Full FIFO with `in_valid_i`** (illegal, but randomly exercised): all flags are 0, so the input is dropped. With a simultaneous pop, entry 2 becomes invalid and entries 0 and 1 shift normally. The incoming word is not captured.
-- **`clear_i` together with a handshake:** the address takes `in_addr_i` and the valid bits clear. Data entries still follow their enables, including any pop-driven shift.
-
-## Submodules
-
-None. The original also contains simulation assertions (no push when the top entry is valid unless clearing). They are not part of the required behaviour.
+- An unaligned 32-bit instruction with N=0 is never valid, even if `in_valid_i`=1. That word is accepted, and the instruction completes once a following word is available.
+- An unaligned instruction with E=1 has C=0, so it needs the following word to be valid. With N=1 and `in_valid_i`=0, `out_valid_o`=0.
+- `clear_i` together with a handshake: the address takes `in_addr_i`, not the increment.
+- Pushes while full are legal stimulus and must be ignored as described above.
 
 ## Where it is used
 
-It is instantiated once, as `fifo_i`, in `design/ibex_prefetch_buffer.v` (module `ibex_prefetch_buffer`), which passes `NUM_REQS` and `ResetAll` through.
+It is instantiated once, as `fifo_i` in `design/ibex_prefetch_buffer.v` (module `ibex_prefetch_buffer`):
 
-| FIFO port | Connection in the prefetch buffer |
-|---|---|
-| `clk_i`, `rst_ni` | the buffer's clock and reset |
-| `clear_i` | `fifo_clear`, the flush on a branch or redirect |
-| `in_addr_i` | `fifo_addr`, the branch target address |
-| `in_valid_i` | `fifo_valid`, a memory read response that is not being discarded |
-| `in_rdata_i`, `in_err_i` | directly from `instr_rdata_i`, `instr_err_i` |
-| `busy_o` | `fifo_busy`, used with the outstanding-request tracking to decide whether a new request may be issued (`fifo_ready`) |
-| `out_ready_i` | the buffer's `ready_i` |
-| `out_valid_o`, `out_rdata_o`, `out_addr_o`, `out_err_o`, `out_err_plus2_o` | the buffer's `valid_o`, `rdata_o`, `addr_o`, `err_o`, `err_plus2_o` |
-
-See that file for the exact expressions behind `fifo_clear`, `fifo_addr`, `fifo_valid` and `fifo_ready`. The FIFO must not rely on any constraints they imply.
+- `clear_i` and `in_addr_i` come from the parent's `fifo_clear` and `fifo_addr` (branch redirect and target).
+- `in_valid_i` comes from `fifo_valid` (a memory response that is to be kept).
+- `in_rdata_i` and `in_err_i` come directly from `instr_rdata_i` and `instr_err_i`.
+- `out_ready_i` is the parent's `ready_i`.
+- The outputs drive `valid_o`, `rdata_o`, `addr_o`, `err_o` and `err_plus2_o`.
+- `busy_o` (`fifo_busy`) is used by the parent to throttle new memory requests.
 
 ---
 

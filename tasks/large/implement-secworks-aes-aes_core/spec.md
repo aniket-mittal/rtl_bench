@@ -1,128 +1,102 @@
 # Implement `aes_core` in secworks_aes
 
-This folder holds a large design, secworks/aes (https://github.com/secworks/aes), with the body of one module, `aes_core`, removed. `aes_core.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, secworks/aes (https://github.com/secworks/aes), with the body of one module, `aes_core`, removed. `aes_core.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `aes_core` is used and which submodules you can instantiate (`aes_decipher_block`, `aes_encipher_block`, `aes_key_mem`, `aes_sbox`).
+The rest of the design is in `design/` and is read-only: read it to see how `aes_core` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/aes.v` (module `aes`).
 
 ## Purpose
 
-`aes_core` is the top level of an iterative AES-128/AES-256 engine that supports encryption and decryption. It contains no cipher arithmetic of its own. It:
-
-- instantiates the encipher datapath, the decipher datapath, the key memory (key expansion and round-key storage) and one shared forward S-box;
-- routes control and data between them;
-- runs a small control FSM that produces the `ready` and `result_valid` status flags.
+`aes_core` is the AES block-cipher core of the design. It expands a 128- or 256-bit key on `init`, and encrypts or decrypts one 128-bit block on `next`. It reports availability on `ready` and completion of a block operation on `result_valid`.
 
 ## Parameters
 
-The module has no parameters.
+None.
 
 ## Ports
 
-| Group | Port | Direction | Meaning |
-|---|---|---|---|
-| Clock/reset | `clk` | in | Rising-edge clock |
-| | `reset_n` | in | Asynchronous, active-low reset |
-| Control | `encdec` | in | 1 = encipher, 0 = decipher |
-| | `init` | in | Request key expansion |
-| | `next` | in | Request processing of one block |
-| | `ready` | out | Core status flag (registered) |
-| Key | `key` | in | Cipher key, passed to the key memory |
-| | `keylen` | in | Key length select (0 = AES-128, 1 = AES-256), passed to the submodules |
-| Data | `block` | in | Input block, passed to both datapaths |
-| | `result` | out | Output block (combinational mux of the datapath outputs) |
-| | `result_valid` | out | Result-valid flag (registered) |
-
-## Submodules
-
-All four already exist in the read-only design files and must be reused. Use named port connections. For the formal check, it is advisable to use the instance names given here.
-
-| Module (instance) | Connections |
-|---|---|
-| `aes_encipher_block` (`enc_block`) | `clk`, `reset_n`; `next` ← internal `enc_next`; `keylen` ← `keylen`; `round` → `enc_round_nr` (4 bits); `round_key` ← shared `round_key` (128); `sboxw` → `enc_sboxw` (32); `new_sboxw` ← shared `new_sboxw` (32); `block` ← `block`; `new_block` → `enc_new_block` (128); `ready` → `enc_ready` |
-| `aes_decipher_block` (`dec_block`) | `clk`, `reset_n`; `next` ← `dec_next`; `keylen` ← `keylen`; `round` → `dec_round_nr` (4); `round_key` ← `round_key`; `block` ← `block`; `new_block` → `dec_new_block` (128); `ready` → `dec_ready`. It has no S-box ports here. |
-| `aes_key_mem` (`keymem`) | `clk`, `reset_n`; `key` ← `key`; `keylen` ← `keylen`; `init` ← `init` (the raw input port); `round` ← `muxed_round_nr`; `round_key` → `round_key`; `ready` → `key_ready`; `sboxw` → `keymem_sboxw` (32); `new_sboxw` ← `new_sboxw` |
-| `aes_sbox` (`sbox_inst`) | `sboxw` ← `muxed_sboxw` (32); `new_sboxw` → `new_sboxw` |
-
-## Behaviour
-
-### Datapath steering (purely combinational, independent of FSM state)
-
-| Signal | `encdec` = 1 | `encdec` = 0 |
+| Group | Ports | Meaning |
 |---|---|---|
-| `enc_next` | equals `next` | 0 |
-| `dec_next` | 0 | equals `next` |
-| `muxed_round_nr` (to key memory) | `enc_round_nr` | `dec_round_nr` |
-| `result` | `enc_new_block` | `dec_new_block` |
-| `muxed_ready` (to FSM) | `enc_ready` | `dec_ready` |
+| Clock and reset | `clk`, `reset_n` | Rising-edge clock; asynchronous, active-low reset |
+| Commands | `init`, `next` | Level-sampled requests: expand key, process block |
+| Mode | `encdec`, `keylen` | Direction and key size |
+| Data in | `key`, `block` | Cipher key and input block |
+| Status | `ready`, `result_valid` | Core available; block result complete |
+| Data out | `result` | Output of the selected cipher direction |
 
-- `encdec` is never latched. Changing it mid-operation immediately changes `result`, the round number seen by the key memory, and which `ready` the FSM watches.
-- `next` reaches the selected datapath in every cycle it is high, whatever the core FSM state, and even if `init` is high too. Do not gate it.
-- `init` likewise goes straight to the key memory in every state.
-- `keylen`, `key` and `block` are also passed through unlatched.
+## Port encodings
 
-### Control FSM
+| Port | Value | Meaning |
+|---|---|---|
+| `encdec` | 1 / 0 | encrypt / decrypt |
+| `keylen` | 0 | AES-128 (10 rounds), key is `key[255:128]` |
+| `keylen` | 1 | AES-256 (14 rounds), key is `key[255:0]` |
 
-There are three states: Idle, Init (waiting for key expansion) and Next (waiting for a block operation). Hold them in a 2-bit register.
+Blocks and keys use FIPS-197 byte order, with the first byte in the most significant bits. There are no illegal encodings.
 
-Registers (all rising-edge, asynchronous active-low reset):
+## Behaviour and timing contract
 
-| Register (suggested name) | Reset value |
-|---|---|
-| FSM state (`aes_core_ctrl_reg`) | Idle |
-| `ready_reg`, drives `ready` | **1** |
-| `result_valid_reg`, drives `result_valid` | 0 |
+### Reset
 
-Transitions and register updates, evaluated at each clock edge out of reset. Anything not listed holds its value.
+While `reset_n` is 0, and immediately on its assertion, `ready` = 1, `result_valid` = 0 and `result` = 0. All activity is aborted, and previously expanded key material is discarded.
 
-| State | Condition | Next state | `ready_reg` | `result_valid_reg` |
-|---|---|---|---|---|
-| Idle | `init` = 1 (takes priority over `next`) | Init | 0 | 0 |
-| Idle | `init` = 0, `next` = 1 | Next | 0 | 0 |
-| Idle | neither | Idle | hold | hold |
-| Init | `key_ready` = 1 | Idle | 1 | hold (not set) |
-| Init | `key_ready` = 0 | Init | hold | hold |
-| Next | `muxed_ready` = 1 | Idle | 1 | 1 |
-| Next | `muxed_ready` = 0 | Next | hold | hold |
-| unused fourth encoding | any | hold | hold | hold |
+### `ready` and `result_valid`
 
-In the Init and Next states the `init` and `next` inputs have no effect on the core FSM. They still reach the submodules as described above.
+Both change only on a rising clock edge (or reset).
 
-### Shared S-box select (combinational)
+- **Acceptance:** at an edge where `ready` = 1, `init` = 1 or `next` = 1 starts a core operation. After that edge `ready` = 0 and `result_valid` = 0.
+- **Priority:** if both are 1, the core operation is a key operation.
+- **Key operation completion:** at the first later edge at which key expansion is complete, `ready` becomes 1. `result_valid` stays 0.
+- **Block operation completion:** at the first later edge at which the cipher direction selected by the **current** `encdec` is not busy, both `ready` and `result_valid` become 1.
+- Otherwise both hold. `result_valid` therefore stays 1 until the next accepted command or reset.
+- While `ready` = 0, `init` and `next` do not affect which completion the core is waiting for. A new command can be accepted at the first edge after `ready` has returned to 1.
 
-`muxed_sboxw` equals `keymem_sboxw` when either:
-- the FSM is in Init, or
-- the FSM is in Idle and `init` is currently 1 (same cycle, combinationally).
+### Underlying activities
 
-In every other case it equals `enc_sboxw`. This includes the Next state (even if `init` is high), Idle with `init` = 0, and the unused encoding.
+Key expansion, encryption and decryption each run independently once started, and are **not** all gated by `ready`:
 
-`new_sboxw` is broadcast to both the key memory and the encipher block at all times. There is no real combinational loop through this path, although a lint tool may flag it (UNOPTFLAT).
+- At any edge with `init` = 1, key expansion starts if it is not already running. This applies even while the core is busy with a block.
+- At any edge with `next` = 1, the direction selected by `encdec` starts if that direction is not already running. This applies even if `ready` = 0, or if `init` is also 1. The other direction receives no start request.
+- A request to an activity that is already running does not restart it.
 
-## Timing
+Consequently, changing `encdec` during a block operation to a direction that is idle completes the core operation at the next edge (subject to the acceptance edge coming first). The originally started direction keeps running in the background. Likewise, if the newly selected direction is also busy, the core waits for that one.
 
-- **Accepting a request:** if `init` or `next` is sampled high in Idle, then in the following cycle `ready` = 0 and `result_valid` = 0.
-- **Completion:** the earliest the FSM can examine `key_ready` or `muxed_ready` is the cycle after acceptance. There is no extra guard or delay: whatever value the submodule presents then is used. When it is 1, `ready` becomes 1 on the next edge, and for a block operation `result_valid` becomes 1 on the same edge.
-- The minimum low time of `ready` is therefore one cycle.
-- `result_valid` stays set until a new `init` or `next` is accepted in Idle, or reset. It does not self-clear.
-- After returning to Idle, a request that is still held high is accepted on the very next edge. `ready` is then high for just one cycle.
-- `result` has no register in this module and follows the selected datapath output at all times, whether or not `result_valid` is set.
+### Live inputs
+
+The core takes no command-time snapshot of `key`, `keylen`, `block` or `encdec`. Each affects the activities in whichever cycles the AES algorithm implementation consumes it.
+
+### Round keys
+
+In every cycle, the round key supplied to cipher processing is the stored round key for the round currently needed by the direction selected by the **current** `encdec`. If the other direction is running in the background, it receives that same key, not the one for its own round. Round keys are those left by prior expansion, including partial or disturbed expansions. `next` is accepted even if no key has been expanded since reset.
+
+### Shared forward S-box
+
+Key expansion and encryption share one 32-bit-wide forward S-box lookup (four parallel byte substitutions). Decryption is unaffected. In each cycle exactly one of them owns its input:
+
+- **Key expansion owns it** when `ready` = 1 and `init` = 1, and in every cycle of an ongoing core key operation, including the one ending in its completion edge.
+- **Encryption owns it** in all other cycles: idle without `init`, and throughout a core block operation, even if `init` pulses.
+
+Both always see the same substituted output, namely that of the owner's word. A non-owner that is running therefore computes with the wrong substitution data, and this corruption must be reproduced. Examples are key expansion started during a block operation, or background encryption during a key operation.
+
+### `result`
+
+`result` is combinational in `encdec`: it shows the current 128-bit working output of encryption when `encdec` = 1, and of decryption when `encdec` = 0. Toggling `encdec` switches it within the same cycle. It is not gated or zeroed by `ready` or `result_valid`. Intermediate values are visible while that direction runs, and its last value holds while it is idle. After an undisturbed operation it equals the FIPS-197 cipher or inverse cipher of the block.
+
+### Cycle-exact reference
+
+The per-cycle durations of the three activities, their intermediate `result` values, and their sampling of live inputs must match the AES building blocks in the read-only design sources. Their behaviour is normative for this contract, together with the start, round-key selection and S-box sharing rules above.
 
 ## Corner cases
 
-- **`init` and `next` both high in Idle:** the core goes to Init and the S-box is given to the key memory. The selected datapath still receives `next`.
-- **`next` during Init, or `init` during Next:** the submodules see the pulse and may start work. The core FSM ignores it. An `init` during Next does not steal the S-box.
-- **Reset:** takes effect asynchronously on the core registers and all submodules. During reset the combinational paths still operate. With the state at Idle, `init` = 1 still selects the key memory's S-box word, and the `encdec` muxes remain live.
+- `init` and `next` together while `ready` = 1: key expansion and the selected cipher direction both start; `ready` tracks only key expansion; `result_valid` stays 0. Key expansion owns the S-box.
+- If key expansion is already running (started while the core was busy) when a key operation is accepted, completion follows the end of that running expansion.
+- Held-high `next` or `init` starts new operations whenever the relevant conditions above permit.
+- `result_valid` = 1 does not freeze `result`; changing `encdec`, or background activity, can change it.
 
 ## Where it is used
 
-`design/aes.v`, module `aes`, instantiates it once as `core`:
-
-- `clk` and `reset_n` are the wrapper's clock and reset.
-- `encdec`, `keylen`, `init`, `next`, `key` and `block` are driven by the wrapper's `core_*` signals, which come from its bus-written registers. `init` and `next` are registered in the wrapper on every cycle. `encdec` and `keylen` update on configuration writes.
-- `ready`, `result_valid` and `result` connect to `core_ready`, `core_valid` and `core_result`. The wrapper registers all three on every clock.
-
-The core must not rely on any of the wrapper's input behaviour. It is graded with fully random inputs.
+`design/aes.v` (module `aes`) instantiates it as the cipher engine behind a register interface. `init` and `next` come from registered command bits. `encdec` and `keylen` come from configuration registers, and `key` and `block` from the key and block registers. `clk` and `reset_n` are the wrapper's own. The wrapper registers `ready`, `result_valid` and `result` every cycle.
 
 ---
 

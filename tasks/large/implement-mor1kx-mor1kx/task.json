@@ -2,7 +2,7 @@
   "task_id": "large/implement-mor1kx-mor1kx",
   "suite": "large-implement",
   "kind": "implement",
-  "difficulty": "unknown",
+  "difficulty": "easy",
   "top_module": "mor1kx",
   "interface": {
     "clock": "clk",
@@ -508,7 +508,36 @@
       "mor1kx_utils.vh": "rtl/verilog/mor1kx_utils.vh",
       "mor1kx.v": "rtl/verilog/mor1kx.v"
     },
-    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
-    "converter": "harness/convert_large_implement.py"
+    "spec_writer": "claude -p --model sonnet (headless, no tools), port-level spec written from the reference module (v3)",
+    "converter": "harness/convert_large_implement.py",
+    "spec_words": 1028,
+    "spec_feedback": "The spec must correct the data-master strobe rule: `dwbm_stb_o` and `dwbm_cyc_o` are not simply equal to the processor's request. They follow the design's \"CLASSIC\" Wishbone bridge behaviour with burst length 1, including deassertion for a cycle after a terminating `dwbm_ack_i` or `dwbm_err_i` even if a data request is still pending, and the spec should state exactly when this happens and how it resets.",
+    "solve_results": {
+      "note": "single attempt per model (solve.py, max 120 turns); difficulty is a single-attempt label: easy = Haiku solved, medium = Haiku failed and Sonnet solved on the first spec within half its turn budget, hard = otherwise",
+      "sonnet": [
+        {
+          "reward": 0.0,
+          "turns": 14,
+          "agent_status": "success",
+          "formal": "sim_only",
+          "cost_usd": 0.4637967
+        },
+        {
+          "reward": 1.0,
+          "turns": 13,
+          "agent_status": "success",
+          "formal": "sim_only",
+          "cost_usd": 0.3938905
+        }
+      ],
+      "sonnet_failure_triage": "spec",
+      "haiku": {
+        "reward": 1.0,
+        "turns": 10,
+        "agent_status": "success",
+        "formal": "sim_only",
+        "cost_usd": 0.02160441
+      }
+    }
   }
 }

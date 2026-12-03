@@ -2,7 +2,7 @@
   "task_id": "large/implement-mor1kx-rf_espresso",
   "suite": "large-implement",
   "kind": "implement",
-  "difficulty": "unknown",
+  "difficulty": "easy",
   "top_module": "mor1kx_rf_espresso",
   "interface": {
     "clock": "clk",
@@ -297,7 +297,28 @@
       "mor1kx_utils.vh": "rtl/verilog/mor1kx_utils.vh",
       "mor1kx_rf_espresso.v": "rtl/verilog/mor1kx_rf_espresso.v"
     },
-    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
-    "converter": "harness/convert_large_implement.py"
+    "spec_writer": "claude -p --model sonnet (headless, no tools), port-level spec written from the reference module (v3)",
+    "converter": "harness/convert_large_implement.py",
+    "spec_words": 941,
+    "solve_results": {
+      "note": "single attempt per model (solve.py, max 120 turns); difficulty is a single-attempt label: easy = Haiku solved, medium = Haiku failed and Sonnet solved on the first spec within half its turn budget, hard = otherwise",
+      "sonnet": [
+        {
+          "reward": 1.0,
+          "turns": 9,
+          "agent_status": "success",
+          "formal": "sim_only",
+          "cost_usd": 0.2199772
+        }
+      ],
+      "sonnet_failure_triage": null,
+      "haiku": {
+        "reward": 1.0,
+        "turns": 5,
+        "agent_status": "success",
+        "formal": "sim_only",
+        "cost_usd": 0.00707302
+      }
+    }
   }
 }

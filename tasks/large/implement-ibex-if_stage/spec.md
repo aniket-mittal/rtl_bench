@@ -1,8 +1,8 @@
 # Implement `ibex_if_stage` in ibex
 
-This folder holds a large design, lowRISC/ibex (https://github.com/lowRISC/ibex), with the body of one module, `ibex_if_stage`, removed. `ibex_if_stage.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, lowRISC/ibex (https://github.com/lowRISC/ibex), with the body of one module, `ibex_if_stage`, removed. `ibex_if_stage.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `ibex_if_stage` is used and which submodules you can instantiate (`ibex_branch_predict`, `ibex_compressed_decoder`, `ibex_dummy_instr`, `ibex_icache`, `ibex_prefetch_buffer`, `prim_buf`, `prim_secded_inv_39_32_dec`).
+The rest of the design is in `design/` and is read-only: read it to see how `ibex_if_stage` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/ibex_core.v` (module `ibex_core`).
 
@@ -12,231 +12,149 @@ The original is SystemVerilog; every file here was converted to Verilog-2005 wit
 
 ## Purpose
 
-`ibex_if_stage` is the instruction fetch stage of the Ibex RISC-V core. It:
-
-- selects the next fetch address on PC redirects (boot, jump/branch, exception/interrupt/debug, returns);
-- fetches instructions through a prefetch buffer (or an optional instruction cache);
-- expands compressed instructions;
-- combines bus and PMP fetch errors;
-- holds the IF/ID pipeline registers that feed the ID stage.
+`ibex_if_stage` is the instruction fetch stage of the Ibex core. It selects redirect targets, fetches 32-bit words over a request/grant/response bus, buffers them, extracts 16- or 32-bit instructions at halfword alignment, expands compressed instructions, merges bus and PMP errors, and hands instructions to the ID stage.
 
 ## Parameters
 
-| Parameter | Graded value | Meaning |
-|---|---|---|
-| DmHaltAddr | 437323776 (0x1A110800) | Target PC for debug halt entry |
-| DmExceptionAddr | 437323784 (0x1A110808) | Target PC for an exception in debug mode |
-| DummyInstructions | 0 | Enables random dummy instruction insertion (`ibex_dummy_instr`) |
-| ICache | 0 | 1 selects `ibex_icache`; 0 selects `ibex_prefetch_buffer` |
-| RV32ZC | 3 | Compressed extension set (Zca+Zcb+Zcmp); passed to the compressed decoder |
-| ICacheECC | 0 | ICache ECC enable (ICache only) |
-| ICacheTweakInfection | 0 | ICache hardening option (ICache only) |
-| BusSizeECC | 32 | ICache bus width including ECC |
-| TagSizeECC | 22 | Tag RAM word width |
-| LineSizeECC | 64 | Data RAM line width |
-| PCIncrCheck | 0 | Enables the sequential-PC consistency checker |
-| ResetAll | 0 | 1 resets all data flops; 0 leaves data flops without reset. Also passed to submodules |
-| RndCnstLfsrSeed | 32'b10101100010100110011101111110100 | Dummy-instruction LFSR seed (unused here) |
-| RndCnstLfsrPerm | 160'b0001111000110101111011001011101001000110011111111101000110110001001011101001010110000001010100101100000001001111101001000011100001111000101010001101101011101101 | Dummy-instruction LFSR permutation (unused here) |
-| BranchPredictor | 0 | Enables the static branch predictor and skid buffer |
-| MemECC | 0 | Enables fetch data integrity checking |
-| MemDataWidth | 32 | Instruction memory data width |
-
-Only the behaviour for the graded values is required, and it is what is specified below. With these values the optional features are absent.
+| Parameter | Meaning (graded value) |
+|---|---|
+| DmHaltAddr, DmExceptionAddr | Debug halt and debug exception targets (437323776, 437323784) |
+| DummyInstructions | Dummy instruction insertion (0) |
+| ICache, ICacheECC, ICacheTweakInfection, BusSizeECC, TagSizeECC, LineSizeECC | Instruction cache options and widths (cache absent) |
+| RV32ZC | Compressed extension set (3: Zca, Zcb, Zcmp) |
+| PCIncrCheck | Sequential PC check (0) |
+| ResetAll | Reset of all datapath storage (0) |
+| RndCnstLfsrSeed, RndCnstLfsrPerm | Dummy-instruction randomness (no effect) |
+| BranchPredictor | Static branch prediction (0) |
+| MemECC, MemDataWidth | Bus integrity (0, 32) |
 
 ## Ports
 
-**Clock, reset and control**
-- `clk_i`, `rst_ni`: clock and asynchronous active-low reset.
-- `boot_addr_i`: boot base address. Only bits [31:8] are used.
-- `req_i`: instruction fetch request enable.
+- **Clock and reset:** `clk_i` rising edge; `rst_ni` asynchronous, active low.
+- **Control:** `req_i` enables new fetches. `pc_set_i`, `pc_mux_i`, `exc_pc_mux_i` and `exc_cause` redirect fetch. `nt_branch_mispredict_i` and `nt_branch_addr_i` are the other redirect.
+- **Target sources:** `boot_addr_i`, `branch_target_ex_i`, `csr_mepc_i`, `csr_depc_i`, `csr_mtvec_i`.
+- **Bus:** `instr_req_o`, `instr_addr_o`, `instr_gnt_i`, `instr_rvalid_i`, `instr_rdata_i`, `instr_bus_err_i`.
+- **PMP:** `pmp_err_if_i` flags the instruction at `pc_if_o`; `pmp_err_if_plus2_i` flags its second halfword.
+- **ID interface:** `id_in_ready_i`, `instr_valid_clear_i`, all `*_id_o` outputs, `instr_new_id_o`, `instr_expanded_id_o`, `instr_bp_taken_o`, `instr_fetch_err_o`, `instr_fetch_err_plus2_o`.
+- **Other:** `pc_if_o`, `if_busy_o`, `csr_mtvec_init_o`.
 
-**Instruction memory bus**
-- `instr_req_o`, `instr_addr_o`: request and address.
-- `instr_gnt_i`: grant.
-- `instr_rvalid_i`, `instr_rdata_i`, `instr_bus_err_i`: response valid, data and error.
-- `instr_intg_err_o`: data integrity error.
-
-**ICache RAM and scrambling**
-- `ic_tag_*`, `ic_data_*`: tag and data RAM request, write, address, write data and read data. The read data is packed across 2 ways.
-- `ic_scr_key_valid_i`, `ic_scr_key_req_o`: scramble key handshake.
-- `icache_enable_i`, `icache_inval_i`, `icache_ecc_error_o`: cache enable, invalidate and ECC error.
-
-**IF/ID outputs**
-- `instr_valid_id_o`: the ID stage holds a valid instruction.
-- `instr_new_id_o`: an instruction was loaded into ID on the last edge.
-- `instr_rdata_id_o`, `instr_rdata_alu_id_o`: two copies of the (decompressed) instruction.
-- `instr_rdata_c_id_o`, `instr_expanded_id_o`: the raw low 16 bits of the fetched word.
-- `instr_is_compressed_id_o`: the instruction is compressed.
-- `instr_gets_expanded_id_o`: Zcmp expansion status. Encoding: 0 not expanded, 1 expanded, 2 expanded-commit, 3 expanded-last.
-- `instr_bp_taken_o`: predicted taken.
-- `instr_fetch_err_o`, `instr_fetch_err_plus2_o`: fetch error, and error attributed to the second halfword.
-- `illegal_c_insn_id_o`: illegal compressed instruction.
-- `dummy_instr_id_o`: the instruction is a dummy.
-- `pc_id_o`: PC of the instruction in ID.
-
-**IF status**
-- `pc_if_o`: current IF PC.
-- `pmp_err_if_i`: PMP error for `pc_if_o`.
-- `pmp_err_if_plus2_i`: PMP error for `pc_if_o`+2.
-- `if_busy_o`: fetch unit busy.
-- `pc_mismatch_alert_o`: PC consistency alert.
-
-**Redirect and pipeline control**
-- `instr_valid_clear_i`: clear the ID valid bit.
-- `pc_set_i`, `pc_mux_i`: redirect strobe and target select.
-- `nt_branch_mispredict_i`, `nt_branch_addr_i`: not-taken mispredict redirect and its address.
-- `exc_pc_mux_i`: exception target select.
-- `exc_cause`: 7 bits. [6] internal interrupt, [5] external interrupt, [4:0] lower cause.
-- `branch_target_ex_i`, `csr_mepc_i`, `csr_depc_i`, `csr_mtvec_i`: redirect target sources.
-- `csr_mtvec_init_o`: tells the CSR file to initialise mtvec.
-- `id_in_ready_i`: ID can accept an instruction.
-- `dummy_instr_en_i`, `dummy_instr_mask_i`, `dummy_instr_seed_en_i`, `dummy_instr_seed_i`: dummy-instruction controls.
-
-## Behaviour
-
-### Constant and unused signals
-
-These outputs are constant 0 (all bits):
-- `instr_intg_err_o`
-- `ic_tag_req_o`, `ic_tag_write_o`, `ic_tag_addr_o` (8 bits), `ic_tag_wdata_o`
-- `ic_data_req_o`, `ic_data_write_o`, `ic_data_addr_o` (8 bits), `ic_data_wdata_o`
-- `ic_scr_key_req_o`, `icache_ecc_error_o`
-- `instr_bp_taken_o`, `dummy_instr_id_o`, `pc_mismatch_alert_o`
-
-`dummy_instr_id_o` is declared `reg` in the header but must still be constant 0.
-
-These inputs have no effect: all the `ic_*` inputs, `icache_enable_i`, `icache_inval_i`, all `dummy_instr_*` inputs, `boot_addr_i[7:0]`, `csr_mtvec_i[7:0]` and `exc_cause[5]`.
-
-### Exception target (combinational, internal)
-
-The vector index is `exc_cause[4:0]`, except that it is 5'b11111 (the NMI vector) when `exc_cause[6]` is 1.
-
-| `exc_pc_mux_i` | Exception target |
-|---|---|
-| 0 (exception) | {`csr_mtvec_i[31:8]`, 8'h00} |
-| 1 (IRQ) | {`csr_mtvec_i[31:8]`, 1'b0, index[4:0], 2'b00} |
-| 2 (debug halt) | DmHaltAddr |
-| 3 (debug exception) | DmExceptionAddr |
-
-### Redirect target (combinational, internal)
+## Port encodings
 
 | `pc_mux_i` | Target |
 |---|---|
-| 0 (boot) | {`boot_addr_i[31:8]`, 8'h80} |
-| 1 (jump) | `branch_target_ex_i` |
-| 2 (exception) | exception target above |
-| 3 (eret) | `csr_mepc_i` |
-| 4 (dret) | `csr_depc_i` |
-| 5, 6, 7 | same as boot (5 is the branch-predictor select, and there is no predictor) |
+| 0 | {`boot_addr_i`[31:8], 0x80} |
+| 1 | `branch_target_ex_i` |
+| 2 | exception target (below) |
+| 3 | `csr_mepc_i` |
+| 4 | `csr_depc_i` |
+| 5, 6, 7 | same as 0 |
 
-`csr_mtvec_init_o` = `pc_set_i` AND (`pc_mux_i` == 0). It is combinational.
-
-### Fetch unit interface (internal)
-
-- **Branch strobe** to the fetch unit: `pc_set_i` OR `nt_branch_mispredict_i`.
-- **Branch address:**
-  - If `pc_set_i` is 1, it is the redirect target with bit 0 forced to 0. `pc_set_i` has priority.
-  - Otherwise it is `nt_branch_addr_i`, passed unmodified (bit 0 is not cleared here).
-- **Fetch valid** (called FV below): the fetch unit's `valid_o` AND NOT `nt_branch_mispredict_i`. `pc_set_i` does not gate FV.
-- **Fetch ready** (to the fetch unit): `id_in_ready_i` AND the decoder's current (unregistered) `gets_expanded_o` is neither 1 nor 2. Values 0 and 3 allow ready. It is not gated by `pc_set_i` or by FV.
-- **Memory error** into the fetch unit: `instr_bus_err_i`, not qualified by anything here.
-
-`instr_req_o` and `instr_addr_o` come straight from the fetch unit. `if_busy_o` is its `busy_o`. `pc_if_o` is its `addr_o`.
-
-### Fetch errors (combinational, internal)
-
-Let U = `pc_if_o[1]` AND NOT (decoder `is_compressed_o`) AND `pmp_err_if_plus2_i`.
-
-- IF error = fetch unit `err_o` OR `pmp_err_if_i` OR U.
-- IF error-plus2 = (U OR fetch unit `err_plus2_o`) AND NOT `pmp_err_if_i`.
-
-### Sequential logic: valid and new flags
-
-Define LOAD = FV AND `id_in_ready_i` AND NOT `pc_set_i`.
-
-Both flags are flops with asynchronous reset (`rst_ni` low) to 0, updated on the rising edge of `clk_i`. Name them `instr_valid_id_q` and `instr_new_id_q`.
-
-| Register / output | Next value |
+| `exc_pc_mux_i` | Exception target |
 |---|---|
-| `instr_valid_id_o` | LOAD OR (current value AND NOT `instr_valid_clear_i`) |
-| `instr_new_id_o` | LOAD |
+| 0 | {`csr_mtvec_i`[31:8], 8'h00} |
+| 1 | {`csr_mtvec_i`[31:8], 1'b0, V, 2'b00}; V = 31 if `exc_cause`[6], else `exc_cause`[4:0] |
+| 2 | DmHaltAddr |
+| 3 | DmExceptionAddr |
 
-So a load wins over a simultaneous clear. `pc_set_i` blocks a new load but does not by itself clear an already valid flag.
+`exc_cause`[5] is ignored. Bit 0 of a selected target is ignored.
 
-### Sequential logic: IF/ID data registers
+`instr_gets_expanded_id_o`: 0 not expanded; 1 expanded; 2 expanded, commit; 3 expanded, last.
 
-These have **no reset**. They are clocked only on the rising edge of `clk_i`, with enable LOAD. LOAD is not gated by `rst_ni`, so if LOAD is true at a clock edge during reset, they still capture. Otherwise they hold.
+## Behaviour and timing contract
 
-| Output (registered) | Captured value |
+### Constant and simple outputs
+`instr_intg_err_o`, `icache_ecc_error_o`, `instr_bp_taken_o`, `dummy_instr_id_o`, `pc_mismatch_alert_o`, `ic_scr_key_req_o` and all `ic_tag_*_o` / `ic_data_*_o` outputs are always 0. All cache, scramble-key and dummy inputs are ignored.
+
+`csr_mtvec_init_o` = `pc_set_i` and (`pc_mux_i` == 0), combinationally.
+
+### Redirects
+A redirect occurs in any cycle with `pc_set_i` or `nt_branch_mispredict_i`. The new halfword address is the selected target if `pc_set_i` (it wins when both are set), else `nt_branch_addr_i`. A redirect acts even when `req_i` is 0. It empties the instruction buffer at the clock edge, including any response arriving that cycle.
+
+### Bus requests
+Let n be the number of granted requests still awaiting a response (0 to 2), and k the number of buffered words not yet fully consumed (0 to 3), both as of the start of the cycle.
+
+- A **new** request starts when no request is pending, `req_i`=1, n<2, and either k+n<3 or there is a redirect this cycle.
+- A request not granted in its first cycle stays **pending**: `instr_req_o` stays 1 with an unchanged address until a cycle with `instr_gnt_i`, regardless of `req_i` or redirects.
+- `instr_req_o` = pending or new (combinational). A grant counts only when `instr_req_o`=1.
+- `instr_addr_o` always has bits [1:0]=0 and is meaningful even without a request:
+  - While pending, it is the address from the request's first cycle.
+  - Otherwise, in a redirect cycle, it is the target's word address (combinational).
+  - Otherwise it is the next sequential word. This is 4 above the last newly started request, or the latest redirect target's word if that redirect started no new request. If the redirect cycle itself started a request, the next word is target word + 4.
+- Back-to-back requests and grants are allowed.
+- `if_busy_o` = `instr_req_o` or n>0.
+
+### Responses
+Responses retire granted requests in order. A request's response is **stale** (retired but discarded) if:
+- a redirect occurred while it was granted and outstanding, in a cycle after its grant cycle; or
+- a redirect occurred while it was pending, in any cycle after its first, including its grant cycle.
+
+A request first issued in a redirect cycle fetches the new target and is not stale because of that redirect.
+
+`instr_rvalid_i` with n=0 and a grant this cycle retires that just-granted request, and the data is accepted even if that request would have been stale. `instr_rvalid_i` with n=0 and no grant is still accepted as a data word; n stays 0.
+
+Each accepted word carries error = `instr_bus_err_i`. It is appended to the buffer and is usable combinationally in its arrival cycle. A word arriving while k=3 is lost, even if a word is consumed that cycle.
+
+### Instruction presented (combinational)
+Let W0 be the oldest unconsumed word and W1 the next, counting a word accepted this cycle. `pc_if_o` is the current halfword address (bit 0 = 0). It changes only at clock edges: it loads on a redirect, or advances on consumption. It is undefined before the first redirect.
+
+- **`pc_if_o`[1]=0:** the raw instruction is W0. It is available when W0 exists. Fetch error F is W0's error; plus-2 error G=0. It is 16-bit if W0[1:0]≠3 and W0 has no error.
+- **`pc_if_o`[1]=1:** the raw instruction is {W1[15:0], W0[31:16]}. It is 16-bit if W0[17:16]≠3 and W0 has no error.
+  - If 16-bit, only W0 is needed for availability; otherwise both words are needed.
+  - F = W0 error, or (W1 present, not 16-bit, and W1 error). When W1 is only arriving this cycle and W0 is not yet buffered (both absent from storage), the arriving word is W0.
+  - G = W0 and W1 both present, W0 without error, W1 with error. This applies **even to 16-bit instructions**.
+  - The special case: if nothing is buffered and the arriving word has an error, F=1, but availability still follows the rules above.
+
+When words are absent, the data positions show don't-care values (typically current `instr_rdata_i` or stale storage). The repository's `ibex_fetch_fifo` is the reference for these values, since PMP and expansion logic observe them combinationally.
+
+The instruction is **valid** if available and `nt_branch_mispredict_i`=0.
+
+It is **consumed** at the edge when it is available, `id_in_ready_i`=1 and the expansion code is neither 1 nor 2. `pc_if_o` then advances by 2 if 16-bit, else by 4. W0 is removed if the instruction was at `pc_if_o`[1]=1, or was not 16-bit. A redirect overrides all of this.
+
+### Compressed expansion
+The expanded instruction, compressed flag C (raw bits [1:0]≠3 outside a sequence), illegal flag and expansion code follow the RV32 Zca/Zcb/Zcmp expansion exactly as the repository's `ibex_compressed_decoder` defines at its ports (RV32ZC=3, ResetAll=0), including multi-instruction Zcmp sequences and illegal/reserved encodings. Its inputs correspond to:
+- instruction input: the raw 32-bit instruction above;
+- input valid: valid and F=0;
+- downstream ready: `id_in_ready_i` and not `pc_set_i`;
+- expansion flush: `pc_set_i` and `pc_mux_i`==2;
+- same clock and reset.
+
+While the code is 1 or 2, the fetched instruction is not consumed, so successive accepted cycles deliver successive micro-operations at the same `pc_if_o`. With code 3 or 0 it is consumed normally.
+
+### Handoff to ID
+**Capture** = valid and `id_in_ready_i` and not `pc_set_i`. Expansion code does not block capture.
+
+At each edge:
+- `instr_new_id_o` becomes capture.
+- `instr_valid_id_o` becomes capture, or (its old value and not `instr_valid_clear_i`).
+
+Both reset to 0.
+
+On capture only, with one cycle latency, these load; otherwise they hold:
+
+| Output | Value |
 |---|---|
-| `instr_rdata_id_o` | decoder `instr_o` |
-| `instr_rdata_alu_id_o` | decoder `instr_o` |
-| `instr_rdata_c_id_o` | fetch unit `rdata_o[15:0]` (raw) |
-| `instr_expanded_id_o` | fetch unit `rdata_o[15:0]` (raw) |
-| `instr_is_compressed_id_o` | decoder `is_compressed_o` |
-| `instr_gets_expanded_id_o` | decoder `gets_expanded_o` |
-| `illegal_c_insn_id_o` | decoder `illegal_instr_o` |
-| `instr_fetch_err_o` | IF error |
-| `instr_fetch_err_plus2_o` | IF error-plus2 |
+| `instr_rdata_id_o`, `instr_rdata_alu_id_o` | expanded instruction |
+| `instr_rdata_c_id_o`, `instr_expanded_id_o` | raw bits [15:0] |
+| `instr_is_compressed_id_o` | C |
+| `instr_gets_expanded_id_o` | expansion code |
+| `illegal_c_insn_id_o` | illegal flag |
 | `pc_id_o` | `pc_if_o` |
+| `instr_fetch_err_o` | F, or `pmp_err_if_i`, or (`pc_if_o`[1] and not C and `pmp_err_if_plus2_i`) |
+| `instr_fetch_err_plus2_o` | ((`pc_if_o`[1] and not C and `pmp_err_if_plus2_i`) or G) and not `pmp_err_if_i` |
 
-## Timing
-
-- An instruction presented by the fetch unit with LOAD true appears on the ID outputs in the next cycle. In that cycle `instr_valid_id_o` and `instr_new_id_o` are 1.
-- `instr_new_id_o` is a one-cycle indication per load. It stays high across back-to-back loads.
-- `instr_valid_id_o` stays set until a cycle with `instr_valid_clear_i` = 1 and no load.
-- Redirects reach the fetch unit combinationally in the same cycle.
-- While the decoder reports expansion status 1 or 2, the fetch unit is not advanced, but LOAD can still occur. Successive micro-ops of one Zcmp instruction are therefore loaded with the same PC and raw halfword.
+These captured outputs have **no reset**.
 
 ## Corner cases
 
-- **`pc_set_i` and `nt_branch_mispredict_i` together:** the branch strobe is set, the `pc_set_i` address is used, FV is 0, and there is no load.
-- **`nt_branch_mispredict_i` alone:** FV is 0, so there is no load and the decoder's valid input is low. Fetch ready still follows its formula.
-- **Fetch error with FV:** the instruction is still loaded (with the error flag), but the decoder's `valid_i` is low.
-- **PMP errors:** they do not affect the decoder's `valid_i`, FV, LOAD or fetch ready.
-- **Illegal or unused selects:** handled as listed in the tables above.
-
-## Submodules (reuse from the read-only design files)
-
-**`ibex_prefetch_buffer`**: instance `prefetch_buffer_i` (in the original, inside a generate block named `gen_prefetch_buffer`), parameter `ResetAll`.
-
-| Port | Connection |
-|---|---|
-| `clk_i`, `rst_ni`, `req_i` | same-named module inputs |
-| `branch_i`, `addr_i` | branch strobe and branch address |
-| `ready_i` | fetch ready |
-| `valid_o` | raw valid (gated to form FV) |
-| `rdata_o` [31:0], `addr_o` [31:0], `err_o`, `err_plus2_o` | used as described above |
-| `instr_req_o`, `instr_addr_o`, `instr_gnt_i`, `instr_rvalid_i` | same-named module ports |
-| `instr_rdata_i` | `instr_rdata_i[31:0]` |
-| `instr_err_i` | `instr_bus_err_i` |
-| `busy_o` | `if_busy_o` |
-
-**`ibex_compressed_decoder`**: instance `compressed_decoder_i`, parameters `RV32ZC` and `ResetAll`. It holds state for Zcmp expansion.
-
-| Port | Connection |
-|---|---|
-| `clk_i`, `rst_ni` | module clock and reset |
-| `valid_i` | FV AND NOT fetch unit `err_o` |
-| `id_in_ready_i` | `id_in_ready_i` AND NOT `pc_set_i` |
-| `instr_i` | fetch unit `rdata_o` (all 32 bits) |
-| `flush_expanded_i` | `pc_set_i` AND (`pc_mux_i` == 2) |
-| `instr_o`, `is_compressed_o`, `gets_expanded_o` [1:0], `illegal_instr_o` | used as described above |
-
-No other submodules are needed for the graded configuration.
+- Reset clears n, pending requests, stale marks, buffer occupancy and the two ID valid flags. Combinational outputs still respond to inputs during reset; for example, `instr_req_o` follows `req_i`.
+- `pc_set_i` blocks capture. `instr_valid_clear_i` in a capture cycle leaves `instr_valid_id_o`=1.
+- A mispredict blocks capture and acts as a redirect.
+- Redirects on consecutive cycles are legal; the latest wins.
+- `req_i`=0 stops new requests only. Buffered instructions are still delivered.
 
 ## Where it is used
 
-`design/ibex_core.v`, module `ibex_core`, instantiates it as `if_stage_i` and passes all parameters through.
-
-- `clk_i`, `rst_ni`, `boot_addr_i` and the instruction bus ports connect to the core's ports. `instr_bus_err_i` is driven by the core's `instr_err_i`.
-- `req_i` is driven by the core's gated fetch request, `instr_req_gated`.
-- `instr_intg_err_o` drives `instr_intg_err`.
-- The ICache RAM and key ports connect to the same-named core ports.
-- The ID outputs drive the correspondingly named core signals (`instr_valid_id`, `instr_rdata_id`, `instr_bp_taken_id`, `instr_fetch_err`, `pc_if`, `pc_id`, and so on).
-- `pmp_err_if_i` and `pmp_err_if_plus2_i` come from the PMP request error bits for the I and I2 channels.
-- `instr_valid_clear_i` is driven by `instr_valid_clear`. The remaining redirect, CSR and control inputs are driven by the core's ID-stage/controller and CSR logic; see the instantiation in that file.
+`design/ibex_core.v` (module `ibex_core`) instantiates it as `if_stage_i`. `req_i` is the core's gated fetch request. The bus ports go to the core's instruction memory interface. PMP errors come from the core's PMP request-error bits for the two instruction channels. Redirect, handshake and target inputs come from the ID/EX stages and CSR registers.
 
 ---
 

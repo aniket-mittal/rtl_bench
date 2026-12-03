@@ -1,159 +1,91 @@
 # Implement `aes_encipher_block` in secworks_aes
 
-This folder holds a large design, secworks/aes (https://github.com/secworks/aes), with the body of one module, `aes_encipher_block`, removed. `aes_encipher_block.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, secworks/aes (https://github.com/secworks/aes), with the body of one module, `aes_encipher_block`, removed. `aes_encipher_block.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `aes_encipher_block` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `aes_encipher_block` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/aes_core.v` (module `aes_core`).
 
-## Specification: `aes_encipher_block`
+## Purpose
 
-### Purpose
-This is the iterative AES encryption datapath and its controller, for 128-bit or 256-bit keys. It processes one 128-bit block over multiple cycles:
+`aes_encipher_block` performs AES block encryption (FIPS-197) of one 128-bit block with a 128-bit or 256-bit key schedule. Round keys are supplied externally, selected by `round`. S-box substitution is also external: the module presents 32 bits on `sboxw` and receives the substituted 32 bits on `new_sboxw` in the same cycle.
 
-- It does an initial AddRoundKey.
-- Each round then does SubBytes one 32-bit word per cycle, using an **external** S-box.
-- One further cycle does ShiftRows, MixColumns (skipped in the last round) and AddRoundKey.
+## Parameters
 
-Round keys come from outside. The module presents a round number on `round` and consumes `round_key`.
-
-### Parameters
 None.
 
-### Ports
+## Ports
 
-| Group | Port | Meaning |
+| Group | Ports | Meaning |
 |---|---|---|
-| Clock/reset | `clk` | Rising-edge clock |
-| | `reset_n` | **Asynchronous**, active-low reset |
-| Control | `next` | Request to start encrypting a block |
-| | `keylen` | 0 = AES-128 (Nr = 10), 1 = AES-256 (Nr = 14) |
-| | `ready` | Registered; 1 after reset and after an operation completes, 0 while busy |
-| Key interface | `round` | Current value of the round counter (registered) |
-| | `round_key` | Round key, used combinationally in the cycle it is needed |
-| S-box interface | `sboxw` | Word sent to the external S-box (combinational from state) |
-| | `new_sboxw` | Substituted word returned in the same cycle |
-| Data | `block` | Plaintext input |
-| | `new_block` | The 128-bit working state register (ciphertext when done) |
+| Clock and reset | `clk`, `reset_n` | Rising-edge clock; asynchronous, active-low reset |
+| Command | `next`, `keylen` | Start request; key length select |
+| Round key | `round`, `round_key` | Round-key index out; the corresponding key in |
+| S-box | `sboxw`, `new_sboxw` | Word to substitute out; substituted word in |
+| Data | `block`, `new_block` | Plaintext in; working and final result out |
+| Status | `ready` | 1 when idle and able to accept `next` |
 
-### Behaviour
+## Behaviour and timing contract
 
-#### State elements
-All are clocked on the rising edge of `clk` and asynchronously reset while `reset_n` is 0.
+### Output nature and reset
 
-| Register | Width | Reset value |
-|---|---|---|
-| Data words W0, W1, W2, W3 | 4 × 32 | 0 |
-| Word counter (SubBytes index) | 2 | 0 |
-| Round counter | 4 | 0 |
-| Ready flag | 1 | 1 |
-| Control state: IDLE, INIT, SBOX, MAIN | 4 states | IDLE |
+No output depends combinationally on any current data or control input. `round`, `new_block` and `ready` change only after a rising clock edge or on reset. `sboxw` depends only on the progress of the operation and on the current `new_block`.
 
-A register holds its value unless an update is listed below.
+While `reset_n` is 0 (taking effect immediately, without a clock edge): `ready`=1, `round`=0, `new_block`=0, `sboxw`=0. Reset aborts any operation.
 
-#### Outputs
-- `new_block` = {W0, W1, W2, W3}, with W0 in bits [127:96] and W3 in bits [31:0]. It always shows the registers, including intermediate values while busy.
-- `round` = round counter.
-- `ready` = ready flag.
-- `sboxw`: in state SBOX it is the data word selected by the word counter (0→W0, 1→W1, 2→W2, 3→W3). In **every other state it is 32'h0**.
+### Idle
 
-None of the outputs depends combinationally on any input, apart from the asynchronous effect of `reset_n` on the registers.
+While `ready`=1, `sboxw`=0, and `new_block` and `round` hold their values. A rising edge with `ready`=1 and `next`=1 accepts a request. After that edge `ready`=0 and `round`=0, while `new_block` is still unchanged.
 
-#### Control state machine
+### Operation schedule
 
-**IDLE**
-- If `next` = 1: the round counter is cleared to 0, the ready flag is cleared to 0, and the state goes to INIT.
-- The data words and word counter are unchanged.
-- If `next` = 0: nothing changes.
+Once accepted, an operation advances on every rising edge. There are no stalls.
 
-**INIT** (one cycle, unconditional)
-- {W0..W3} ← `block` XOR `round_key`. `block` and `round_key` are sampled in this cycle, not in the cycle where `next` was accepted.
-- The round counter increments.
-- The word counter is cleared to 0.
-- The state goes to SBOX.
+1. **Initial cycle** (first cycle after acceptance): `round`=0 and `sboxw`=0. At its ending edge, `new_block` becomes `block` XOR `round_key`, using the values in this cycle, and `round` becomes 1. `block` is not used at any other time, including the acceptance edge.
 
-**SBOX**
-- Only the data word selected by the current word counter is loaded with `new_sboxw`. The other three words hold.
-- The word counter increments modulo 4.
-- If the word counter (value before the increment) is 3, the state goes to MAIN. Otherwise it stays in SBOX.
-- The round counter and ready flag are unchanged.
+2. **Rounds**, each of exactly 5 cycles, with `round` constant at the round number k (starting at 1):
+   - **Cycles 1 to 4 (substitution):** in these cycles, in order, `sboxw` equals column 0, 1, 2, then 3 of the current `new_block`. At each ending edge, that same column of `new_block` is replaced by `new_sboxw`. The other columns hold. `round_key`, `keylen` and `block` have no effect.
+   - **Cycle 5 (combine):** `sboxw`=0. `keylen` in this cycle sets Nr (0 gives 10, 1 gives 14).
+     - If `round` < Nr, at the ending edge `new_block` becomes MixColumns(ShiftRows(`new_block`)) XOR `round_key`. `round` increments, `ready` stays 0, and the next round begins.
+     - Otherwise (`round` ≥ Nr), at the ending edge `new_block` becomes ShiftRows(`new_block`) XOR `round_key`. `round` increments, `ready` becomes 1, and the operation ends.
 
-**MAIN** (one cycle)
-- The word counter is cleared to 0.
-- The round counter increments (4-bit).
-- Nr is chosen from the **live** value of `keylen` in this cycle: 14 if 1, 10 if 0. `keylen` is not latched at start.
-- If round counter (value before the increment) < Nr, as an unsigned compare:
-  - {W0..W3} ← MixColumns(ShiftRows(S)) XOR `round_key`
-  - The state goes to SBOX.
-- Otherwise (greater than or equal to Nr):
-  - {W0..W3} ← ShiftRows(S) XOR `round_key`
-  - The ready flag is set to 1.
-  - The state goes to IDLE.
+### Latency
 
-Here S = {W0, W1, W2, W3} as held before the clock edge.
+With `keylen` stable, `ready` is low for 1 + 5·Nr cycles: 51 for AES-128 and 71 for AES-256. The result is valid on `new_block` when `ready` returns to 1. It is held until the initial cycle of a later operation ends, or until reset. After completion, `round` holds the final round number plus 1 (11 or 15 with stable `keylen`).
 
-#### Transformations
+Intermediate values are visible on `new_block` throughout an operation.
 
-**Byte numbering.** Within each 32-bit word, byte 0 is bits [31:24], byte 1 is [23:16], byte 2 is [15:8] and byte 3 is [7:0].
+## Port encodings and function
 
-**ShiftRows.** For i = 0..3, with indices taken mod 4, output word i consists of the following, MSB first:
+`keylen`: 0 = AES-128 (Nr = 10); 1 = AES-256 (Nr = 14).
 
-| Output byte | Source |
-|---|---|
-| 0 | byte 0 of Wi |
-| 1 | byte 1 of W(i+1) |
-| 2 | byte 2 of W(i+2) |
-| 3 | byte 3 of W(i+3) |
+**Byte layout:** column 0 is bits [127:96], column 1 is [95:64], column 2 is [63:32], and column 3 is [31:0]. Within a column, row 0 is the most significant byte and row 3 the least significant.
 
-**MixColumns.** This is applied independently to each of the four words, preserving word order. Define:
-- x2(a) = (a shifted left by 1, truncated to 8 bits) XOR (8'h1b if a[7] = 1, else 0)
-- x3(a) = x2(a) XOR a
+**ShiftRows:** the output byte at column c, row r equals the input byte at column (c + r) mod 4, row r.
 
-For input bytes b0..b3, the output bytes are:
+**MixColumns:** applied to each column independently. The output byte in row r equals 2·(input row r) XOR 3·(input row r+1) XOR (input row r+2) XOR (input row r+3), with row indices mod 4.
 
-| Output byte | Value (⊕ = XOR) |
-|---|---|
-| 0 (MSB) | x2(b0) ⊕ x3(b1) ⊕ b2 ⊕ b3 |
-| 1 | b0 ⊕ x2(b1) ⊕ x3(b2) ⊕ b3 |
-| 2 | b0 ⊕ b1 ⊕ x2(b2) ⊕ x3(b3) |
-| 3 (LSB) | x3(b0) ⊕ b1 ⊕ b2 ⊕ x2(b3) |
+Multiplication is in GF(2^8). Multiplying by 2 is a left shift truncated to 8 bits, XORed with 0x1b if the original bit 7 was 1. Multiplying by 3 is that result XOR the original byte.
 
-### Timing
-Let edge E0 be the edge at which IDLE samples `next` = 1.
+The module does no substitution itself. It stores whatever `new_sboxw` supplies, which need not be a true S-box value.
 
-- **After E0:** `ready` = 0, `round` = 0, state INIT. `new_block` still holds its old value.
-- **After E1:** `new_block` = `block` XOR `round_key` (both as sampled at E1), `round` = 1, state SBOX.
-- **Each round k (1..Nr):**
-  - There are four SBOX cycles, processing words 0, 1, 2, 3 in order, followed by one MAIN cycle.
-  - `round` = k throughout these five cycles.
-- **Completion:** with constant `keylen`, `ready` rises after edge E0 + 1 + 5·Nr, which is E51 for AES-128 and E71 for AES-256.
-- **After completion:** `round` holds Nr + 1 (11 or 15) and `new_block` holds the ciphertext until a new operation changes them.
+## Corner cases
 
-### Corner cases
-- `next` is level-sampled only in IDLE and is ignored in all other states. If it is held high, a new operation starts on the first edge in IDLE, so `ready` is high for exactly one cycle between operations.
-- Starting a new operation clears `round` at E0. The previous result stays on `new_block` until E1.
-- If `keylen` changes mid-operation, only its value during each MAIN cycle matters. For example, switching to 0 when the round counter is already 10 or more makes the next MAIN cycle the final one. Switching to 1 before the round-10 MAIN cycle extends the operation to 14 rounds.
-- `new_sboxw` is ignored outside SBOX. `block` is used only in INIT. `round_key` is used only in INIT and MAIN.
-- While `reset_n` = 0: `ready` = 1, `round` = 0, `new_block` = 0 and `sboxw` = 0, regardless of the other inputs. Reset takes effect immediately, without a clock edge, and aborts any operation.
+- `next` is ignored whenever `ready`=0, including the last combine cycle. It is not remembered.
+- If `next` is held high, a new request is accepted at the first edge ending a cycle with `ready`=1. `ready` is then high for just that one cycle between operations.
+- `keylen` matters only in combine cycles and is not latched at start. Changing it mid-operation changes when the operation ends. For example, `keylen`=0 in a combine cycle with `round` ≥ 10 ends the operation there. `round` never exceeds 15.
+- `round_key` is used only at the edges ending the initial and combine cycles, with its value in that cycle.
+- A new operation after an abort or completion starts with the same full schedule, beginning at column 0.
 
-### Submodules
-None. The S-box is **not** instantiated inside this module. It is reached only through `sboxw` and `new_sboxw`. All other logic (ShiftRows, MixColumns, XOR) is local. The provided header begins with `default_nettype none`, so every internal signal must be explicitly declared.
+## Where it is used
 
-### Where it is used
-`design/aes_core.v`, module `aes_core`, instance `enc_block`:
+`design/aes_core.v` (module `aes_core`) instantiates it as the encryption datapath:
 
-| Port | Connection in `aes_core` |
-|---|---|
-| `clk`, `reset_n` | Core clock and reset |
-| `next` | `enc_next` |
-| `keylen` | Core `keylen` |
-| `round` | `enc_round_nr`, which feeds the selection of `muxed_round_nr` into the key memory `aes_key_mem` |
-| `round_key` | `round_key` from `aes_key_mem` |
-| `sboxw` | `enc_sboxw`, which feeds the selection of `muxed_sboxw` into the shared `aes_sbox` instance (also used by the key memory) |
-| `new_sboxw` | `new_sboxw`, the output of that shared S-box |
-| `block` | Core `block` |
-| `new_block` | `enc_new_block`, a source for the core result |
-| `ready` | `enc_ready` |
+- `clk`, `reset_n`, `keylen` and `block` come from the core's corresponding signals.
+- `next` is driven by the core's `enc_next` request.
+- `round` goes out as `enc_round_nr`, which is multiplexed into the round address of `aes_key_mem`. That module returns `round_key`.
+- `sboxw` goes out as `enc_sboxw`, which is multiplexed with the key memory's request into a shared `aes_sbox`. Its output drives `new_sboxw`.
+- `new_block` and `ready` return to the core as `enc_new_block` and `enc_ready`.
 
 ---
 

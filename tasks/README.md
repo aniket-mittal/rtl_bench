@@ -60,13 +60,15 @@ repair starter scores 0.
 | `repair` | design that disagrees with the spec | fix it to match `spec.md` | `verilog-eval` / other open-source designs mutated by `taskgen` (the spec describes the mutated behavior, the starter is the original), RTL-BenchLS GitHub issue fixes (`github-issues/`) |
 | `spec_to_rtl` | port skeleton | write the module from `spec.md` | `taskgen` specs, RTLLM and verilog-eval problem statements |
 | `infill` | design with one block replaced by `[MASKED]` | fill it in so the design does what it evidently should | RTL-BenchLS designs (`benchls-*/`) |
-| `implement` | one module of a large design reduced to its header (parameters, ports); the other design files read-only in `design/` | write the module body from `spec.md` | modules of CPUs, crypto cores and peripherals (`large/implement-*`): SERV, PicoRV32, Ibex, CV32E40P, mor1kx, FPnew, common_cells, secworks AES/SHA-256, verilog-i2c/uart |
+| `implement` | one module of a large design reduced to its header (parameters, ports); the other design files read-only in `design/` | write the module body from `spec.md` | modules of CPUs, crypto cores and peripherals (`large/implement-*`): SERV, PicoRV32, Ibex, CV32E40P, mor1kx, FPnew, secworks AES/SHA-256, verilog-i2c/uart |
 
 `grading.verification` is `formal` for almost every task. It is `sim_only` when Yosys cannot finish the formal check
 even on the reference against itself; those tasks are graded by the two testbenches alone.
 
-`difficulty` is set only for `generated/` tasks, from the solve rate of the validation model (Haiku): easy >= 0.75,
-medium >= 0.4, hard < 0.4. Everything else is `unknown`.
+`difficulty` for `generated/` tasks comes from the solve rate of the validation model (Haiku): easy >= 0.75,
+medium >= 0.4, hard < 0.4. For `large/implement-*` it is a single-attempt label from `solve.py`: easy = Haiku
+solved it, medium = Haiku failed and Sonnet solved it within half its turn budget, hard = otherwise (details in
+`provenance.solve_results`). Everything else is `unknown`.
 
 Provenance (source file, upstream license, generator, bug type, commits) is in each `task.json`. Do not hand-edit
 task folders; regenerate them with `taskgen/harness/` (see `taskgen/README.md`).

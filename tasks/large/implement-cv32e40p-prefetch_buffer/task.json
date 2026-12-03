@@ -2,7 +2,7 @@
   "task_id": "large/implement-cv32e40p-prefetch_buffer",
   "suite": "large-implement",
   "kind": "implement",
-  "difficulty": "unknown",
+  "difficulty": "easy",
   "top_module": "cv32e40p_prefetch_buffer",
   "interface": {
     "clock": "clk",
@@ -255,7 +255,28 @@
       "design/cv32e40p_sleep_unit.v": "rtl/cv32e40p_sleep_unit.sv",
       "cv32e40p_prefetch_buffer.v": "rtl/cv32e40p_prefetch_buffer.sv"
     },
-    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
-    "converter": "harness/convert_large_implement.py"
+    "spec_writer": "claude -p --model sonnet (headless, no tools), port-level spec written from the reference module (v3)",
+    "converter": "harness/convert_large_implement.py",
+    "spec_words": 1069,
+    "solve_results": {
+      "note": "single attempt per model (solve.py, max 120 turns); difficulty is a single-attempt label: easy = Haiku solved, medium = Haiku failed and Sonnet solved on the first spec within half its turn budget, hard = otherwise",
+      "sonnet": [
+        {
+          "reward": 1.0,
+          "turns": 24,
+          "agent_status": "success",
+          "formal": "sim_only",
+          "cost_usd": 0.6176384
+        }
+      ],
+      "sonnet_failure_triage": null,
+      "haiku": {
+        "reward": 1.0,
+        "turns": 21,
+        "agent_status": "success",
+        "formal": "sim_only",
+        "cost_usd": 0.051095289999999995
+      }
+    }
   }
 }

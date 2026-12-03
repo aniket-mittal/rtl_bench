@@ -1,8 +1,8 @@
 # Implement `mor1kx_wb_mux_cappuccino` in mor1kx
 
-This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_wb_mux_cappuccino`, removed. `mor1kx_wb_mux_cappuccino.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_wb_mux_cappuccino`, removed. `mor1kx_wb_mux_cappuccino.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_wb_mux_cappuccino` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_wb_mux_cappuccino` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/mor1kx_cpu_cappuccino.v` (module `mor1kx_cpu_cappuccino`).
 
@@ -10,93 +10,87 @@ Graded at parameter values: `OPTION_OPERAND_WIDTH = 32` (the defaults in the hea
 
 ## Purpose
 
-`mor1kx_wb_mux_cappuccino` is the write-back stage result multiplexer of the cappuccino mor1kx pipeline. It selects which execution-unit result becomes the value written to the register file. The ALU, load/store and SPR-read results are captured into a register at the clock edge. The multiplier result is passed through combinationally in the following cycle, because the multiplier delivers its result one cycle later (in write-back).
+`mor1kx_wb_mux_cappuccino` is the writeback result selector of the Cappuccino pipeline. It chooses which result is presented to the register file: the ALU result, the load result, the SPR read data (`mfspr`) or the multiplier result. Non-multiply results appear one clock after they are presented. A multiply result is passed through from `mul_result_i` during the cycle after the multiply was indicated.
 
 ## Parameters
 
-| Name | Meaning | Graded value |
-|---|---|---|
-| `OPTION_OPERAND_WIDTH` | Width of all data buses | 32 |
+| Name | Meaning |
+|---|---|
+| `OPTION_OPERAND_WIDTH` | Width of all data inputs and of `rf_result_o`. Default 32, and graded at 32. |
 
 ## Ports
 
-| Group | Ports | Meaning |
+**Clock and reset**
+- `clk`: clock. All sampling is on the rising edge.
+- `rst`: reset input. It has **no effect** on this module's behaviour.
+
+**Data inputs**
+- `alu_result_i`: ALU result (the default source).
+- `lsu_result_i`: load data from the load/store unit.
+- `mul_result_i`: multiplier result. It is consumed one cycle after its `op_mul_i` indication.
+- `spr_i`: data read by an `mfspr` instruction.
+
+**Operation qualifiers (active high, one bit each)**
+- `op_mul_i`: the operation is a multiply.
+- `op_lsu_load_i`: the operation is a load.
+- `op_mfspr_i`: the operation is a move-from-SPR.
+
+**Output**
+- `rf_result_o`: result to be written to the register file.
+
+## Behaviour and timing contract
+
+Define "the last edge" as the most recent rising edge of `clk`, and "sampled" as the value an input had at that edge.
+
+`rf_result_o` is determined as follows, in priority order:
+
+| Priority | Condition (sampled at the last edge) | `rf_result_o` during the following cycle |
 |---|---|---|
-| Clock and reset | `clk`, `rst` | Rising-edge clock. `rst` is present in the interface but has **no effect** on this module. |
-| Data inputs | `alu_result_i` | ALU result (default source) |
-| | `lsu_result_i` | Load data from the load/store unit |
-| | `mul_result_i` | Multiplier result, used combinationally (not registered here) |
-| | `spr_i` | Data read by a move-from-SPR instruction |
-| Operation selects | `op_mfspr_i` | Current instruction is a move-from-SPR |
-| | `op_lsu_load_i` | Current instruction is a load |
-| | `op_mul_i` | Current instruction is a multiply |
-| Output | `rf_result_o` | Result to be written to the register file |
+| 1 | `op_mul_i` = 1 | the **current** value of `mul_result_i` (combinational; it follows any change within the cycle) |
+| 2 | else `op_mfspr_i` = 1 | the **sampled** value of `spr_i` |
+| 3 | else `op_lsu_load_i` = 1 | the **sampled** value of `lsu_result_i` |
+| 4 | else | the **sampled** value of `alu_result_i` |
 
-## Behaviour
+Timing consequences:
+- **Non-multiply results** have a latency of one clock edge. The output holds the sampled data until the next rising edge, regardless of later input changes.
+- **Multiply results** use the qualifier from the previous edge but the data from the present cycle. The value `mul_result_i` had at the edge where `op_mul_i` was sampled is irrelevant to the following cycle's output.
+- **No combinational paths** exist from `alu_result_i`, `lsu_result_i`, `spr_i`, `op_mul_i`, `op_lsu_load_i`, `op_mfspr_i` or `rst` to `rf_result_o`. The only combinational input-to-output path is from `mul_result_i`, and only while the sampled `op_mul_i` is 1.
+- **No handshake, enable, stall, flush or kill** exists. Every rising edge samples the inputs afresh, and the output is re-determined after every edge.
+- **No "idle" value** exists. With all three qualifiers low, the output is the sampled ALU result. It is never forced to zero.
 
-### State
+### Reset
 
-There are two registers. Both update on **every** rising edge of `clk`. There is no enable, no stall condition and no reset (neither synchronous nor asynchronous).
+`rst` does not clear, hold or override anything. During reset, the table above applies unchanged, including multiply selection and normal sampling on every edge. There is no defined reset value for `rf_result_o`. Before the first rising edge its value is unspecified. After any edge it is fully determined by the table, whether or not `rst` is asserted.
 
-1. **Captured result** (`OPTION_OPERAND_WIDTH` bits). Its next value is chosen by strict priority:
+## Port encodings
 
-   | Priority | Condition | Next value |
-   |---|---|---|
-   | 1 | `op_mfspr_i` = 1 | `spr_i` |
-   | 2 | otherwise, `op_lsu_load_i` = 1 | `lsu_result_i` |
-   | 3 | otherwise | `alu_result_i` |
+There are no multi-bit opcodes or formats. All eight combinations of the three qualifiers are legal at the ports and are resolved by the priority above: `op_mul_i` > `op_mfspr_i` > `op_lsu_load_i` > ALU default.
 
-   `op_mul_i` does not affect this register. It still captures according to the table when `op_mul_i` is 1.
-
-2. **Delayed multiply flag** (1 bit). Its next value is `op_mul_i`, unconditionally.
-
-### Output
-
-`rf_result_o` is combinational:
-
-- If the delayed multiply flag is 1, `rf_result_o` equals the **current-cycle** `mul_result_i`.
-- Otherwise, `rf_result_o` equals the captured result register.
-
-All values are passed through at full width, with no extension or modification.
-
-## Timing
-
-- **Non-multiply operations:** the selects and data sampled at clock edge N appear on `rf_result_o` during the cycle after edge N. The latency is one cycle.
-- **Multiply:** `op_mul_i` sampled at edge N makes `rf_result_o` follow `mul_result_i` combinationally throughout the cycle after edge N. If `mul_result_i` changes within that cycle, the output changes with it. The value of `mul_result_i` before edge N is irrelevant.
-- The output holds nothing beyond one cycle. Each edge overwrites both registers.
-- There is no handshake.
+Data is passed through bit for bit at full width. No arithmetic, extension, truncation or rounding is performed.
 
 ## Corner cases
 
-- **Multiple selects asserted together** (illegal in the real pipeline, but it occurs in random testing):
-  - If `op_mul_i` was 1 at the last edge, the multiply path wins at the output, regardless of `op_mfspr_i` and `op_lsu_load_i` at that edge.
-  - Among the others, `op_mfspr_i` beats `op_lsu_load_i`.
-- **No select asserted:** the ALU result is captured.
-- **Reset:** asserting `rst` neither clears nor freezes anything. Both registers keep updating from the inputs during reset, and the output behaves exactly as when `rst` = 0. Do not add a reset branch, as it would cause mismatches.
-- **Power-up:** neither register has a defined initial value, and no initial values should be added. Both become defined after the first clock edge.
-- Only `op_mul_i` is delayed for output selection. The current-cycle values of `op_mul_i`, `op_lsu_load_i` and `op_mfspr_i` never affect `rf_result_o` combinationally.
-
-## Submodules
-
-None. The module is self-contained. It includes `mor1kx-defines.v` through the header but needs no definitions from it.
-
-Any formal-verification-only assertions are not required.
+- **`op_mul_i` together with `op_mfspr_i` and/or `op_lsu_load_i`:** the multiply wins, and the next cycle shows the live `mul_result_i`.
+- **`op_mfspr_i` together with `op_lsu_load_i`:** `spr_i` wins.
+- **Back-to-back multiplies:** in each following cycle, the output tracks `mul_result_i` as it is in that cycle.
+- **Multiply followed by non-multiply:** during the cycle in which the non-multiply qualifiers are first presented, the output still shows the live `mul_result_i`. After the next edge it shows the newly sampled non-multiply source.
+- **Non-multiply followed by multiply:** while `op_mul_i` is first high, before the edge, the output still shows the earlier sampled result.
+- **Reset asserted at the same edge as any qualifier:** the qualifier and data are honoured normally.
 
 ## Where it is used
 
-It is instantiated once in `design/mor1kx_cpu_cappuccino.v` (module `mor1kx_cpu_cappuccino`), with `OPTION_OPERAND_WIDTH` passed through from the CPU.
+It is instantiated in `design/mor1kx_cpu_cappuccino.v`, module `mor1kx_cpu_cappuccino`, with the parent's `OPTION_OPERAND_WIDTH`. `clk` and `rst` are the CPU clock and reset.
 
-| Port | Driven by / connected to |
+| Module port | Connected parent signal |
 |---|---|
-| `clk`, `rst` | CPU clock and reset |
-| `alu_result_i` | `ctrl_alu_result_o` (ALU result registered into the control stage) |
-| `lsu_result_i` | `lsu_result_o` (load/store unit) |
-| `mul_result_i` | `mul_result_o` (execute-stage ALU/multiplier output) |
-| `spr_i` | `mfspr_dat_o` (control unit SPR read data) |
+| `alu_result_i` | `ctrl_alu_result_o` |
+| `lsu_result_i` | `lsu_result_o` |
+| `mul_result_i` | `mul_result_o` |
+| `spr_i` | `mfspr_dat_o` |
 | `op_mul_i` | `ctrl_op_mul_o` |
 | `op_lsu_load_i` | `ctrl_op_lsu_load_o` |
 | `op_mfspr_i` | `ctrl_op_mfspr_o` |
-| `rf_result_o` | `rf_result_o`, which feeds the `result_i` input of `mor1kx_rf_cappuccino` (register-file write data) |
+| `rf_result_o` | `rf_result_o`, which feeds `result_i` of `mor1kx_rf_cappuccino` |
 
 ---
 

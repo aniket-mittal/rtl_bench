@@ -1,8 +1,8 @@
 # Implement `cv32e40p_hwloop_regs` in cv32e40p
 
-This folder holds a large design, openhwgroup/cv32e40p (https://github.com/openhwgroup/cv32e40p), with the body of one module, `cv32e40p_hwloop_regs`, removed. `cv32e40p_hwloop_regs.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openhwgroup/cv32e40p (https://github.com/openhwgroup/cv32e40p), with the body of one module, `cv32e40p_hwloop_regs`, removed. `cv32e40p_hwloop_regs.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `cv32e40p_hwloop_regs` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `cv32e40p_hwloop_regs` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/cv32e40p_id_stage.v` (module `cv32e40p_id_stage`).
 
@@ -10,103 +10,86 @@ Graded at parameter values: `N_REGS = 2`, `N_REG_BITS = 1` (the defaults in the 
 
 The original is SystemVerilog; every file here was converted to Verilog-2005 with sv2v, so packages, enums and structs appear as plain parameters and bit vectors.
 
-## `cv32e40p_hwloop_regs` specification
+## Purpose
 
-### Purpose
+`cv32e40p_hwloop_regs` holds the architectural settings of the RISC-V core's hardware loops. For each of `N_REGS` loops it keeps a start address, an end address and an iteration count, and presents all of them continuously on its outputs. Each value can be written through a shared write interface, and each count can also be decremented by one.
 
-This is the register bank for the hardware loops of the CV32E40P core. For each of `N_REGS` loop register sets it holds a 32-bit start address, a 32-bit end address and a 32-bit iteration counter. The registers are written from the decode stage, one set selected at a time. Counters can also be decremented on request from the hardware loop controller. All stored values are continuously visible on the outputs.
+## Parameters
 
-### Parameters
+| Parameter | Meaning |
+|---|---|
+| `N_REGS` | Number of hardware loops. Graded at 2. |
+| `N_REG_BITS` | Width of the loop index `hwlp_regid_i`, default `$clog2(N_REGS)`. Graded at 1. |
 
-| Name | Meaning | Graded value |
-|---|---|---|
-| `N_REGS` | Number of hardware loop register sets | 2 |
-| `N_REG_BITS` | Width of the set-select index; defaults to ceil(log2(`N_REGS`)) | 1 |
-
-### Ports
+## Ports
 
 **Clock and reset**
-- `clk`: clock; state updates on the rising edge.
+- `clk`: clock; state changes on the rising edge.
 - `rst_n`: asynchronous, active-low reset.
 
 **Write interface**
-- `hwlp_start_data_i`: write data for a start address.
-- `hwlp_end_data_i`: write data for an end address.
-- `hwlp_cnt_data_i`: write data for a counter.
-- `hwlp_we_i`: independent write enables. Bit 0 writes the start address, bit 1 the end address and bit 2 the counter. Any combination, including all three, is legal.
-- `hwlp_regid_i`: index of the register set targeted by all three write enables.
+- `hwlp_start_data_i`: start address to write.
+- `hwlp_end_data_i`: end address to write.
+- `hwlp_cnt_data_i`: iteration count to write.
+- `hwlp_we_i`: three independent write enables.
+- `hwlp_regid_i`: index of the loop targeted by any enabled write.
 
-**Decrement control**
-- `valid_i`: qualifies decrement requests only.
-- `hwlp_dec_cnt_i`: one decrement request bit per register set; bit k refers to set k.
+**Decrement interface**
+- `hwlp_dec_cnt_i`: one decrement request per loop; bit k refers to loop k.
+- `valid_i`: qualifies all decrement requests. It has no effect on writes.
 
 **Outputs**
-- `hwlp_start_addr_o`: all start address registers, flattened. Set k occupies bits [32k+31 : 32k].
-- `hwlp_end_addr_o`: all end address registers, same packing.
-- `hwlp_counter_o`: all counter registers, same packing.
+- `hwlp_start_addr_o`, `hwlp_end_addr_o`, `hwlp_counter_o`: packed vectors of `N_REGS` 32-bit words. Loop k occupies bits [32k+31 : 32k], so loop 0 is in bits [31:0] and loop 1 in bits [63:32].
 
-### Behaviour
+## Behaviour and timing contract
 
-There are three arrays of `N_REGS` 32-bit registers: start, end and counter. Each output is driven directly from its array. All outputs are therefore registered, and there is no combinational path or write-through bypass from any data or control input to any output.
+- All three outputs change only on a rising edge of `clk` or through reset. No input other than `rst_n` has a combinational path to any output.
+- An event sampled at a rising edge is visible on the outputs immediately after that edge (one-cycle latency). During the cycle in which a request is presented, the outputs still show the old values. There is no write-through or bypass.
+- While `rst_n` is 0, all bits of all three outputs are 0. This takes effect asynchronously, as soon as `rst_n` falls, without waiting for a clock edge. Writes and decrements are ignored during reset.
+- There are no handshakes, stalls or flushes. A new write and/or decrement is accepted on every rising edge, back to back.
+- A value with no applicable write or decrement is held indefinitely, whatever the data inputs and `hwlp_regid_i` do.
 
-All registers reset to 0. Reset is asynchronous: while `rst_n` is 0, all outputs are 0, taking effect on the falling edge of `rst_n` without waiting for a clock. Reset overrides all writes and decrements.
+## Port encodings and functions
 
-The following rules apply at each rising edge of `clk` with `rst_n` = 1.
-
-**Start address, set k**
-- If `hwlp_we_i[0]` = 1 and `hwlp_regid_i` = k, it loads `hwlp_start_data_i` with bits [1:0] forced to 0 (bits [31:2] are kept).
-- Otherwise it holds.
-- `valid_i` and `hwlp_dec_cnt_i` have no effect.
-
-**End address, set k**
-- If `hwlp_we_i[1]` = 1 and `hwlp_regid_i` = k, it loads `hwlp_end_data_i` with bits [1:0] forced to 0.
-- Otherwise it holds.
-- `valid_i` and `hwlp_dec_cnt_i` have no effect.
-
-**Counter, set k**, in priority order:
-
-| Priority | Condition | Next value |
-|---|---|---|
-| 1 | `hwlp_we_i[2]` = 1 and `hwlp_regid_i` = k | `hwlp_cnt_data_i`, all 32 bits unmodified |
-| 2 | `hwlp_dec_cnt_i[k]` = 1 and `valid_i` = 1 | current counter k minus 1, modulo 2^32 |
-| 3 | otherwise | hold |
-
-Each counter evaluates these conditions independently.
-
-### Timing
-
-- A write or decrement sampled at a rising edge appears on the outputs immediately after that edge (one-cycle latency).
-- There is no handshake and no back-pressure. Writes take effect on every edge where their enable is set, whatever the value of `valid_i`.
-- A decrement request held with `valid_i` = 1 over several edges decrements once per edge.
-
-### Corner cases
-
-- **Write and decrement on the same counter:** the write wins. The loaded value is `hwlp_cnt_data_i`, not that value minus 1.
-- **Write to one set, decrement of another:** both happen on the same edge.
-- **Several decrement bits set:** every selected counter decrements. The original design assumes at most one is set when `valid_i` is high, but this is only a simulation assertion and the hardware does not enforce it.
-- **Decrement at zero:** the counter wraps to `0xFFFFFFFF`. There is no saturation or zero check.
-- **Counter data:** it is not word-aligned or masked. Only start and end addresses have their low two bits cleared.
-- **Set selection:** with the graded values, `hwlp_regid_i` is one bit, so both of its values address an existing set.
-
-### Submodules
-
-None. The module instantiates no other design modules.
-
-### Where it is used
-
-It is instantiated as `hwloop_regs_i` in `design/cv32e40p_id_stage.v` (module `cv32e40p_id_stage`), inside a generate branch for the configuration with hardware loops. `N_REGS` is set to `N_HWLP`, and `N_REG_BITS` is left at its default. In the other generate branch, the corresponding signals are tied to zero.
-
-| Port | Driven by / connected to |
+| `hwlp_we_i` bit | Effect at a rising edge when 1 (loop selected by `hwlp_regid_i`) |
 |---|---|
-| `clk`, `rst_n` | stage clock and reset |
-| `hwlp_start_data_i` | `hwlp_start`, selected by `hwlp_start_mux_sel`: 0 gives `hwlp_end`, 1 gives `pc_id_i + 4`, 2 or 3 gives the forwarded operand A (`operand_a_fw_id`) |
-| `hwlp_end_data_i` | `hwlp_end`, selected by `hwlp_target_mux_sel`: 0 gives `pc_id_i` plus `imm_iz_type` shifted left by 2, 1 gives `pc_id_i` plus `imm_z_type` shifted left by 2, 2 or 3 gives `operand_a_fw_id` |
-| `hwlp_cnt_data_i` | `hwlp_cnt`, selected by `hwlp_cnt_mux_sel`: 0 gives `imm_iz_type`, 1 gives `operand_a_fw_id` |
-| `hwlp_we_i` | `hwlp_we_masked`: the decoder's `hwlp_we`, cleared when `hwlp_mask` is set and gated by `id_ready_o` |
-| `hwlp_regid_i` | `instr[7]` |
-| `valid_i` | `hwlp_valid` = `instr_valid_i` AND `clear_instr_valid_o` |
-| `hwlp_dec_cnt_i` | `hwlp_dec_cnt` |
-| `hwlp_start_addr_o`, `hwlp_end_addr_o`, `hwlp_counter_o` | `hwlp_start_o`, `hwlp_end_o`, `hwlp_cnt_o` |
+| 0 | That loop's word in `hwlp_start_addr_o` takes `hwlp_start_data_i` with bits [1:0] forced to 00. |
+| 1 | That loop's word in `hwlp_end_addr_o` takes `hwlp_end_data_i` with bits [1:0] forced to 00. |
+| 2 | That loop's word in `hwlp_counter_o` takes all 32 bits of `hwlp_cnt_data_i`, unmodified. |
+
+All eight values of `hwlp_we_i` are legal. The bits act independently and may be asserted together, all targeting the same loop index. The unselected loop's start and end addresses never change on a write.
+
+**Decrement.** At a rising edge, loop k's count becomes its previous value minus 1 (modulo 2^32) if all of the following hold:
+- `valid_i` = 1;
+- `hwlp_dec_cnt_i[k]` = 1;
+- loop k's count is not being written on that edge, meaning it is not the case that `hwlp_we_i[2]` = 1 and `hwlp_regid_i` = k.
+
+Decrement never affects start or end addresses.
+
+## Corner cases
+
+- **Write and decrement of the same count:** the write wins. The result is exactly `hwlp_cnt_data_i`, not that value minus 1.
+- **Write to one loop, decrement of the other:** both happen on the same edge.
+- **Multiple decrement bits:** each requested loop decrements independently. Although normal core operation requests at most one at a time, simultaneous requests must all be honoured.
+- **Underflow:** decrementing a count of 0 gives 0xFFFFFFFF. There is no saturation or stop at zero.
+- **Held request:** a decrement request held for n qualifying edges subtracts n.
+- **Start and end writes with a decrement:** writes enabled by `hwlp_we_i[0]` or `hwlp_we_i[1]` do not block a count decrement, even for the same loop.
+- **Address relationships:** no check is made between start, end and count.
+
+## Where it is used
+
+It is instantiated in `design/cv32e40p_id_stage.v` (module `cv32e40p_id_stage`) with `N_REGS` = `N_HWLP`, inside the conditional branch that includes hardware-loop support. The other branch ties the corresponding signals to zero.
+
+| Port | Driver or destination in the ID stage |
+|---|---|
+| `hwlp_start_data_i` | Selected among the computed end value, `pc_id_i` + 4, and the forwarded operand A. |
+| `hwlp_end_data_i` | Selected among `pc_id_i` plus a shifted immediate (two immediate types) and the forwarded operand A. |
+| `hwlp_cnt_data_i` | An immediate or the forwarded operand A. |
+| `hwlp_we_i` | Decoder write enables, cleared when the hardware-loop mask is active or `id_ready_o` is 0. |
+| `hwlp_regid_i` | Instruction bit 7. |
+| `valid_i` | `instr_valid_i` AND `clear_instr_valid_o`. |
+| `hwlp_dec_cnt_i` | The ID stage's `hwlp_dec_cnt` signal. |
+| Outputs | Drive the ID stage's `hwlp_start_o`, `hwlp_end_o` and `hwlp_cnt_o`. |
 
 ---
 

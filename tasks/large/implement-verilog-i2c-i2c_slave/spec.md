@@ -1,8 +1,8 @@
 # Implement `i2c_slave` in verilog_i2c
 
-This folder holds a large design, alexforencich/verilog-i2c (https://github.com/alexforencich/verilog-i2c), with the body of one module, `i2c_slave`, removed. `i2c_slave.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, alexforencich/verilog-i2c (https://github.com/alexforencich/verilog-i2c), with the body of one module, `i2c_slave`, removed. `i2c_slave.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `i2c_slave` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `i2c_slave` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/i2c_slave_axil_master.v` (module `i2c_slave_axil_master`).
 
@@ -10,213 +10,143 @@ Graded at parameter values: `FILTER_LEN = 4` (the defaults in the header). The m
 
 ## Purpose
 
-`i2c_slave` is an I2C target (slave) that bridges an I2C bus to byte-wide AXI-Stream interfaces:
-
-- It glitch-filters SCL and SDA and detects START, STOP and SCL edges.
-- It matches a 7-bit address under a mask.
-- Bytes written by the bus master leave on the `m_axis_data_*` stream. Each byte is delayed by one byte time so that the final byte can be marked with `tlast`.
-- Bytes read by the bus master are taken from the `s_axis_data_*` stream. SCL is held low (clock stretching) while data is unavailable, or while the output stream is blocked during writes.
-
-All behaviour is synchronous to the rising edge of `clk`. Reset `rst` is synchronous and active high.
+`i2c_slave` is an I2C target (slave) that bridges the bus to byte streams. Bytes written by the I2C controller leave on `m_axis`. Bytes the controller reads are taken from `s_axis`. The module stretches SCL when the stream side is not ready. It drives open-drain style line controls.
 
 ## Parameters
 
-| Name | Meaning | Graded value |
-|---|---|---|
-| `FILTER_LEN` | Length, in `clk` samples, of the SCL and SDA glitch filters | 4 |
+`FILTER_LEN` (default 4, graded at 4) is the number of consecutive identical samples needed to change the accepted level of `scl_i` or `sda_i`.
 
 ## Ports
 
-| Group | Port | Meaning |
+| Group | Ports | Meaning |
 |---|---|---|
-| Clock/reset | `clk`, `rst` | Clock; synchronous reset |
-| Host control | `release_bus` | Abort the current transaction and return to idle |
-| Read data (stream sink) | `s_axis_data_tdata/tvalid/tready` | Bytes to send to the I2C master |
-| | `s_axis_data_tlast` | Ignored |
-| Write data (stream source) | `m_axis_data_tdata/tvalid/tready/tlast` | Bytes received from the I2C master |
-| I2C | `scl_i`, `sda_i` | Bus line inputs |
-| | `scl_o`, `sda_o` | Open-drain drive: 0 pulls low, 1 releases |
-| | `scl_t`, `sda_t` | Tristate controls, always identical to `scl_o` and `sda_o` respectively |
-| Status | `busy` | State machine was not idle |
-| | `bus_address` | Last matched address |
-| | `bus_addressed` | This device is currently addressed |
-| | `bus_active` | Between a detected START and STOP |
-| Config | `enable` | Permits an address match |
-| | `device_address`, `device_address_mask` | Own address; mask bits that are 1 are compared |
+| Clocking | `clk`, `rst` | Rising-edge clock; synchronous, active-high reset |
+| Control | `release_bus` | Abort the current transaction |
+| Transmit stream | `s_axis_data_tdata/tvalid/tready/tlast` | Bytes returned to I2C reads. `tlast` is ignored |
+| Receive stream | `m_axis_data_tdata/tvalid/tready/tlast` | Bytes received from I2C writes. `tlast` marks the final byte |
+| I2C | `scl_i`, `sda_i`; `scl_o`, `scl_t`, `sda_o`, `sda_t` | Line inputs; line drives (0 = pull low, 1 = release). `scl_t` always equals `scl_o`, and `sda_t` equals `sda_o` |
+| Status | `busy`, `bus_address`, `bus_addressed`, `bus_active` | See below |
+| Configuration | `enable`, `device_address`, `device_address_mask` | Address matching |
 
-## Behaviour
+## Behaviour and timing contract
 
-All outputs come directly from registers. There is no combinational path from any input to any output.
+All outputs change only after a clock edge. There are no combinational input-to-output paths.
 
-### Input filtering and event detection (never affected by `rst`)
+### Line qualification and events
 
-Each line (SCL and SDA separately) has:
+Each line has an accepted level, initially high. After edge k it becomes v if the raw input sampled at edges k−4 … k−1 (four samples, not including edge k's own sample) was v every time. Otherwise it is unchanged. Samples before the first edge count as high. Reset does not affect this, and qualification continues during reset.
 
-- A `FILTER_LEN`-bit shift register (`scl_i_filter`, `sda_i_filter`). Every cycle it shifts left by one and takes the raw input into bit 0. Power-up value is all ones.
-- A filtered bit (`scl_i_reg`, `sda_i_reg`), power-up 1. At each edge it becomes 1 if the filter's current (pre-shift) value is all ones, and 0 if it is all zeros. Otherwise it holds.
-- A delayed copy (`last_scl_i_reg`, `last_sda_i_reg`), power-up 1, which takes the filtered bit's previous value every cycle.
+An event is **acted on at edge E** by comparing the accepted levels just before E with those one cycle earlier:
 
-Combinational events, derived from these registers:
+- **SCL rise / SCL fall:** the accepted SCL changed 0→1 / 1→0.
+- **START:** accepted SDA changed 1→0 while accepted SCL (the newer value) is 1.
+- **STOP:** accepted SDA changed 0→1 while the newer accepted SCL is 1.
 
-- SCL rise: filtered SCL is 1 and its delayed copy is 0. SCL fall: the reverse.
-- START: filtered SDA falls (now 0, delayed copy 1) while filtered SCL is currently 1.
-- STOP: filtered SDA rises (now 1, delayed copy 0) while filtered SCL is currently 1.
+So a clean input change first sampled at edge m takes effect on outputs at edge m+5. Any SDA value "sampled" below is the accepted SDA level just before the acting edge. The module never looks at its own `scl_o`/`sda_o` as bus levels.
 
-Wherever "sampled SDA" appears below, it means the filtered SDA bit.
+### Priority at each edge
 
-### Registers
+1. START.
+2. Otherwise, STOP or `release_bus`=1 (level sensitive).
+3. Otherwise, normal transaction progress.
 
-| Register (suggested name) | Power-up | `rst` value | Drives |
-|---|---|---|---|
-| `state_reg` | IDLE | IDLE | (internal) |
-| `addr_reg` [6:0] | 0 | not reset | `bus_address` |
-| `data_reg` [7:0] (shift register) | 0 | not reset | |
-| `data_valid_reg` | 0 | not reset | |
-| `data_out_reg_valid_reg` | 0 | not reset | |
-| `mode_read_reg` | 0 | not reset | |
-| `bit_count_reg` [3:0] | 0 | not reset | |
-| `s_axis_data_tready_reg` | 0 | 0 | `s_axis_data_tready` |
-| `m_axis_data_tdata_reg` [7:0] | 0 | not reset | `m_axis_data_tdata` |
-| `m_axis_data_tvalid_reg` | 0 | 0 | `m_axis_data_tvalid` |
-| `m_axis_data_tlast_reg` | 0 | not reset | `m_axis_data_tlast` |
-| `scl_o_reg` | 1 | 1 | `scl_o`, `scl_t` |
-| `sda_o_reg` | 1 | 1 | `sda_o`, `sda_t` |
-| `busy_reg` | 0 | 0 | `busy` |
-| `bus_active_reg` | 0 | 0 | `bus_active` |
-| `bus_addressed_reg` | 0 | 0 | `bus_addressed` |
+Cases 1 and 2 are **aborts**. An abort suppresses all normal progress at that edge, including any SCL event or stream capture.
 
-**Reset semantics.** `rst` only overrides the registers that have a reset value above. Registers marked "not reset" keep following the normal update rules during reset cycles, evaluated from the current (pre-edge) state and inputs. For example, `release_bus`, START or STOP during reset still sets `m_axis_data_tlast`, and a pending state action can still load `addr_reg`, `data_reg` or `m_axis_data_tdata`. The filter and edge-detect registers also run normally during reset.
+### Abort effects
 
-### `busy` and `bus_active`
+- `bus_addressed` becomes 0 and `s_axis_data_tready` becomes 0.
+- `m_axis_data_tlast` becomes 1.
+- `m_axis_data_tvalid` becomes 1 if a received byte is **awaiting offer** (defined below), otherwise 0. This overrides the stream handshake: an unaccepted valid beat is **dropped** if nothing is awaiting offer. Afterwards nothing is awaiting offer, so a second consecutive abort edge clears `tvalid`.
+- `scl_o` and `sda_o` **keep their current values**. An abort does not release the lines.
+- START begins a new address phase, even mid-transaction. STOP or `release_bus` ends the transaction. While not in a transaction, SCL activity is ignored and all line drives hold.
 
-- `busy` next value is 1 if the **current** state is not IDLE, so it lags the state by one cycle.
-- `bus_active`: set on START, else cleared on STOP, else held. `release_bus` has no effect on it.
+### Address phase
 
-### Per-cycle defaults (before the rules below)
+After START, the next seven SCL rises sample the address, MSB first. The eighth samples R/W (1 = read, 0 = write). At that eighth edge the module matches if `enable`=1 and (address & `device_address_mask`) == (`device_address` & `device_address_mask`), using the configuration values present at that edge.
 
-- `s_axis_data_tready` next = 0.
-- `m_axis_data_tvalid` next = current `m_axis_data_tvalid` AND NOT `m_axis_data_tready`.
-- Every other register holds. This includes `scl_o`, `sda_o` and `bus_addressed`.
+- On a match, `bus_address` takes the 7 received bits (unmasked) and `bus_addressed` becomes 1.
+- On a mismatch, the transaction ends, with no ACK.
 
-### Priority 1: START
+### ACK drive
 
-This applies in any state, even if `release_bus` is also high.
+After a matching address, and after each received write byte, the next SCL fall sets `sda_o`=0. For a read address, `s_axis_data_tready` also becomes 1 at that edge.
 
-- Next state is ADDRESS.
-- `data_valid` = 0, `data_out_reg_valid` = 0, `bit_count` = 7, `bus_addressed` = 0.
-- `m_axis_data_tlast` = 1.
-- `m_axis_data_tvalid` = old `data_out_reg_valid`. This **replaces** the default.
+### "Slot opening"
 
-### Priority 2: `release_bus` or STOP
+Below, a slot opens at an edge that has an SCL fall **or** at which `scl_o` is already 0 before the edge. This applies from the cycle after the preceding step. It matters while stretching, and also if `scl_o` was left low by an earlier abort: the slot then opens immediately.
 
-- Next state is IDLE.
-- Same actions as START, except that `bit_count` is not changed.
+### Write transaction
 
-In both priority cases, `scl_o` and `sda_o` are **not** changed.
+For each byte, including the first, after the ACK drive:
 
-### Priority 3: state machine
+1. At a slot opening, `sda_o` becomes 1.
+   - If `m_axis_data_tvalid`=1 and `m_axis_data_tready`=0 at that edge, `scl_o` becomes 0, and this repeats every cycle.
+   - Otherwise `scl_o` becomes 1. If a previous byte of this write has been received, `m_axis_data_tdata` takes it, `m_axis_data_tlast` becomes 0, and that byte is now awaiting offer. For the first byte, `tdata` and `tlast` are unchanged.
+2. On later edges (not the opening edge itself), eight SCL rises sample the data, MSB first. SCL rises during stretching are not counted.
+3. At the eighth rise, an awaiting byte is offered: `m_axis_data_tvalid` becomes 1 (with `tlast`=0), and it is no longer awaiting. The ACK drive then follows.
 
-**IDLE:** clear `data_valid`, `data_out_reg_valid` and `bus_addressed`. Remain in IDLE. `scl_o` and `sda_o` hold.
+Thus byte N reaches `tdata` when its ACK clock ends. It is offered with `tlast`=0 when byte N+1 completes, or with `tlast`=1 at an abort. A just-received byte not yet placed on `tdata` is lost on abort.
 
-**ADDRESS:** act only on an SCL rise; otherwise stay.
+### Receive stream handshake
 
-- If `bit_count` > 0: `data_reg` becomes {`data_reg`[6:0], sampled SDA}, `bit_count` decrements, stay.
-- If `bit_count` = 0 (the R/W bit), check for a match: `enable` AND (`device_address` & `device_address_mask`) == (`data_reg`[6:0] & `device_address_mask`).
-  - Match: `addr_reg` = `data_reg`[6:0], `mode_read` = sampled SDA (1 = read), `bus_addressed` = 1, go to ACK.
-  - No match: go to IDLE.
-  - `data_reg` is not shifted in either case.
+`m_axis_data_tvalid` clears at an edge with `tvalid` and `tready` both 1, subject to the abort and offer rules above. `tdata` and `tlast` otherwise hold.
 
-**ACK:** act only on an SCL fall; otherwise stay.
+### Read transaction
 
-- `sda_o` = 0 and `bit_count` = 7.
-- If `mode_read` = 1: `s_axis_data_tready` = 1, `data_valid` = 0, go to READ_1.
-- Otherwise go to WRITE_1.
+- `s_axis_data_tready` stays 1 from the request until an edge with `s_axis_data_tvalid`=1. That edge captures `s_axis_data_tdata`, and `tready` becomes 0. `tready` is 0 at all other times.
+- At each slot opening:
+  - If no byte had been captured **before** this edge, `scl_o` becomes 0 and `sda_o` holds. A capture on this same edge does not count.
+  - Otherwise `scl_o` becomes 1 and `sda_o` takes the next bit, MSB first. So after a stretch, bit 7 appears one edge after the capture.
+- After bit 0 has been presented, the next SCL fall (a real fall only) sets `sda_o`=1.
+- The following SCL rise samples the controller's acknowledge:
+  - 0 (ACK): `tready` becomes 1 and the next byte proceeds as above.
+  - 1 (NACK): the transaction ends. `bus_addressed` stays 1 for that edge and clears at the next edge.
 
-**WRITE_1:** act when there is an SCL fall **or** `scl_o` is currently 0; otherwise stay. When acting:
+### Status
 
-- `sda_o` = 1.
-- If `m_axis_data_tvalid` = 1 and `m_axis_data_tready` = 0: `scl_o` = 0, stay (stretch).
-- Otherwise:
-  - `scl_o` = 1.
-  - If `data_valid` = 1: `m_axis_data_tdata` = `data_reg` and `m_axis_data_tlast` = 0.
-  - `data_out_reg_valid` = old `data_valid`.
-  - `data_valid` = 0.
-  - Go to WRITE_2.
+- `busy` is a one-cycle-delayed indication of "in a transaction" (from the START edge until STOP, release, mismatch, NACK or reset). It rises one edge after START takes effect and falls one edge after the ending edge. This includes unmatched address phases and happens regardless of `enable`.
+- `bus_active` becomes 1 at START and 0 at STOP. It ignores `release_bus` and `enable`.
 
-**WRITE_2:** act only on an SCL rise; otherwise stay.
+### Reset
 
-- `data_reg` becomes {`data_reg`[6:0], sampled SDA}.
-- If `bit_count` > 0: decrement, stay.
-- Otherwise:
-  - `m_axis_data_tvalid` = old `data_out_reg_valid`. This replaces the default.
-  - `data_out_reg_valid` = 0.
-  - `data_valid` = 1.
-  - Go to ACK.
+At an edge with `rst`=1:
 
-**READ_1:** two rules are evaluated every cycle, the stream rule first and then the shift rule.
+- `scl_o`, `scl_t`, `sda_o` and `sda_t` become 1.
+- `s_axis_data_tready`, `m_axis_data_tvalid`, `busy`, `bus_addressed` and `bus_active` become 0.
+- The transaction ends.
 
-1. Stream rule:
-   - If the current `s_axis_data_tready` and `s_axis_data_tvalid` are both 1: `s_axis_data_tready` next = 0, `data_reg` = `s_axis_data_tdata`, `data_valid` = 1.
-   - Otherwise: `s_axis_data_tready` next = NOT current `data_valid`.
-2. Shift rule, which acts when there is an SCL fall **or** `scl_o` is currently 0; otherwise stay. It uses the **current** `data_valid`:
-   - If `data_valid` = 0: `scl_o` = 0, stay. Any load from rule 1 still happens.
-   - If `data_valid` = 1: `scl_o` = 1, `sda_o` = `data_reg`[7], and `data_reg` = {`data_reg`[6:0], 0}. This shift takes precedence over a simultaneous load into `data_reg`. Then, if `bit_count` > 0, decrement and stay; otherwise go to READ_2. `data_valid` is not cleared by shifting.
+`m_axis_data_tdata`, `m_axis_data_tlast` and `bus_address` (all initially 0) are **not reset**. On a reset edge they still update by the rules above, based on the situation before the edge. For example, an abort sets `tlast`=1, a matching eighth address rise loads `bus_address`, and a write slot opening may load `tdata` and clear `tlast`.
 
-**READ_2:** on an SCL fall, `sda_o` = 1 and go to READ_3; otherwise stay.
+Likewise, if a reset edge is not an abort and leaves a byte awaiting offer (previously awaiting and not offered at that edge, or placed on `tdata` at that edge), it survives exactly one more edge. If that next edge has `rst`=0 and is an abort, `tvalid` becomes 1. Otherwise the byte is discarded.
 
-**READ_3:** act only on an SCL rise; otherwise stay.
+## Port encodings
 
-- If sampled SDA = 1 (NACK): go to IDLE.
-- If sampled SDA = 0 (ACK): `bit_count` = 7, `s_axis_data_tready` = 1, `data_valid` = 0, go to READ_1.
-
-Any unused state encoding takes only the per-cycle defaults and goes to IDLE (priorities 1 and 2 still apply).
-
-## Timing
-
-- **Input latency (`FILTER_LEN` = 4):** suppose a new raw level is first sampled at edge N and stays stable.
-  - The filter is uniform after edge N+3.
-  - The filtered bit changes at edge N+4.
-  - The edge, START or STOP event is true during the following cycle only.
-  - State and outputs react at edge N+5. `bus_active` also changes there.
-  - Pulses shorter than `FILTER_LEN` samples never change the filtered bit.
-- **Read handshake:** `s_axis_data_tready` first goes high the cycle after the ACK-state SCL fall, or after the master's ACK is sampled in READ_3. It stays high until a transfer, then drops the next cycle.
-- **Read stretching:** if the SCL fall arrives with no data, `scl_o` drops the next cycle. After a transfer at edge T, edge T+1 releases `scl_o` and drives the MSB simultaneously.
-- **Read bits:** each SCL fall drives one bit, MSB first. The eighth bit moves the machine to READ_2. The next fall releases SDA, and the following rise samples ACK/NACK.
-- **Write output:** byte k is copied to `m_axis_data_tdata` in WRITE_1 after its ACK begins. `tvalid` rises for it with `tlast` = 0 when the eighth bit of byte k+1 is sampled. The final byte is presented with `tlast` = 1 the cycle after STOP, repeated START or `release_bus`.
-- **ACK release:** in writes, `sda_o` is driven low at the SCL fall entering ACK's exit, and released at the next WRITE_1 action (the next SCL fall).
-- **NACK:** `bus_addressed` stays high for the first cycle in IDLE and clears at the following edge. `busy` falls at that same edge.
+| Item | Encoding |
+|---|---|
+| Address byte | bits 7:1 = 7-bit address, bit 0 = R/W (1 read, 0 write) |
+| Acknowledge | 0 = ACK, 1 = NACK |
+| Mask | 1 = compare that bit; 7'h7f = exact match; 0 = match any address |
 
 ## Corner cases
 
-- `m_axis_data_tvalid` holds until a cycle with `m_axis_data_tready` = 1. However, START, STOP, `release_bus` and the last-bit action in WRITE_2 overwrite it with `data_out_reg_valid`. A pending, unaccepted beat is therefore dropped if that flag is 0.
-- START, STOP and `release_bus` set `m_axis_data_tlast` = 1 even when no beat is emitted. `tlast` can change while a beat is pending.
-- Holding `release_bus` high keeps the machine in IDLE, unless a START occurs in that cycle. Its first cycle may emit the pending byte. Because that cycle clears `data_out_reg_valid`, the next such cycle forces `tvalid` to 0.
-- Since START, STOP and `release_bus` do not release the lines, `scl_o` or `sda_o` can stay low in IDLE, ADDRESS or ACK until a later state action or reset. If WRITE_1 or READ_1 is entered with `scl_o` = 0, it acts immediately without waiting for an SCL fall.
-- If a START, STOP or `release_bus` cycle coincides with a valid/ready transfer on the `s_axis` side, the byte is not captured.
-- `enable` and the address inputs matter only at the R/W-bit SCL rise. Dropping `enable` later does not end a transaction.
-- A mask of 0 matches every address. `bus_address` reports the received address, not `device_address`, and holds until the next match, including through reset.
-
-## Submodules
-
-None. The module is self-contained.
+- An SCL rise coinciding with START (SDA falling) is treated only as START.
+- SDA changing in the same accepted cycle as SCL falls is neither START nor STOP.
+- Holding `release_bus` prevents any progress except that START still wins on its edge. A following release edge cancels that new transaction.
+- A line held low by an abort stays low until a later transaction step rewrites it, or until reset.
+- Changes to `enable` or the address inputs after the match have no effect on the current transaction.
 
 ## Where it is used
 
-`design/i2c_slave_axil_master.v`, module `i2c_slave_axil_master`, instantiates it as `i2c_slave_inst`:
+`design/i2c_slave_axil_master.v` (module `i2c_slave_axil_master`) instantiates it, passing `FILTER_LEN` through:
 
-| Port(s) | Connection |
-|---|---|
-| `FILTER_LEN` | Passed through from the parent's `FILTER_LEN` |
-| `clk`, `rst` | Parent's `clk`, `rst` |
-| `release_bus` | Tied to 0 |
-| `s_axis_data_tdata`, `s_axis_data_tvalid`, `s_axis_data_tready` | `data_in_reg`, `data_in_valid_reg`, `data_in_ready` |
-| `s_axis_data_tlast` | Tied to 0 |
-| `m_axis_data_tdata`, `m_axis_data_tvalid`, `m_axis_data_tready`, `m_axis_data_tlast` | `data_out`, `data_out_valid`, `data_out_ready_reg`, `data_out_last` |
-| `scl_i/o/t`, `sda_i/o/t` | Parent's `i2c_scl_i/o/t`, `i2c_sda_i/o/t` |
-| `busy`, `bus_address` | Unconnected |
-| `bus_addressed`, `bus_active` | Parent signals of the same names |
-| `enable`, `device_address` | Parent's `enable`, `device_address` |
-| `device_address_mask` | Constant 7'h7f |
+- `clk` and `rst` come from the wrapper's clock and reset.
+- `release_bus` and `s_axis_data_tlast` are tied to 0.
+- `s_axis_data_tdata` and `s_axis_data_tvalid` come from `data_in_reg` and `data_in_valid_reg`.
+- `m_axis_data_tready` comes from `data_out_ready_reg`.
+- `scl_i` and `sda_i` come from `i2c_scl_i` and `i2c_sda_i`.
+- `enable` and `device_address` come from the like-named wrapper signals.
+- `device_address_mask` is 7'h7f.
+- `busy` and `bus_address` are unconnected.
 
 ---
 

@@ -2,7 +2,7 @@
   "task_id": "large/implement-mor1kx-pic",
   "suite": "large-implement",
   "kind": "implement",
-  "difficulty": "unknown",
+  "difficulty": "easy",
   "top_module": "mor1kx_pic",
   "interface": {
     "clock": "clk",
@@ -300,7 +300,28 @@
       "mor1kx_utils.vh": "rtl/verilog/mor1kx_utils.vh",
       "mor1kx_pic.v": "rtl/verilog/mor1kx_pic.v"
     },
-    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
-    "converter": "harness/convert_large_implement.py"
+    "spec_writer": "claude -p --model sonnet (headless, no tools), port-level spec written from the reference module (v3)",
+    "converter": "harness/convert_large_implement.py",
+    "spec_words": 913,
+    "solve_results": {
+      "note": "single attempt per model (solve.py, max 120 turns); difficulty is a single-attempt label: easy = Haiku solved, medium = Haiku failed and Sonnet solved on the first spec within half its turn budget, hard = otherwise",
+      "sonnet": [
+        {
+          "reward": 1.0,
+          "turns": 11,
+          "agent_status": "success",
+          "formal": "equivalent",
+          "cost_usd": 0.15979930000000003
+        }
+      ],
+      "sonnet_failure_triage": null,
+      "haiku": {
+        "reward": 1.0,
+        "turns": 5,
+        "agent_status": "success",
+        "formal": "equivalent",
+        "cost_usd": 0.004642380000000001
+      }
+    }
   }
 }

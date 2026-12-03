@@ -2,7 +2,7 @@
   "task_id": "large/implement-verilog-i2c-axis_fifo",
   "suite": "large-implement",
   "kind": "implement",
-  "difficulty": "unknown",
+  "difficulty": "medium",
   "top_module": "axis_fifo",
   "interface": {
     "clock": "clk",
@@ -233,7 +233,28 @@
       "design/i2c_master_axil.v": "i2c_master_axil.v",
       "axis_fifo.v": "axis_fifo.v"
     },
-    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
-    "converter": "harness/convert_large_implement.py"
+    "spec_writer": "claude -p --model sonnet (headless, no tools), port-level spec written from the reference module (v3)",
+    "converter": "harness/convert_large_implement.py",
+    "spec_words": 961,
+    "solve_results": {
+      "note": "single attempt per model (solve.py, max 120 turns); difficulty is a single-attempt label: easy = Haiku solved, medium = Haiku failed and Sonnet solved on the first spec within half its turn budget, hard = otherwise",
+      "sonnet": [
+        {
+          "reward": 1.0,
+          "turns": 8,
+          "agent_status": "success",
+          "formal": "sim_only",
+          "cost_usd": 0.1353906
+        }
+      ],
+      "sonnet_failure_triage": null,
+      "haiku": {
+        "reward": 0.0,
+        "turns": 5,
+        "agent_status": "success",
+        "formal": "sim_only",
+        "cost_usd": 0.01047739
+      }
+    }
   }
 }

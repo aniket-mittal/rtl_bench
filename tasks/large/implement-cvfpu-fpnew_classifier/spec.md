@@ -1,8 +1,8 @@
 # Implement `fpnew_classifier` in cvfpu
 
-This folder holds a large design, openhwgroup/cvfpu (https://github.com/openhwgroup/cvfpu), with the body of one module, `fpnew_classifier`, removed. `fpnew_classifier.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openhwgroup/cvfpu (https://github.com/openhwgroup/cvfpu), with the body of one module, `fpnew_classifier`, removed. `fpnew_classifier.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `fpnew_classifier` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `fpnew_classifier` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/fpnew_cast_multi_3E15B_08E4E.v` (module `fpnew_cast_multi_3E15B_08E4E`), `design/fpnew_fma_90763.v` (module `fpnew_fma_90763`), `design/fpnew_fma_multi_CA122_A2E8D.v` (module `fpnew_fma_multi_CA122_A2E8D`).
 
@@ -10,102 +10,77 @@ Graded at parameter values: `FpFormat = 3'b000`, `NumOperands = 1` (the defaults
 
 The original is SystemVerilog; every file here was converted to Verilog-2005 with sv2v, so packages, enums and structs appear as plain parameters and bit vectors.
 
-## `fpnew_classifier` specification
+## Purpose
 
-### Purpose
+`fpnew_classifier` classifies one or more floating-point operands of a single format. For each operand it produces an 8-bit set of flags: normal, subnormal, zero, infinity, NaN, signalling NaN, quiet NaN and boxed. The floating-point datapaths use these flags for special-case handling and to derive the implicit leading significand bit.
 
-`fpnew_classifier` is a purely combinational IEEE-754 operand classifier. For each of `NumOperands` floating-point values in format `FpFormat`, it looks at the exponent field, the mantissa field and a "properly NaN-boxed" flag, and produces an 8-bit vector of class flags. The FMA and cast units use these flags for special-case handling and to form the implicit (hidden) mantissa bit.
+## Parameters
 
-There is no clock, reset, state, handshake or latency. `info_o` is a function of the current `operands_i` and `is_boxed_i` only. It is declared `reg` in the header only because it is assigned from combinational procedural logic. Do not infer any flip-flops or latches.
+| Parameter | Meaning |
+|---|---|
+| `FpFormat` (3 bits) | Selects the floating-point format, as (exponent bits E, mantissa bits M): 0 = (8, 23), 1 = (11, 52), 2 = (5, 10), 3 = (5, 2), 4 = (8, 7). |
+| `NumOperands` | Number of operands classified independently and in parallel. |
+| `WIDTH` (local) | 1 + E + M. |
 
-### Parameters
+Grading uses `FpFormat` = 0 and `NumOperands` = 1, so `WIDTH` = 32, E = 8 and M = 23. The design also instantiates the module with other formats and with `NumOperands` = 3, so it should stay correctly parameterized.
 
-| Parameter | Meaning | Graded value |
+## Ports
+
+| Port | Direction | Meaning |
 |---|---|---|
-| `FpFormat` (3 bits) | Floating-point format selector | `3'b000` (FP32) |
-| `NumOperands` (32 bits) | Number of operands classified independently in parallel | `1` |
+| `operands_i` | in | Packed operands. Operand k occupies bits k·`WIDTH` through (k+1)·`WIDTH`−1, with operand 0 in the least significant bits. |
+| `is_boxed_i` | in | Bit k is 1 if operand k is properly NaN-boxed (a valid value of this format), and 0 otherwise. |
+| `info_o` | out | Packed classification results. Operand k occupies bits 8k through 8k+7. |
 
-`WIDTH` is a localparam already in the header: 1 + exponent bits + mantissa bits. It is 32 for the graded format.
+Within each operand, from MSB to LSB, the fields are: sign (1 bit), exponent (E bits), mantissa (M bits). For the graded configuration, sign is bit 31, exponent is bits 30:23 and mantissa is bits 22:0.
 
-The format table is the header constant `fpnew_pkg_FP_ENCODINGS`. It holds five 64-bit entries, with format 0 in the most significant 64 bits and format 4 in the least significant. In each entry, the upper 32 bits give the exponent width (EXP_BITS) and the lower 32 bits give the mantissa width (MAN_BITS). The module should derive both from `FpFormat` in the same way `WIDTH` is derived, since other instances in the design may use other formats and operand counts.
+## Behaviour and timing contract
 
-| `FpFormat` | EXP_BITS | MAN_BITS | WIDTH |
+- The module is purely combinational. It has no clock, reset, handshake, stall or flush, and holds no state.
+- `info_o` is a function of the current `operands_i` and `is_boxed_i` only, with zero cycles of latency.
+- Every bit of `info_o` is defined for every input combination. There is no "invalid" or idle condition, and nothing is held from earlier inputs.
+- Operand k's result depends only on operand k and `is_boxed_i[k]`.
+
+## Port encodings
+
+Layout of each operand's 8-bit result (bit positions relative to 8k). Here "exp" is the operand's exponent field, "man" is its mantissa field, and B is `is_boxed_i[k]`.
+
+| Bit | Flag | Equals 1 exactly when |
+|---|---|---|
+| 7 | normal | B = 1, exp is not all zeros, and exp is not all ones |
+| 6 | subnormal | B = 1, exp is all zeros, and man ≠ 0 |
+| 5 | zero | B = 1, exp is all zeros, and man = 0 |
+| 4 | infinity | B = 1, exp is all ones, and man = 0 |
+| 3 | NaN | B = 0, or (exp is all ones and man ≠ 0) |
+| 2 | signalling NaN | B = 1, exp is all ones, man ≠ 0, and the mantissa MSB (bit M−1) is 0 |
+| 1 | quiet NaN | NaN (bit 3) is 1 and signalling NaN (bit 2) is 0 |
+| 0 | boxed | Equal to B |
+
+The sign bit has no effect on any flag.
+
+## Corner cases
+
+Results below are `info_o[7:0]` for the 32-bit format. Either sign gives the same result.
+
+| `is_boxed_i` | exp | man | `info_o` |
 |---|---|---|---|
-| 0 | 8 | 23 | 32 |
-| 1 | 11 | 52 | 64 |
-| 2 | 5 | 10 | 16 |
-| 3 | 5 | 2 | 8 |
-| 4 | 8 | 7 | 16 |
+| 0 | any | any | 8'b0000_1010 (NaN and quiet only; never signalling) |
+| 1 | 1 to 254 | any | 8'b1000_0001 |
+| 1 | 0 | 0 | 8'b0010_0001 |
+| 1 | 0 | nonzero | 8'b0100_0001 |
+| 1 | 255 | 0 | 8'b0001_0001 |
+| 1 | 255 | nonzero, bit 22 = 1 | 8'b0000_1011 |
+| 1 | 255 | nonzero, bit 22 = 0 | 8'b0000_1101 |
 
-### Ports
+- For a boxed operand, exactly one of normal, subnormal, zero, infinity and NaN is set.
+- For any NaN, exactly one of signalling and quiet is set. For any non-NaN, both are 0.
+- Uniformly random 32-bit operands rarely produce all-zero or all-one exponents, or a zero mantissa. These boundaries must still be exact, since formal equivalence checks them.
 
-**Inputs**
-- `operands_i`: `NumOperands` packed values of `WIDTH` bits each. Operand `k` occupies the `WIDTH` bits starting at bit `k*WIDTH`. Within an operand, from MSB to LSB, the fields are: sign (1 bit), exponent (EXP_BITS), mantissa (MAN_BITS). For FP32 these are sign = bit 31, exponent = bits 30:23, mantissa = bits 22:0.
-- `is_boxed_i`: one bit per operand. Bit `k` = 1 means operand `k` is correctly NaN-boxed (valid in this format). The module takes this as given and does not compute it.
+## Where it is used
 
-**Output**
-- `info_o`: 8 bits per operand. Operand `k` occupies bits `8k+7 : 8k`.
-
-| Bit within the byte | Flag |
-|---|---|
-| 7 | is_normal |
-| 6 | is_subnormal |
-| 5 | is_zero |
-| 4 | is_inf |
-| 3 | is_nan |
-| 2 | is_signalling |
-| 1 | is_quiet |
-| 0 | is_boxed |
-
-### Behaviour
-
-Each operand is classified independently, using only its own value and its own boxed bit. Let B be the boxed bit, E the exponent field and M the mantissa field. "E all ones" means all EXP_BITS bits are set.
-
-| Flag | Condition |
-|---|---|
-| is_normal | B, and E ≠ 0, and E not all ones |
-| is_zero | B, and E = 0, and M = 0 |
-| is_subnormal | B, and E = 0, and M ≠ 0 |
-| is_inf | B, and E all ones, and M = 0 |
-| is_nan | (not B), or (E all ones and M ≠ 0) |
-| is_signalling | B, and is_nan, and the MSB of M (bit MAN_BITS−1 of the operand, bit 22 for FP32) is 0 |
-| is_quiet | is_nan, and not is_signalling |
-| is_boxed | equal to B |
-
-The sign bit has no effect on any output.
-
-Resulting output bytes:
-
-| Case | `info_o` byte |
-|---|---|
-| Not boxed (any value) | `8'b0000_1010` (0x0A) |
-| Boxed normal | `8'b1000_0001` (0x81) |
-| Boxed subnormal | `8'b0100_0001` (0x41) |
-| Boxed zero (±0) | `8'b0010_0001` (0x21) |
-| Boxed infinity (±) | `8'b0001_0001` (0x11) |
-| Boxed signalling NaN | `8'b0000_1101` (0x0D) |
-| Boxed quiet NaN | `8'b0000_1011` (0x0B) |
-
-### Timing
-
-Zero latency. Outputs follow the inputs combinationally in the same cycle. The testbench's reset has no effect, because the module has no reset port and no state.
-
-### Corner cases
-
-- An unboxed operand is always reported as a quiet NaN, whatever its bits are. This includes patterns that look like zero, infinity, a normal number or a signalling NaN. All other class flags and is_boxed are 0.
-- A signalling NaN requires M ≠ 0 with the mantissa MSB clear. E all ones with M = 0 is infinity, not a NaN.
-- E all ones with only the mantissa MSB set (for example 0x7FC00000) is a quiet NaN.
-- For every input, exactly one of normal, subnormal, zero, inf and nan is set. When nan is set, exactly one of signalling and quiet is set. When nan is clear, both are 0.
-
-### Submodules
-
-None.
-
-### Where it is used
-
-- **`design/fpnew_fma_90763.v` (`fpnew_fma_90763`)**: one instance, with the module's `FpFormat` and `NumOperands` = 3. `operands_i` is the three operands from the last input pipeline stage, and `is_boxed_i` is the matching three boxed bits from that stage. `info_o` drives `info_q`. Byte 0, 1 and 2 become the info for operands a, b and c. The FMA may then override some of these according to the operation.
-- **`design/fpnew_fma_multi_CA122_A2E8D.v` (`fpnew_fma_multi_CA122_A2E8D`)**: one instance per active format, with that format as `FpFormat` and `NumOperands` = 3. `operands_i` is the low format-width bits of each of the three wider pipeline operands, concatenated with operand 0 lowest. `is_boxed_i` is the three boxed bits for that format from the last input pipeline stage. `info_o` drives that format's 24-bit slice of `info_q`. The is_normal bit is used as the implicit mantissa bit.
-- **`design/fpnew_cast_multi_3E15B_08E4E.v` (`fpnew_cast_multi_3E15B_08E4E`)**: one instance per active format, with `NumOperands` = 1. `operands_i` is the low format-width bits of the registered input operand `operands_q`. `is_boxed_i` is `is_boxed_q[fmt]`. `info_o` drives that format's byte `info[fmt*8+:8]`. The is_normal bit (bit 7) is used as the implicit mantissa bit.
+- **`design/fpnew_cast_multi_3E15B_08E4E.v`, module `fpnew_cast_multi_3E15B_08E4E`:** one instance per active FP format, with `NumOperands` = 1. `operands_i` is the low format-width bits of the parent's pipelined input operand, and `is_boxed_i` is that format's pipelined boxing bit. The parent uses the normal flag as the implicit leading mantissa bit.
+- **`design/fpnew_fma_90763.v`, module `fpnew_fma_90763`:** one instance with `NumOperands` = 3. It is fed by the three operands and three boxing bits coming out of the parent's input pipeline. The results describe the FMA operands a, b and c (indices 0, 1 and 2). For some operations the parent substitutes its own constant operand and flags.
+- **`design/fpnew_fma_multi_CA122_A2E8D.v`, module `fpnew_fma_multi_CA122_A2E8D`:** one instance per active FP format, with `NumOperands` = 3. `operands_i` holds the three pipelined operands, each trimmed to the low bits of that format's width and packed contiguously. `is_boxed_i` holds that format's three pipelined boxing bits. The parent selects results by source format and uses the normal flag as the implicit leading mantissa bit.
 
 ---
 

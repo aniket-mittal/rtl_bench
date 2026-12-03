@@ -1,164 +1,116 @@
 # Implement `sha256_core` in secworks_sha256
 
-This folder holds a large design, secworks/sha256 (https://github.com/secworks/sha256), with the body of one module, `sha256_core`, removed. `sha256_core.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, secworks/sha256 (https://github.com/secworks/sha256), with the body of one module, `sha256_core`, removed. `sha256_core.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `sha256_core` is used and which submodules you can instantiate (`sha256_k_constants`, `sha256_w_mem`).
+The rest of the design is in `design/` and is read-only: read it to see how `sha256_core` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/sha256.v` (module `sha256`).
 
-## `sha256_core` specification
+## Purpose
 
-### Purpose
+`sha256_core` is the hashing engine of the design. It runs the FIPS 180-4 SHA-256 compression function on one 512-bit message block per request, and maintains the 256-bit chaining value/digest across blocks. It supports SHA-256 and SHA-224. It does no message padding or length handling.
 
-`sha256_core` is the iterative SHA-256 / SHA-224 compression engine. It processes one 512-bit message block at a time, running one round per clock for 64 rounds. It keeps the chaining hash value across blocks, so multi-block messages are handled by one "init" followed by any number of "next" operations. Message padding is not done here.
+## Parameters
 
-### Parameters
+The module has no parameters.
 
-The module has no parameters, so there are no graded parameter values. The constants below are internal.
-
-### Ports
+## Ports
 
 | Group | Port | Meaning |
 |---|---|---|
-| Clock/reset | `clk` | Rising-edge clock. |
-| | `reset_n` | **Asynchronous**, active-low reset. |
-| Commands | `init` | Start hashing the first block of a message, from the standard initial hash value. |
-| | `next` | Start hashing a further block, continuing from the current chaining value. |
-| | `mode` | 1 = SHA-256, 0 = SHA-224. Only selects the initial hash value. |
-| Data | `block` | 512-bit message block. It goes only to the message-schedule submodule. |
-| Status/result | `ready` | High when the core is idle and can accept a command. Combinational from the state. |
-| | `digest` | The eight chaining registers concatenated, `H0` in bits [255:224] down to `H7` in bits [31:0]. |
-| | `digest_valid` | Registered flag saying a block computation has completed. |
+| Clock/reset | `clk` | Rising-edge clock |
+| | `reset_n` | Asynchronous, active-low reset |
+| Requests | `init` | Start a new message: hash `block` from the standard initial value |
+| | `next` | Continue: hash `block` using the current `digest` as the chaining value |
+| | `mode` | Selects the initial value: 1 = SHA-256, 0 = SHA-224 |
+| Data | `block` | 512-bit message block |
+| Status/result | `ready` | 1 when a request can be accepted |
+| | `digest` | 256-bit chaining value/result |
+| | `digest_valid` | 1 when `digest` holds the result of a completed request |
 
-### Submodules (reuse these; they are in the read-only files)
+## Behaviour and timing contract
 
-**`sha256_k_constants`** is the round-constant lookup.
-- `round` is driven by the 6-bit round counter.
-- Output `K` is the 32-bit constant Kt used in the current round.
+No output depends combinationally on `init`, `next`, `mode` or `block`. Outputs change only at rising edges of `clk`, or asynchronously when `reset_n` falls.
 
-**`sha256_w_mem`** is the message schedule.
-- `clk`, `reset_n` and `block` connect straight to the core's ports.
-- `round` is driven by the round counter.
-- `init` is a core-internal strobe, high in exactly the idle cycles where a command is accepted (state IDLE and (`init` or `next`)).
-- `next` is a core-internal strobe, high in every ROUNDS-state cycle (all 64, including the last).
-- Output `w` is the 32-bit schedule word Wt used in the current round.
+### Reset
 
-Both strobes are combinational and are low in all other cycles.
+While `reset_n` is 0, `ready` = 1, `digest` = 0 and `digest_valid` = 0. This takes effect immediately, without a clock edge. Requests are not accepted during reset. Reset during an operation aborts it completely, and no later completion occurs.
 
-### State
+### Acceptance
 
-All registers use the rising edge of `clk` and are cleared asynchronously while `reset_n` is low. Each holds its value unless an update below applies. Using these names is suggested, as it helps formal matching.
+A request is accepted at a rising edge (call it edge 0) where `reset_n` = 1, `ready` = 1, and `init` or `next` is 1.
 
-| Register | Width | Reset value |
-|---|---|---|
-| `a_reg` … `h_reg` (working variables) | 8 × 32 | 0 |
-| `H0_reg` … `H7_reg` (chaining value) | 8 × 32 | 0 |
-| `t_ctr_reg` (round counter) | 6 | 0 |
-| `digest_valid_reg` | 1 | 0 |
-| `sha256_ctrl_reg` (control FSM) | 2 | IDLE |
+- `block` is sampled only at edge 0. Later changes have no effect on that operation.
+- `mode` matters only at edge 0 of an `init` request. It is ignored for `next`-only requests and at all other times.
+- If `init` and `next` are both 1, the request behaves exactly as `init` alone.
 
-The FSM has three states, in this order: IDLE (the reset state), ROUNDS, DONE. The state encoding is not visible at any port. A natural sequential encoding in that order is expected. The fourth, unused 2-bit value is unreachable. If the FSM were in it, `ready` would be 0, no strobes would be active, and every register (including the state) would hold.
+### Timeline
 
-### Initial hash values
-
-| Word | SHA-256 (`mode`=1) | SHA-224 (`mode`=0) |
-|---|---|---|
-| 0 | 6a09e667 | c1059ed8 |
-| 1 | bb67ae85 | 367cd507 |
-| 2 | 3c6ef372 | 3070dd17 |
-| 3 | a54ff53a | f70e5939 |
-| 4 | 510e527f | ffc00b31 |
-| 5 | 9b05688c | 68581511 |
-| 6 | 1f83d9ab | 64f98fa7 |
-| 7 | 5be0cd19 | befa4fa4 |
-
-### Behaviour per state
-
-#### IDLE (`ready` = 1)
-
-If `init` and `next` are both low, nothing changes and the FSM stays in IDLE.
-
-If either is high, then at the clock edge:
-- The round counter is cleared to 0.
-- `digest_valid_reg` is cleared to 0.
-- The FSM goes to ROUNDS.
-- The `sha256_w_mem` `init` strobe is high during this cycle.
-- The working and chaining registers load as follows:
-
-| `init` | `next` | `a`…`h` load | `H0`…`H7` load |
+| Point | `ready` | `digest_valid` | `digest` |
 |---|---|---|---|
-| 1 | 0 | initial value chosen by `mode` | the same initial value |
-| 0 | 1 | current `H0`…`H7` | unchanged |
-| 1 | 1 | initial value chosen by `mode` (`init` wins) | initial value chosen by `mode` |
+| After edge 0, `init` | 0 | 0 | The initial value selected by `mode` |
+| After edge 0, `next` only | 0 | 0 | Unchanged |
+| After edges 1 through 64 | 0 | 0 | Held at the value shown after edge 0 |
+| After edge 65 | 1 | 1 | Final result |
 
-#### ROUNDS (`ready` = 0)
+So `ready` is low for exactly 65 clock cycles. The result, `digest_valid` = 1 and `ready` = 1 all appear together after edge 65. Intermediate hashing values never appear on `digest`.
 
-Every cycle performs one SHA-256 round with t = `t_ctr_reg`, Wt = `w` and Kt = `K`. All additions are modulo 2^32.
+### Busy and idle
 
-- Σ1(e) = ROTR6(e) ⊕ ROTR11(e) ⊕ ROTR25(e)
-- Ch(e,f,g) = (e ∧ f) ⊕ (¬e ∧ g)
-- T1 = h + Σ1(e) + Ch(e,f,g) + Wt + Kt
-- Σ0(a) = ROTR2(a) ⊕ ROTR13(a) ⊕ ROTR22(a)
-- Maj(a,b,c) = (a ∧ b) ⊕ (a ∧ c) ⊕ (b ∧ c)
-- T2 = Σ0(a) + Maj(a,b,c)
+- While `ready` = 0, including the last busy cycle just before edge 65, `init`, `next`, `mode` and `block` are ignored. Requests are not queued.
+- Requests are level-sensitive. A request that is still (or newly) asserted when `ready` = 1 is accepted at that edge. The earliest back-to-back acceptance is therefore edge 66, giving a 66-edge period if a request is held high.
+- While idle with no request, `ready` stays 1, and `digest` and `digest_valid` hold indefinitely.
+- `digest_valid` is cleared only by accepting a new request or by reset.
 
-At the edge, all of these update simultaneously from the old values:
+## Port encodings and computed function
 
-| New | Value |
+### Word order
+
+All words are 32 bits and big-endian in position.
+
+- Message word M0 is `block[511:480]`, M1 is `block[479:448]`, and so on to M15 = `block[31:0]`.
+- Chaining word H0 is `digest[255:224]`, and so on to H7 = `digest[31:0]`.
+
+### Initial values (H0 through H7)
+
+| `mode` | Values |
 |---|---|
-| a | T1 + T2 |
-| b | a |
-| c | b |
-| d | c |
-| e | d + T1 |
-| f | e |
-| g | f |
-| h | g |
+| 1 (SHA-256) | 6a09e667, bb67ae85, 3c6ef372, a54ff53a, 510e527f, 9b05688c, 1f83d9ab, 5be0cd19 |
+| 0 (SHA-224) | c1059ed8, 367cd507, 3070dd17, f70e5939, ffc00b31, 68581511, 64f98fa7, befa4fa4 |
 
-The counter increments by 1. If the counter equals 63 in this cycle, the round is still performed, the counter wraps to 0, and the FSM goes to DONE. Otherwise it stays in ROUNDS. `H0`…`H7` and `digest_valid_reg` do not change.
+### Result
 
-#### DONE (`ready` = 0)
+Let C be the chaining value:
+- for `init`, the initial value selected by `mode`;
+- for `next` only, the value on `digest` at edge 0.
 
-At the edge:
-- Each Hi becomes Hi + the corresponding working variable (H0+a, H1+b, …, H7+h), each a separate modulo-2^32 addition.
-- `digest_valid_reg` is set to 1.
-- The FSM returns to IDLE.
+The final `digest` is the FIPS 180-4 SHA-256 hash computation (section 6.2.2) for one block M0–M15 starting from C. It uses the standard message schedule, all 64 rounds and the standard round constants. It ends with the word-wise addition of the round result to C. Each of the eight words is added modulo 2^32, with no carry between words.
 
-The working variables and counter hold. This state always lasts exactly one cycle.
+SHA-224 uses the identical compression function. All 256 bits are output, and `digest[31:0]` is **not** zeroed or masked. Truncation is left to the user.
 
-### Timing
+## Corner cases
 
-Let edge E0 be the edge at which a command is sampled in IDLE.
+- `next` without any prior `init` since reset is legal. C is all zeros.
+- `next` after an operation aborted by reset also uses C = 0.
+- `next` after a completed operation chains from that result, whatever `mode` is now.
+- `init` at any accepting edge discards the previous digest and starts afresh.
+- A `next` accepted at edge 66 chains from the result that appeared after edge 65.
+- All values of `block` are legal, and every combination of `init`, `next` and `mode` is defined by the rules above.
 
-| Interval | Activity | `ready` | `digest_valid` |
-|---|---|---|---|
-| After E0, up to E64 | 64 round cycles (t = 0…63), executed at edges E1…E64 | 0 | 0 |
-| After E64, up to E65 | DONE cycle | 0 | 0 |
-| After E65 | IDLE; new digest visible | 1 | 1 |
-
-- `ready` is therefore low for exactly 65 cycles.
-- `digest_valid` stays high until the next accepted command or a reset. It is not a pulse.
-- `digest` changes only at E0 of an `init` (it shows the initial value from then on), at the DONE edge, and on reset.
-- During a `next` operation, `digest` keeps the previous chaining value until the DONE edge.
-- A new command can be accepted in the very first cycle that `ready` is high again.
-
-### Corner cases
-
-- `init` and `next` are level-sampled and ignored outside IDLE. A command held high restarts immediately on return to IDLE, so `digest_valid` is then high for only one cycle.
-- `mode` matters only in an IDLE cycle with `init` high. Changes at any other time, or with `next` alone, have no effect.
-- `next` without any prior `init` since reset starts from an all-zero chaining value.
-- In SHA-224 mode, `digest` still drives all 256 bits, including `H7`. No truncation or masking is applied.
-- Reset at any point, including mid-computation, immediately clears all registers. While reset is held, `ready` = 1, `digest` = 0 and `digest_valid` = 0, whatever `init` and `next` do.
-- `ready` depends only on the state, with no combinational path from `init` or `next`.
-
-### Where it is used
+## Where it is used
 
 `design/sha256.v` (module `sha256`) instantiates it as `core`:
-- `clk` and `reset_n` are the wrapper's own clock and reset.
-- `init`, `next` and `mode` come from the wrapper registers `init_reg`, `next_reg` and `mode_reg`. `mode_reg` resets to the SHA-256 setting.
-- `block` is driven by `core_block`, formed from the wrapper's sixteen 32-bit block registers.
-- `ready` and `digest_valid` are registered by the wrapper every cycle.
-- `digest` is captured into the wrapper's `digest_reg` whenever `digest_valid` is high.
+
+| Core port | Connection in the wrapper |
+|---|---|
+| `clk`, `reset_n` | Wrapper clock and reset |
+| `init`, `next` | Registered request bits (`init_reg`, `next_reg`) |
+| `mode` | Stored mode bit (`mode_reg`), which resets to SHA-256 |
+| `block` | `core_block`, formed from the wrapper's sixteen writable 32-bit block registers |
+| `ready`, `digest_valid` | Registered by the wrapper |
+| `digest` | Captured by the wrapper on clock edges where `digest_valid` is 1 |
+
+The wrapper's behaviour does not relax the contract above. The core must meet it for arbitrary input sequences.
 
 ---
 

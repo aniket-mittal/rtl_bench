@@ -2,7 +2,7 @@
   "task_id": "large/implement-serv-rf_top",
   "suite": "large-implement",
   "kind": "implement",
-  "difficulty": "unknown",
+  "difficulty": "easy",
   "top_module": "serv_rf_top",
   "interface": {
     "clock": "clk",
@@ -236,7 +236,28 @@
       "design/serv_top.v": "serv_top.v",
       "serv_rf_top.v": "serv_rf_top.v"
     },
-    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
-    "converter": "harness/convert_large_implement.py"
+    "spec_writer": "claude -p --model sonnet (headless, no tools), port-level spec written from the reference module (v3)",
+    "converter": "harness/convert_large_implement.py",
+    "spec_words": 958,
+    "solve_results": {
+      "note": "single attempt per model (solve.py, max 120 turns); difficulty is a single-attempt label: easy = Haiku solved, medium = Haiku failed and Sonnet solved on the first spec within half its turn budget, hard = otherwise",
+      "sonnet": [
+        {
+          "reward": 1.0,
+          "turns": 15,
+          "agent_status": "success",
+          "formal": "sim_only",
+          "cost_usd": 0.27562519999999996
+        }
+      ],
+      "sonnet_failure_triage": null,
+      "haiku": {
+        "reward": 1.0,
+        "turns": 7,
+        "agent_status": "success",
+        "formal": "sim_only",
+        "cost_usd": 0.010929580000000001
+      }
+    }
   }
 }

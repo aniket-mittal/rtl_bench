@@ -2,7 +2,7 @@
   "task_id": "large/implement-verilog-uart-uart_rx",
   "suite": "large-implement",
   "kind": "implement",
-  "difficulty": "unknown",
+  "difficulty": "easy",
   "top_module": "uart_rx",
   "interface": {
     "clock": "clk",
@@ -145,7 +145,28 @@
       "design/uart_tx.v": "uart_tx.v",
       "uart_rx.v": "uart_rx.v"
     },
-    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
-    "converter": "harness/convert_large_implement.py"
+    "spec_writer": "claude -p --model sonnet (headless, no tools), port-level spec written from the reference module (v3)",
+    "converter": "harness/convert_large_implement.py",
+    "spec_words": 981,
+    "solve_results": {
+      "note": "single attempt per model (solve.py, max 120 turns); difficulty is a single-attempt label: easy = Haiku solved, medium = Haiku failed and Sonnet solved on the first spec within half its turn budget, hard = otherwise",
+      "sonnet": [
+        {
+          "reward": 1.0,
+          "turns": 13,
+          "agent_status": "success",
+          "formal": "bounded",
+          "cost_usd": 0.17156990000000005
+        }
+      ],
+      "sonnet_failure_triage": null,
+      "haiku": {
+        "reward": 1.0,
+        "turns": 7,
+        "agent_status": "success",
+        "formal": "bounded",
+        "cost_usd": 0.01233593
+      }
+    }
   }
 }

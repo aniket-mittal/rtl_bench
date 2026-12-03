@@ -1,111 +1,104 @@
 # Implement `sha256_w_mem` in secworks_sha256
 
-This folder holds a large design, secworks/sha256 (https://github.com/secworks/sha256), with the body of one module, `sha256_w_mem`, removed. `sha256_w_mem.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, secworks/sha256 (https://github.com/secworks/sha256), with the body of one module, `sha256_w_mem`, removed. `sha256_w_mem.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `sha256_w_mem` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `sha256_w_mem` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/sha256_core.v` (module `sha256_core`).
 
-## `sha256_w_mem`: message schedule for SHA-256
+## Purpose
 
-### Purpose
+`sha256_w_mem` is the SHA-256 message schedule. It accepts a 512-bit message block and supplies the 32-bit schedule word W for the compression rounds. The first 16 words come from the block, and later words follow the FIPS 180-4 expansion recurrence.
 
-This module produces the SHA-256 message schedule word W_t for the current round. It holds a sliding window of sixteen 32-bit words, M[0] to M[15]. The window is loaded from a 512-bit message block. From round 16 onward, new schedule words are computed from the window, which shifts by one word per advance.
-
-### Parameters
+## Parameters
 
 None.
 
-### Ports
+## Ports
 
-| Group | Port | Meaning |
+| Group | Port | Direction | Meaning |
+|---|---|---|---|
+| Clock and reset | `clk` | in | Rising-edge clock. |
+| | `reset_n` | in | Asynchronous, active-low reset. |
+| Data | `block` | in | 512-bit message block, sampled only on a load edge. |
+| | `round` | in | Unsigned round number, 0 to 63. It selects the output and qualifies `next`. |
+| Control | `init` | in | Request to load `block`. |
+| | `next` | in | Request to advance the schedule by one word. |
+| Result | `w` | out | 32-bit schedule word. |
+
+## Behaviour and timing contract
+
+### Edge events
+
+Each rising edge of `clk` with `reset_n` high is classified from the values of `init`, `next` and `round` at that edge.
+
+| `next` and `round` ≥ 16 | `init` | Event |
 |---|---|---|
-| Clock and reset | `clk` | Clock. State updates on the rising edge. |
-| | `reset_n` | Active-low **asynchronous** reset. |
-| Data in | `block` | 512-bit message block, most significant word first. |
-| | `round` | Current round index, 0 to 63. All 64 values are legal inputs. |
-| Control | `init` | Load the window from `block`. |
-| | `next` | Advance (shift) the window. Effective only when `round` is 16 or more. |
-| Data out | `w` | Schedule word for `round`. |
+| true | 0 or 1 | **Advance**. `init` and `block` are ignored. |
+| false | 1 | **Load** of `block`. This includes `init` = 1 with `next` = 1 and `round` < 16. |
+| false | 0 | None. The schedule is unchanged. |
 
-### State
+`next` with `round` < 16 has no effect.
 
-The only state is the window M[0..15], sixteen 32-bit registers. There is no FSM, counter or output register.
+### Schedule sequence
 
-**Reset:** while `reset_n` is 0, all sixteen words are 0. Reset takes effect immediately on the falling edge of `reset_n`, without waiting for a clock edge. It overrides `init` and `next`. Any comment elsewhere calling this style of reset synchronous should be disregarded: the required behaviour is asynchronous.
+The observable history defines a sequence of 32-bit words W(0), W(1), W(2), … and an offset k.
 
-### Computed new word
-
-W_new is a combinational function of the **current** register contents, evaluated at all times regardless of `round`, `init` or `next`:
-
-W_new = (s1(M[14]) + M[9] + s0(M[1]) + M[0]) mod 2^32
-
-where:
-
-- s0(x) = ROTR(x, 7) XOR ROTR(x, 18) XOR SHR(x, 3)
-- s1(x) = ROTR(x, 17) XOR ROTR(x, 19) XOR SHR(x, 10)
-
-ROTR is a 32-bit right rotation. SHR is a logical right shift with zero fill. All additions are 32-bit, and carries out of bit 31 are discarded.
+- The **origin** is the most recent load edge or reset, whichever is later.
+- If the origin is a load, W(0) to W(15) are the sixteen words of the `block` value sampled at that edge, most significant first. So W(0) = `block[511:480]`, W(1) = `block[479:448]`, and so on to W(15) = `block[31:0]`.
+- If the origin is reset, W(0) to W(15) are all zero.
+- For every t ≥ 16, W(t) = σ1(W(t−2)) + W(t−7) + σ0(W(t−15)) + W(t−16), modulo 2^32.
+- k is the number of advance edges since the origin. A load or reset returns k to 0. k has no upper limit: the recurrence simply continues, with no wrap and no saturation, however many advances occur.
 
 ### Output `w`
 
-`w` is purely combinational, with zero latency from `round` and the current state.
-
 | `round` | `w` |
 |---|---|
-| 0 to 15 (`round[5:4]` = 0) | M[`round[3:0]`] |
-| 16 to 63 | W_new |
+| 0 to 15 | W(k + `round`) |
+| 16 to 63 | W(k + 16), the same for every `round` value in this range |
 
-`w` does not depend directly on `block`, `init` or `next`. These affect it only through the registers, after a clock edge.
+`w` is a combinational function of the current `round` and the history above. A change on `round` affects `w` in the same cycle.
 
-### Register updates (rising edge of `clk`, `reset_n` = 1)
+`block`, `init` and `next` have no combinational path to `w`. Their effect appears only after the rising edge, giving one cycle of latency. During a load or advance cycle, `w` still reflects the history before that edge.
 
-Define "advance" as `next` = 1 **and** `round` > 15.
+There is no valid flag, handshake, stall or busy indication. `w` is always driven according to the table, including when no request is active.
 
-| Priority | Condition | New window contents |
-|---|---|---|
-| 1 (highest) | advance | M[i] takes the old M[i+1] for i = 0 to 14. M[15] takes W_new, computed from the old contents. |
-| 2 | not advance, and `init` = 1 | M[i] takes `block[511 - 32*i : 480 - 32*i]` for i = 0 to 15. So M[0] = `block[511:480]`, M[1] = `block[479:448]`, and M[15] = `block[31:0]`. |
-| 3 | otherwise | All words hold. |
+### Reset
 
-All sixteen words are always written together.
+Asserting `reset_n` low takes effect immediately, without waiting for a clock edge. While it is low, `w` is 0 for every `round`, and `init` and `next` are ignored. After release, `w` stays 0 until a load edge brings in nonzero data. Advances after reset with no load keep `w` at 0.
 
-### Timing
+## Port encodings
 
-- **After a load:** from the cycle following the edge that sampled `init`, `w` reflects the new block. For `round` < 16 it shows the selected block word. For `round` ≥ 16 it shows W_new derived from the loaded block.
-- **After an advance:** in the following cycle the window has shifted by one, and W_new reflects the shifted contents.
-- **Normal use:** after a load, `round` steps 0 to 15 with the window static, so `w` reads the block words. From round 16, `next` is asserted each round. `w` presents W_new for the current round during that cycle, and the same value is shifted into M[15] at the closing edge.
-- There is no handshake, ready or valid signalling.
+For a 32-bit unsigned word x, ROTR n is a right rotation by n bits and SHR n is a logical right shift by n bits (zero fill).
 
-### Corner cases
+- σ0(x) = ROTR7(x) XOR ROTR18(x) XOR SHR3(x)
+- σ1(x) = ROTR17(x) XOR ROTR19(x) XOR SHR10(x)
 
-- `init` and `next` both 1 with `round` > 15: the advance wins and `block` is ignored.
-- `init` and `next` both 1 with `round` ≤ 15: the block is loaded.
-- `next` = 1 with `round` ≤ 15 and `init` = 0: nothing changes. The threshold is exact: `round` = 15 does not advance, `round` = 16 does.
-- `init` loads for any value of `round`, subject only to the advance priority above.
-- `init` or `next` held for several cycles acts on every rising edge. Repeated advances keep shifting, and repeated loads capture the current `block` each time.
-- The module does not track how many advances have occurred, and does not check that `round` is sequential. For `round` ≥ 16, the value of `round` does not otherwise affect `w` or the new window contents.
-- After reset, with no load, every word is 0, so `w` = 0 for every `round`, and advancing keeps the window at 0.
+All additions are unsigned 32-bit, and carries out of bit 31 are discarded.
 
-### Submodules
+## Corner cases
 
-None. The module is self-contained.
+- **Intended use:** after a load, present `round` = 0 to 15 with no advances to read W(0) to W(15). Then, for each t from 16 to 63, present `round` = t with `next` = 1. `w` shows W(t) in that cycle, provided exactly t−16 advances have occurred since the load.
+- **Round number versus offset:** for `round` ≥ 16, the output depends on the number of advances, not on the numeric value of `round`. Skipped, repeated or out-of-order values are not checked or corrected.
+- **Reading low rounds after advancing:** `round` < 16 returns W(k + `round`), not the original block word.
+- **Back-to-back requests:** consecutive loads each replace the schedule, and the last one wins. Consecutive advance edges each increment k.
+- **Simultaneous requests:** with `init`, `next` and `round` ≥ 16 all active, only the advance happens.
+- **Holding `init`:** `init` reloads on every qualifying edge, using the `block` value at that edge.
 
-### Where it is used
+## Where it is used
 
-`design/sha256_core.v`, module `sha256_core`, instantiates it as `w_mem_inst`:
+It is instantiated once, as `w_mem_inst`, in `design/sha256_core.v` (module `sha256_core`):
 
-| Port | Connected to in `sha256_core` |
+| Port | Connection in `sha256_core` |
 |---|---|
-| `clk` | `clk` |
-| `reset_n` | `reset_n` |
-| `block` | `block` |
-| `round` | `t_ctr_reg`, the core's 6-bit round counter (reset to 0) |
-| `init` | `w_init`, a load strobe from the core's control logic |
-| `next` | `w_next`, an advance strobe from the core's control logic |
-| `w` | `w_data`, the schedule word consumed by the core's round computation |
+| `clk`, `reset_n` | The core's clock and reset. |
+| `block` | The core's `block` signal. |
+| `round` | The core's round counter, `t_ctr_reg`. |
+| `init` | `w_init`, from the core's control logic. |
+| `next` | `w_next`, from the core's control logic. |
+| `w` | Drives `w_data`, the schedule word consumed by the core's round computation. |
 
-The control logic that generates `w_init` and `w_next` is in the same file. The module must not rely on any restriction that logic places on these inputs, because grading drives all inputs randomly.
+The grading contract covers all input combinations, not only those the core produces.
 
 ---
 

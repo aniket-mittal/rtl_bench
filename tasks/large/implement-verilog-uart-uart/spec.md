@@ -1,109 +1,101 @@
 # Implement `uart` in verilog_uart
 
-This folder holds a large design, alexforencich/verilog-uart (https://github.com/alexforencich/verilog-uart), with the body of one module, `uart`, removed. `uart.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, alexforencich/verilog-uart (https://github.com/alexforencich/verilog-uart), with the body of one module, `uart`, removed. `uart.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `uart` is used and which submodules you can instantiate (`uart_rx`, `uart_tx`).
+The rest of the design is in `design/` and is read-only: read it to see how `uart` is used. You may instantiate modules from `design/`.
 
-It is the top module of this design configuration; its submodules are in `design/`.
+It is the top module of this design configuration.
 
 Graded at parameter values: `DATA_WIDTH = 8` (the defaults in the header). The module only has to be correct at these values.
 
 ## Purpose
 
-`uart` is the top module of this design configuration. It is a full-duplex UART with AXI-Stream-style byte interfaces, and it is a purely structural wrapper around two existing, independent modules:
-
-- `uart_tx` accepts words on the `s_axis_*` interface and serialises them onto `txd`.
-- `uart_rx` deserialises `rxd` and presents received words on the `m_axis_*` interface.
-
-The wrapper adds no registers, logic, gating or synchronisers. The two halves share only `clk`, `rst` and `prescale`. There is no internal loopback.
+`uart` is a full-duplex UART with byte-stream (AXI-Stream style) interfaces. The transmitter serializes words from `s_axis` onto `txd`. The receiver deserializes `rxd` into words on `m_axis`. The frame format is 1 start bit (0), `DATA_WIDTH` data bits sent LSB first, and 1 stop bit (1), with no parity. The two directions are fully independent and share only `clk`, `rst` and `prescale`.
 
 ## Parameters
 
-| Name | Meaning | Graded value |
-|---|---|---|
-| `DATA_WIDTH` | Data bits per UART frame and width of both stream data buses. Pass it unchanged to both submodules. | 8 |
+| Parameter | Meaning |
+|---|---|
+| `DATA_WIDTH` | Data bits per frame and width of both streams. Graded at 8. |
 
 ## Ports
 
-| Group | Port | Meaning |
+- `clk`: all activity is on the rising edge.
+- `rst`: synchronous, active-high reset.
+- `s_axis_tdata/tvalid/tready`: words to transmit.
+- `m_axis_tdata/tvalid/tready`: received words.
+- `rxd`, `txd`: serial input and output; the line idles at 1.
+- `tx_busy`, `rx_busy`: direction active.
+- `rx_overrun_error`, `rx_frame_error`: receive event pulses.
+- `prescale`: unsigned bit-time control. The nominal bit time is 8×`prescale` cycles.
+
+## Behaviour and timing contract
+
+All outputs change only after a rising edge. None depends combinationally on any input.
+
+**Reset.** After any edge with `rst`=1: `txd`=1, `s_axis_tready`=0, `m_axis_tvalid`=0, `m_axis_tdata`=0, and both busy and both error outputs are 0. Any frame in progress, in either direction, is abandoned. Power-up values are the same.
+
+### Interval lengths
+
+`prescale` is not latched per frame. Each interval uses the value P present at the edge that **begins** that interval. Changes during an interval have no effect on it.
+
+| Interval | P ≥ 1 | P = 0 |
 |---|---|---|
-| Clock/reset | `clk` | Single clock for both halves |
-| | `rst` | Reset, active high, synchronous to `clk` |
-| Transmit stream (input) | `s_axis_tdata` | Word to transmit |
-| | `s_axis_tvalid` | Word is valid |
-| | `s_axis_tready` | Transmitter ready/acknowledge |
-| Receive stream (output) | `m_axis_tdata` | Received word |
-| | `m_axis_tvalid` | Received word is valid |
-| | `m_axis_tready` | Consumer accepts the word |
-| Serial | `rxd` | Serial input, idle high |
-| | `txd` | Serial output, idle high |
-| Status | `tx_busy` | Transmitter busy |
-| | `rx_busy` | Receiver busy |
-| | `rx_overrun_error` | Received word overwrote an unconsumed one |
-| | `rx_frame_error` | Bad stop bit |
-| Configuration | `prescale` | 16-bit baud divisor, nominally f_clk / (baud × 8), used by both halves |
+| N(P): TX start and data bits; RX sample spacing | 8P | 524288 |
+| T(P): TX stop period | 8P+1 | 1 |
+| H(P): RX start detection to start check | 4P−1 | 524287 |
 
-## Submodules and connections
-
-Instantiate each of the following exactly once, using the read-only source files. Reusing them is the way to obtain exact cycle behaviour and formal equivalence. Suggested instance names are `uart_tx_inst` and `uart_rx_inst`.
-
-### `uart_tx`
-
-| `uart_tx` port or parameter | Connect to |
-|---|---|
-| `DATA_WIDTH` | `DATA_WIDTH` |
-| `clk`, `rst` | `clk`, `rst` |
-| `s_axis_tdata`, `s_axis_tvalid`, `s_axis_tready` | same-named top ports |
-| `txd` | `txd` |
-| `busy` | `tx_busy` |
-| `prescale` | `prescale` |
-
-### `uart_rx`
-
-| `uart_rx` port or parameter | Connect to |
-|---|---|
-| `DATA_WIDTH` | `DATA_WIDTH` |
-| `clk`, `rst` | `clk`, `rst` |
-| `m_axis_tdata`, `m_axis_tvalid`, `m_axis_tready` | same-named top ports |
-| `rxd` | `rxd` |
-| `busy` | `rx_busy` |
-| `overrun_error` | `rx_overrun_error` |
-| `frame_error` | `rx_frame_error` |
-| `prescale` | `prescale` |
-
-## Behaviour and timing
-
-Every top-level output is driven directly by the corresponding submodule output, with no added latency. The wrapper itself has no state or reset values.
-
-The summary below is informative and based on the standard form of these library modules. The read-only submodule sources are authoritative, and you do not need to reimplement any of this. All the outputs described are registered.
+(P = 0 behaves as 19-bit wraparound. The full 16-bit range of P must work without truncating 8P.)
 
 ### Transmitter
 
-- **Reset:** `txd` = 1, `s_axis_tready` = 0, `tx_busy` = 0, and the internal timer and bit count are cleared.
-- **Timer running:** while the bit timer is nonzero, it counts down and `s_axis_tready` is driven low.
-- **Idle (timer and bit count zero):** `tx_busy` clears and `s_axis_tready` goes high. If `s_axis_tvalid` is high, the word is captured, even if ready was low. In that case ready takes the inverse of its previous value, `txd` goes to 0 (start bit) and `tx_busy` sets.
-- **Frame:** one start bit, then `DATA_WIDTH` data bits LSB first, then one stop bit (1). The start and data bits each last 8 × `prescale` cycles. The stop interval is one cycle longer before idle processing resumes.
+An edge is **TX-available** if `rst`=0 and no transmit frame is still in progress. This includes the edge on which a frame's stop period expires.
+
+- At a TX-available edge with `s_axis_tvalid`=1, a frame starts and `s_axis_tdata` at that edge is captured. This happens **regardless of the current value of `s_axis_tready`**. After the edge, `s_axis_tready` is the inverse of its value before the edge. So if it was 1, it drops. If it was 0 (first edge after reset, or an immediate back-to-back start), it pulses high for the one following cycle, and no second word is taken then.
+- At a TX-available edge with `s_axis_tvalid`=0, `s_axis_tready` becomes 1, `tx_busy` becomes 0 and `txd` stays 1.
+- During a frame, `s_axis_tready` is 0 from the edge after the starting edge onward (apart from the one-cycle pulse just described, which precedes that edge). `s_axis_tvalid` and `s_axis_tdata` are ignored.
+
+Frame timing, from starting edge E:
+1. After E, `txd`=0 and `tx_busy`=1. The start bit lasts N(P) cycles.
+2. Data bits 0 through 7 of the captured word follow, each lasting N(P) with P taken at its own first edge.
+3. Then `txd`=1 for T(P), with P taken at the edge where the stop bit begins.
+4. The edge ending that period is TX-available. If `s_axis_tvalid`=1 there, the next frame starts immediately and `tx_busy` stays 1. Otherwise `tx_busy` falls.
+
+With constant P ≥ 1, `tx_busy` lasts 80P+1 cycles for a single frame.
 
 ### Receiver
 
-- **Reset:** `m_axis_tdata` = 0, and `m_axis_tvalid`, `rx_busy` and both error flags are 0.
-- **Input sampling:** `rxd` passes through one register before use.
-- **Start detection:** when idle, a low sample sets `rx_busy` and waits about half a bit (based on 4 × `prescale`). The start bit is then rechecked. If it is high, reception is abandoned.
-- **Data:** bits are sampled every 8 × `prescale` cycles, LSB first.
-- **Good stop bit (1):** `m_axis_tdata` loads the word and `m_axis_tvalid` sets. `rx_overrun_error` pulses for one cycle if `m_axis_tvalid` was already high.
-- **Bad stop bit (0):** `rx_frame_error` pulses for one cycle and no new word is delivered.
-- **Handshake:** `m_axis_tvalid` clears after a cycle with both valid and ready high. A newly completed word takes priority over that clear.
+The receiver always evaluates `rxd` one cycle late. The "line value at edge k" is `rxd` as sampled at edge k−1, or 1 if edge k−1 had `rst`=1.
+
+- **Hunting** (after reset, or after a frame ends): at an edge D where the line value is 0, a frame begins and `rx_busy` becomes 1. Otherwise `rx_busy` becomes 0.
+- **Start check**, at edge D + H(P), with P taken at D. If the line value is 1, it is a false start: the frame is dropped with no output or error. Hunting resumes on the next edge, so `rx_busy` falls after that edge unless the line value there is 0, which begins a new frame. If the line value is 0, continue.
+- **Data**: 8 samples follow, each N(P) after the previous sample point (the first is measured from the start check), with P taken at that previous point. They give bits 0 through 7.
+- **Stop sample**: N(P) after the bit-7 sample, with P taken at the bit-7 sample edge. Call this edge S. Hunting resumes at edge S+1, with no wait for the rest of the stop bit. `rx_busy` is still 1 after S and falls after S+1 unless a new frame is detected there.
+
+At S:
+- **Line value 1:** `m_axis_tdata` takes the received word and `m_axis_tvalid` becomes 1. `rx_overrun_error` is 1 for the following cycle if `m_axis_tvalid` was 1 before the edge.
+- **Line value 0:** `rx_frame_error` is 1 for the following cycle. The word is discarded, and `m_axis_tdata` is unchanged.
+
+Both error outputs are 0 in all other cycles.
+
+### Receive handshake
+
+An edge with `m_axis_tvalid` and `m_axis_tready` both 1 clears `m_axis_tvalid`, unless a good stop sample occurs on that same edge. In that case `m_axis_tvalid` stays 1 with the new data, and overrun **is still flagged**, even though the old word was accepted. A new word overwrites an unaccepted one. `m_axis_tdata` holds its value except at good stop samples and reset. Backpressure never stalls reception.
+
+## Port encodings
+
+There are no opcodes. On the wire, the order is start 0, `tdata[0]` … `tdata[7]`, stop 1.
 
 ## Corner cases
 
-- `prescale` is not latched by the wrapper. The submodules use its current value each time they load a timer, so changing it mid-frame affects subsequent intervals.
-- Illegal or tiny values such as `prescale` = 0 get no special handling at the top level. Timer arithmetic, including any wraparound, is whatever the submodules do.
-- Random inputs, mid-frame resets and `s_axis_tvalid` or `s_axis_tdata` changing without a handshake must all pass straight to the submodules. Do not filter or qualify them.
-- Transmit and receive may be active simultaneously without interaction.
+- Under random inputs, large `prescale` values make intervals very long. `rst` is then the usual way a frame ends.
+- A `prescale` of 0 at the start of the TX stop bit gives a one-cycle stop period.
+- `rxd` is examined only while hunting and at the sample edges. Glitches elsewhere are ignored.
+- `rst` overrides every simultaneous event, including handshakes, frame start and stop sample.
 
 ## Where it is used
 
-`uart` is not instantiated by any other module in this configuration; it is the top. All its inputs are therefore external and unconstrained, and all its outputs are external.
+This is the top module of the design configuration. Its ports are the design's external interface.
 
 ---
 

@@ -2,7 +2,7 @@
   "task_id": "large/implement-cvfpu-fpnew_noncomp",
   "suite": "large-implement",
   "kind": "implement",
-  "difficulty": "unknown",
+  "difficulty": "easy",
   "top_module": "fpnew_noncomp_C2090",
   "interface": {
     "clock": "clk_i",
@@ -333,7 +333,28 @@
       "design/rr_arb_tree_FF0CA_81131.v": "src/common_cells/src/rr_arb_tree.sv (sv2v specialization)",
       "fpnew_noncomp_C2090.v": "src/fpnew_noncomp.sv"
     },
-    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
-    "converter": "harness/convert_large_implement.py"
+    "spec_writer": "claude -p --model sonnet (headless, no tools), port-level spec written from the reference module (v3)",
+    "converter": "harness/convert_large_implement.py",
+    "spec_words": 1106,
+    "solve_results": {
+      "note": "single attempt per model (solve.py, max 120 turns); difficulty is a single-attempt label: easy = Haiku solved, medium = Haiku failed and Sonnet solved on the first spec within half its turn budget, hard = otherwise",
+      "sonnet": [
+        {
+          "reward": 1.0,
+          "turns": 6,
+          "agent_status": "success",
+          "formal": "equivalent",
+          "cost_usd": 0.1837026
+        }
+      ],
+      "sonnet_failure_triage": null,
+      "haiku": {
+        "reward": 1.0,
+        "turns": 6,
+        "agent_status": "success",
+        "formal": "equivalent",
+        "cost_usd": 0.01027333
+      }
+    }
   }
 }

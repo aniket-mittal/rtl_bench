@@ -1,156 +1,119 @@
 # Implement `serv_alu` in serv
 
-This folder holds a large design, olofk/serv (https://github.com/olofk/serv), with the body of one module, `serv_alu`, removed. `serv_alu.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, olofk/serv (https://github.com/olofk/serv), with the body of one module, `serv_alu`, removed. `serv_alu.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `serv_alu` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `serv_alu` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/serv_top.v` (module `serv_top`).
 
 Graded at parameter values: `W = 1`, `B = 0` (the defaults in the header). The module only has to be correct at these values.
 
-## `serv_alu` specification
+## Purpose
 
-### Purpose
+`serv_alu` is the arithmetic and logic unit of the bit-serial SERV RISC-V core. At W = 1 it processes one operand bit per clock, least significant bit first. It performs add and subtract, equality and less-than comparison, set-less-than result generation, and bitwise XOR, OR and AND. It also ORs an external data stream into its result.
 
-`serv_alu` is the arithmetic and logic unit of the SERV bit-serial RISC-V core. It processes operands W bits per clock cycle, least significant first. It provides:
+## Parameters
 
-- serial add and subtract, with the carry held between cycles;
-- serial comparison (equality, signed less-than and unsigned less-than), accumulated across cycles;
-- bitwise XOR, OR and AND;
-- the result mux toward the register file, which also merges in an external buffer stream `i_buf`.
+| Parameter | Meaning |
+|---|---|
+| `W` | Datapath width in bits per cycle. Graded at 1. |
+| `B` | Most significant bit index, `W-1`. Graded at 0. |
 
-### Parameters
-
-| Parameter | Meaning | Graded value |
-|---|---|---|
-| `W` | Datapath width in bits processed per cycle | 1 |
-| `B` | MSB index of the data ports, equal to `W-1` | 0 |
-
-For W > 1, each description below applies to W-bit vectors, and "MSB" means bit `B`.
-
-### Ports
+## Ports
 
 | Group | Port | Meaning |
 |---|---|---|
-| Clock | `clk` | All state updates on the rising edge |
-| State | `i_en` | A serial step is active: propagate the carry and capture the compare result |
-| State | `i_cnt0` | The current step is the first (least significant) one of a pass |
-| State | `o_cmp` | Comparison result for the current step (combinational) |
-| Control | `i_sub` | 1 = subtract (invert operand B, initial carry 1), 0 = add |
-| Control | `i_bool_op` | Selects the bitwise operation |
-| Control | `i_cmp_eq` | 1 = `o_cmp` is the equality result, 0 = less-than result |
-| Control | `i_cmp_sig` | 1 = signed comparison, 0 = unsigned |
-| Control | `i_rd_sel` | Independent enables for the result sources: bit 0 adder, bit 1 set-less-than, bit 2 boolean |
-| Data | `i_rs1` | Operand A |
-| Data | `i_op_b` | Operand B |
-| Data | `i_buf` | External data ORed into the result |
-| Data | `o_rd` | Result (combinational) |
+| Clock | `clk` | Rising-edge clock. There is no reset input. |
+| State | `i_en` | The current cycle processes a bit of an operation. |
+| State | `i_cnt0` | The current cycle is bit position 0. |
+| State | `o_cmp` | Comparison result. |
+| Control | `i_sub` | Selects subtraction (1) or addition (0). |
+| Control | `i_bool_op` | Selects the bitwise function. |
+| Control | `i_cmp_eq` | Selects equality (1) or less-than (0) on `o_cmp`. |
+| Control | `i_cmp_sig` | Selects signed (1) or unsigned (0) less-than. |
+| Control | `i_rd_sel` | Enables result sources onto `o_rd`; bits are independent. |
+| Data | `i_rs1` | First operand bit. |
+| Data | `i_op_b` | Second operand bit. |
+| Data | `i_buf` | External bit ORed into the result. |
+| Data | `o_rd` | Result bit. |
 
-There is **no reset port**.
+## Behaviour and timing contract
 
-### State
+Both outputs are combinational (zero latency) functions of the current inputs and of two pieces of history defined below. Neither output is registered. `i_en` has no direct combinational effect on either output; it only affects how history advances at rising edges.
 
-There are exactly two bits of state at W = 1. Suggested names, which may help the equivalence checker match registers, are `add_cy_r` (W bits wide) and `cmp_r` (1 bit). Neither has a reset or a specified initial value.
+### History: carry-in
 
-| Register | Update on each rising edge of `clk` |
-|---|---|
-| `add_cy_r` | Updates every cycle. Bit 0 becomes the adder carry-out if `i_en` = 1, otherwise `i_sub`. All higher bits (W > 1) are always loaded with 0. |
-| `cmp_r` | If `i_en` = 1, takes the current value of `o_cmp`. Otherwise it holds. |
+The carry-in used in a cycle is determined entirely by the immediately preceding rising edge:
 
-`i_cnt0` does not clear or load either register by itself.
+- If `i_en` was 1 at that edge, the carry-in equals the adder carry-out of the cycle ending at that edge.
+- If `i_en` was 0 at that edge, the carry-in equals the value `i_sub` had at that edge.
 
-### Combinational behaviour
+A disabled cycle therefore does not preserve a carry. It replaces it with `i_sub`. `i_cnt0` has no effect on the carry-in.
 
-#### Adder
+### History: previous compare
 
-- Effective operand B: `i_op_b` with every bit XORed with `i_sub`.
-- `{carry_out, sum}` = `i_rs1` + effective B + `add_cy_r`, an unsigned addition producing W+1 bits.
-- The carry-in is the registered `add_cy_r`, not `i_sub` directly.
+This is the value `o_cmp` had at the most recent rising edge where `i_en` was 1, under whatever controls applied then. It is unchanged across any number of disabled edges. It is captured on every enabled edge, regardless of `i_cmp_eq`, `i_rd_sel` or `i_cnt0`.
 
-#### Less-than
+### Sum and carry-out
 
-- `a_x` = `i_rs1[B]` AND `i_cmp_sig`.
-- `b_x` = `i_op_b[B]` AND `i_cmp_sig`. This uses the raw `i_op_b`, not the version inverted by `i_sub`.
-- `lt` = `a_x` XOR (NOT `b_x`) XOR `carry_out`. This is a single bit: the low bit of the sum of those three terms.
-- `carry_out` is the adder carry above, whatever the value of `i_sub`. The formula applies on every cycle, not only the last one of a pass.
+The adder adds three bits: `i_rs1`, (`i_op_b` XOR `i_sub`) and the carry-in. The **sum** is the low bit of this total and the **carry-out** is the high bit. The current `i_sub` always controls the operand inversion, even if it differs from the value that seeded the carry-in.
 
-#### Equality
+Multi-cycle effect: after at least one disabled edge with `i_sub` stable, successive enabled cycles present the bits of `i_rs1 + i_op_b`, or of `i_rs1 - i_op_b` in two's complement, LSB first. The final carry is discarded unless another enabled cycle follows.
 
-- `eq` = 1 only if all W bits of `sum` are 0 **and** (`cmp_r` OR `i_cnt0`) is 1.
-- When `i_cnt0` = 1, the history in `cmp_r` is overridden. Otherwise a previous 0 keeps the result at 0.
-- Equality is judged on the adder output, so it means operand equality only when subtracting. The logic does not enforce this.
+### `o_cmp`
 
-#### Compare output
+**Equality (`i_cmp_eq` = 1):** `o_cmp` is 1 exactly when the current sum is 0 AND (`i_cnt0` is 1 OR the previous compare is 1). With `i_sub` = 1, and `i_cnt0` marking the first enabled cycle, this accumulates "all difference bits so far are zero".
 
-- `o_cmp` = `eq` if `i_cmp_eq` = 1, else `lt`.
-- `o_cmp` does not depend on `i_en` or `i_rd_sel`.
+**Less-than (`i_cmp_eq` = 0):** let a = `i_rs1` AND `i_cmp_sig`, and b = `i_op_b` AND `i_cmp_sig`. Then `o_cmp` = a XOR (NOT b) XOR carry-out. Here b uses the raw `i_op_b`, not the version inverted by `i_sub`, while the carry-out comes from the adder as defined above. This formula applies for any `i_sub`, in every bit position, enabled or not. In a subtraction, its value in the MSB cycle is the signed or unsigned result of `i_rs1 < i_op_b`.
 
-`cmp_r` is shared by both modes. It stores whichever result `i_cmp_eq` selected. So after less-than steps, a following equality step with `i_cnt0` = 0 uses the stored less-than value as its history.
-
-#### Boolean result (bitwise)
-
-| `i_bool_op` | Result |
-|---|---|
-| 2'b00 | `i_rs1` XOR `i_op_b` |
-| 2'b01 | 0 (used during shifts, so only `i_buf` contributes) |
-| 2'b10 | `i_rs1` OR `i_op_b` |
-| 2'b11 | `i_rs1` AND `i_op_b` |
-
-`i_sub` has no effect on the boolean result.
-
-#### Set-less-than result
-
-- Bit 0 = `cmp_r` AND `i_cnt0`. It uses the registered value, not the current `o_cmp`.
-- Bits B down to 1 (only present when W > 1) are 0.
-
-#### Result mux
+### `o_rd`
 
 `o_rd` is the bitwise OR of:
 
-1. `i_buf`, always, unconditionally;
-2. `sum`, if `i_rd_sel[0]`;
-3. the set-less-than result, if `i_rd_sel[1]`;
-4. the boolean result, if `i_rd_sel[2]`.
+- `i_buf` (always included);
+- the sum, if `i_rd_sel[0]` = 1;
+- the set-less-than bit, if `i_rd_sel[1]` = 1;
+- the boolean result, if `i_rd_sel[2]` = 1.
 
-The select is not one-hot encoded and has no priority. Any of the 8 values is legal, multiple enabled sources are ORed together, and 3'b000 gives `o_rd` = `i_buf`. `o_rd` does not depend on `i_en`.
+The **set-less-than bit** is (previous compare AND `i_cnt0`). It is 0 whenever `i_cnt0` = 0. For W > 1, only bit 0 can be nonzero. In normal use, a compare runs over a whole word, and its final result then appears as bit 0 of the next word-length pass.
 
-### Timing
+## Port encodings
 
-- `o_cmp` and `o_rd` are purely combinational, with zero latency from the inputs and the current register values. There are no handshakes.
-- **Carry:** while `i_en` = 0, the carry register reloads `i_sub` each cycle. The first enabled step after an idle cycle therefore has carry-in equal to the `i_sub` value sampled in that preceding idle cycle. During consecutive enabled cycles, each step uses the carry-out of the previous one.
-- **Compare:** after the last enabled step of a pass, `cmp_r` holds that step's `o_cmp` through any number of idle cycles. In a later pass, the set-less-than path emits it on the step where `i_cnt0` = 1.
-
-### Corner cases
-
-- `i_sub` changing while `i_en` = 1 immediately affects operand inversion. It does not affect the current carry-in, which is already registered.
-- `i_cnt0` may be 1 while `i_en` = 0. It still affects `o_cmp` (equality mode) and `o_rd` (set-less-than path), but `cmp_r` does not update.
-- `i_cnt0` = 1 does not force the carry-in to `i_sub`.
-- If `i_en` = 1 and `i_cnt0` = 1 with the set-less-than path selected, `o_rd` shows the old `cmp_r` in that cycle, and `cmp_r` takes the new `o_cmp` at the edge.
-- The testbench's reset has no connection to this module. `add_cy_r` becomes defined after the first clock edge, given defined inputs. `cmp_r` is unknown in simulation until the first edge with `i_en` = 1 that captures a defined value.
-
-### Submodules
-
-None. The module is self-contained.
-
-### Where it is used
-
-`design/serv_top.v` (module `serv_top`) instantiates it once as `alu`, passing `.W(W)` and leaving `B` at its default.
-
-| Port | Connected to in `serv_top` |
+| `i_bool_op` | Boolean result |
 |---|---|
-| `clk` | `clk` |
-| `i_en` | `cnt_en` |
-| `i_cnt0` | `cnt0` |
+| 2'b00 | `i_rs1` XOR `i_op_b` |
+| 2'b01 | 0 |
+| 2'b10 | `i_rs1` OR `i_op_b` |
+| 2'b11 | `i_rs1` AND `i_op_b` |
+
+| `i_rd_sel` bit | Source enabled |
+|---|---|
+| bit 0 (value 3'b001) | add/subtract sum |
+| bit 1 (value 3'b010) | set-less-than |
+| bit 2 (value 3'b100) | boolean result |
+
+## Corner cases
+
+- `i_rd_sel` = 3'b000 gives `o_rd` = `i_buf`. Multiple set bits OR their sources together, with no priority.
+- All control combinations are legal and follow the formulas above. `i_bool_op` and `i_sub` are not gated by `i_rd_sel`.
+- `i_cnt0` takes effect whether or not `i_en` is 1, and may be asserted in any cycle or in consecutive cycles.
+- Back-to-back enabled operations with no disabled edge between them carry both the carry and the previous compare across the boundary. `i_cnt0` does not restart the addition.
+- With `i_cnt0` = 1, equality depends only on the current sum. The set-less-than bit still reflects the earlier enabled compare.
+- Nothing is cleared or reset. Before the first rising edge the carry-in is undefined. Before the first enabled edge the previous compare is undefined. No particular initial value is required.
+
+## Where it is used
+
+`design/serv_top.v` (module `serv_top`) instantiates it once, as `alu`, passing `W`.
+
+| Port | Connected signal in `serv_top` |
+|---|---|
+| `i_en`, `i_cnt0` | `cnt_en`, `cnt0` (core sequencing) |
+| `i_sub`, `i_bool_op`, `i_cmp_eq`, `i_cmp_sig`, `i_rd_sel` | `alu_sub`, `alu_bool_op`, `alu_cmp_eq`, `alu_cmp_sig`, `alu_rd_sel` (instruction decode) |
+| `i_rs1` | `rs1` (register file read data) |
+| `i_op_b` | `op_b` (second operand: register or immediate) |
+| `i_buf` | `bufreg_q` (buffer register output) |
 | `o_cmp` | `alu_cmp` |
-| `i_sub` | `alu_sub` |
-| `i_bool_op` | `alu_bool_op` |
-| `i_cmp_eq` | `alu_cmp_eq` |
-| `i_cmp_sig` | `alu_cmp_sig` |
-| `i_rd_sel` | `alu_rd_sel` |
-| `i_rs1` | `rs1` |
-| `i_op_b` | `op_b` |
-| `i_buf` | `bufreg_q` |
-| `o_rd` | `alu_rd`, which feeds `i_alu_rd` of the `serv_rf_if` instance `rf_if` |
+| `o_rd` | `alu_rd`, which feeds `i_alu_rd` of `serv_rf_if` |
 
 ---
 

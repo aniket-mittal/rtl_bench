@@ -1,8 +1,8 @@
 # Implement `ibex_alu` in ibex
 
-This folder holds a large design, lowRISC/ibex (https://github.com/lowRISC/ibex), with the body of one module, `ibex_alu`, removed. `ibex_alu.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, lowRISC/ibex (https://github.com/lowRISC/ibex), with the body of one module, `ibex_alu`, removed. `ibex_alu.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `ibex_alu` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `ibex_alu` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/ibex_ex_block.v` (module `ibex_ex_block`).
 
@@ -12,269 +12,128 @@ The original is SystemVerilog; every file here was converted to Verilog-2005 wit
 
 ## Purpose
 
-`ibex_alu` is the integer ALU of the Ibex RISC-V core, used in the execute block. It provides:
-
-- a shared 33-bit adder, also borrowed by the multiplier/divider
-- comparisons
-- shifts
-- bitwise logic
-- the bit-manipulation (B extension) operations of the selected configuration
-- the first/second-cycle data path for two-cycle bit-manipulation instructions, whose intermediate value is stored in registers **outside** this module
-
-The module is **purely combinational**. It has no clock, no reset and no internal state, and every output is a function of the current inputs only.
+`ibex_alu` is the integer ALU of the Ibex execute stage. It performs addition and subtraction, comparisons, logic operations, shifts and a subset of the RISC-V bit-manipulation operations. It also lends its adder to the multiplier/divider. Some operations take two cycles, using an intermediate value that is stored **outside** this module.
 
 ## Parameters
 
-`RV32B` selects the bit-manipulation level: 0 = none, 1 = balanced, 2 = OT Earl Grey, 3 = full. **It is graded at RV32B = 1**, and everything below describes that value. At this value, shuffle, crossbar permute, carry-less multiply, CRC, bit compress/decompress and shift-ones are **not** implemented (their exact output values are given below). Other parameter values need not be supported.
+- `RV32B`: bit-manipulation level (0 none, 1 balanced, 2 OTEarlGrey, 3 full). Grading uses **1**, and everything below describes that value.
 
 ## Ports
 
-| Group | Port | Meaning |
+| Group | Ports | Meaning |
 |---|---|---|
-| Control | `operator_i` | Operation code (table below) |
-| | `instr_first_cycle_i` | 1 in the first cycle of an instruction. It affects shift amount, shift direction, CMIX operand inversion and intermediate write enables |
-| Operands | `operand_a_i`, `operand_b_i` | ALU operands |
-| Mult/div adder sharing | `multdiv_operand_a_i`, `multdiv_operand_b_i` | Raw 33-bit adder inputs supplied by the mult/div unit |
-| | `multdiv_sel_i` | 1 = adder uses the mult/div inputs |
-| Intermediate value | `imd_val_q_i` | Two stored 32-bit words. Word 0 is bits [63:32] and word 1 is bits [31:0]. Only word 0 matters here; [31:0] is unused |
-| | `imd_val_d_o` | Next values of those words, same layout |
-| | `imd_val_we_o` | Write enables: bit 0 for word 0, bit 1 for word 1 |
-| Results | `adder_result_o` | 32-bit adder result |
-| | `adder_result_ext_o` | Full 34-bit adder sum |
-| | `result_o` | Selected ALU result |
-| | `comparison_result_o` | Comparison/branch decision |
-| | `is_equal_result_o` | 1 when the adder result is zero |
+| Operation | `operator_i` | Operation code |
+| Operands | `operand_a_i`, `operand_b_i` | 32-bit operands |
+| Sequencing | `instr_first_cycle_i` | 1 in the first cycle of an instruction, 0 in later cycles |
+| Adder sharing | `multdiv_sel_i`, `multdiv_operand_a_i`, `multdiv_operand_b_i` | When selected, the 33-bit multiplier/divider operands drive the adder |
+| Intermediate value | `imd_val_q_i`, `imd_val_d_o`, `imd_val_we_o` | Externally stored value, write data and write enables. Word 0 is bits [63:32], with enable `imd_val_we_o[0]`. Word 1 is bits [31:0], with enable `imd_val_we_o[1]` |
+| Results | `result_o`, `adder_result_o`, `adder_result_ext_o`, `comparison_result_o`, `is_equal_result_o` | Described below |
 
-## Behaviour
+## Behaviour and timing contract
 
-### Operation encodings (decimal values of `operator_i`)
+The module has no clock, no reset and no state. **Every output is a combinational function of the current inputs**, with zero latency. There are no handshakes, stalls or flushes. History matters only through `imd_val_q_i`, which is simply an input; the module must not store anything itself.
 
-| Value | Op | Value | Op | Value | Op |
-|---|---|---|---|---|---|
-| 0 | ADD | 22 | SH1ADD | 44 | SLTU |
-| 1 | SUB | 23 | SH2ADD | 45 | CMOV |
-| 2 | XOR | 24 | SH3ADD | 46 | CMIX |
-| 3 | OR | 25 | LT | 47 | FSL |
-| 4 | AND | 26 | LTU | 48 | FSR |
-| 5 | XNOR | 27 | GE | 49 | BSET |
-| 6 | ORN | 28 | GEU | 50 | BCLR |
-| 7 | ANDN | 29 | EQ | 51 | BINV |
-| 8 | SRA | 30 | NE | 52 | BEXT |
-| 9 | SRL | 31 | MIN | 53 | BCOMPRESS |
-| 10 | SLL | 32 | MINU | 54 | BDECOMPRESS |
-| 11 | SRO | 33 | MAX | 55 | BFP |
-| 12 | SLO | 34 | MAXU | 56 | CLMUL |
-| 13 | ROR | 35 | PACK | 57 | CLMULR |
-| 14 | ROL | 36 | PACKU | 58 | CLMULH |
-| 15 | GREV | 37 | PACKH | 59 | CRC32_B |
-| 16 | GORC | 38 | SEXTB | 60 | CRC32C_B |
-| 17 | SHFL | 39 | SEXTH | 61 | CRC32_H |
-| 18 | UNSHFL | 40 | CLZ | 62 | CRC32C_H |
-| 19 | XPERM_N | 41 | CTZ | 63 | CRC32_W |
-| 20 | XPERM_B | 42 | CPOP | 64 | CRC32C_W |
-| 21 | XPERM_H | 43 | SLT | 65–127 | unused |
+Below, a = `operand_a_i`, b = `operand_b_i`, and Q = `imd_val_q_i[63:32]`. `imd_val_q_i[31:0]` affects no output.
 
-### Adder (active for every operator)
+### Adder (always active)
 
-The adder has two 33-bit inputs, A and B.
+`adder_result_ext_o` is a 34-bit unsigned value. The first matching row applies.
 
-| Condition (in priority order) | A |
+| Condition | `adder_result_ext_o` |
 |---|---|
-| `multdiv_sel_i` = 1 | `multdiv_operand_a_i` |
-| op 22 / 23 / 24 | upper 32 bits = `operand_a_i` shifted left by 1 / 2 / 3 (truncated to 32 bits); bit 0 = 1 |
-| otherwise | {`operand_a_i`, 1} |
+| `multdiv_sel_i` = 1 | `multdiv_operand_a_i` + `multdiv_operand_b_i`, both zero-extended |
+| `operator_i` is 1, 25–34, 43 or 44 (subtract) | Bit 0 = 0; bits [33:1] = a + ~b + 1 (~b is the 32-bit inverse; the sum is taken in 33 bits, zero-extended operands) |
+| `operator_i` is 22, 23 or 24 | Bit 0 = 1; bits [33:1] = A + b in 33 bits, where A is the low 32 bits of a shifted left by 1, 2 or 3 respectively |
+| anything else, including undefined codes | Bit 0 = 1; bits [33:1] = a + b in 33 bits |
 
-| Condition (in priority order) | B |
-|---|---|
-| `multdiv_sel_i` = 1 | `multdiv_operand_b_i` |
-| op in {1, 25–34, 43, 44} | {bitwise NOT of `operand_b_i`, 1} |
-| otherwise | {`operand_b_i`, 0} |
+`adder_result_o` = `adder_result_ext_o[32:1]`.
 
-- `adder_result_ext_o` is the 34-bit unsigned sum A + B (both zero-extended, so the carry lands in bit 33).
-- `adder_result_o` is bits [32:1] of that sum.
-- With the normal inputs, the LSB 1 on A together with the LSB 1 on inverted B produces the +1 needed for two's-complement subtraction.
+### Comparison (always active)
 
-### Comparison (active for every operator)
+- `is_equal_result_o` = 1 iff `adder_result_o` == 0. This holds for every operator and also when `multdiv_sel_i` = 1.
+- Define "ge" as follows. If a[31] == b[31], ge = NOT `adder_result_o[31]`. Otherwise ge = NOT a[31] for signed codes (25, 27, 31, 33, 43), and a[31] for all other codes.
+- `comparison_result_o` is:
+  - for 29: `is_equal_result_o`
+  - for 30: its inverse
+  - for 27, 28, 33, 34: ge
+  - for 25, 26, 31, 32, 43, 44: NOT ge
+  - for every other code: `is_equal_result_o`
 
-- `is_equal_result_o` = (`adder_result_o` == 0). This holds for any operator, including when `multdiv_sel_i` = 1.
-- The comparison is **signed** for ops 25, 27, 31, 33 and 43, and unsigned for all others.
-- "Greater-or-equal" (GE):
-  - If `operand_a_i[31]` equals `operand_b_i[31]`, GE = NOT `adder_result_o[31]`.
-  - Otherwise, GE = `operand_a_i[31]` XOR signed.
-  - The sign bits always come from `operand_a_i` and `operand_b_i`, while the sum may come from the mult/div inputs.
-- `comparison_result_o`:
+`multdiv_sel_i` affects only the adder outputs and whatever derives from them (comparisons, min/max, and adder results on `result_o`). It does not affect logic, shift or other operations, nor the intermediate-value outputs.
 
-| Op | Value |
-|---|---|
-| 29 | is-equal |
-| 30 | NOT is-equal |
-| 27, 28, 33, 34 | GE |
-| 25, 26, 31, 32, 43, 44 | NOT GE |
-| every other code | is-equal |
+## Port encodings
 
 ### Shift amount
 
-This is used by shifts, rotates, funnel shifts, single-bit ops, GREV/GORC and BFP.
+Let s = b[4:0] and s' = (32 − s) mod 32.
 
-- "Funnel" means op 47 or 48.
-- The swap flag S = `operand_b_i[5]` AND funnel. S is 0 for all other ops.
-- Let n = `operand_b_i[4:0]` and c = (32 − n) mod 32.
-- The 5-bit amount `amt` is:
-  - for BFP (55): `operand_b_i[20:16]`, regardless of the cycle flag
-  - otherwise, when `instr_first_cycle_i` = 1: c if S, else n
-  - otherwise, when `instr_first_cycle_i` = 0: n if S, else c
+- For all codes except 47 and 48, the amount n is s when `instr_first_cycle_i` = 1, else s'. This applies even to ordinary single-cycle shifts, single-bit operations and reversals.
+- For funnel codes 47 and 48, let p = `instr_first_cycle_i` XOR b[5]. Then n = s if p = 1, else s'.
 
-This selection applies to **all** non-BFP operators, including single-cycle ones. For example, SLL, SRL, BSET, BEXT or GREV with `instr_first_cycle_i` = 0 use c.
+### `result_o` by `operator_i`
 
-### Shifter
-
-**Direction is left for:**
-
-| Op | Left when |
+| Code(s) | `result_o` |
 |---|---|
-| SLL (10), BFP (55), BSET/BCLR/BINV (49–51) | always |
-| ROL (14) | `instr_first_cycle_i` = 1 |
-| ROR (13) | `instr_first_cycle_i` = 0 |
-| FSL (47) | `instr_first_cycle_i` XOR S = 1 |
-| FSR (48) | `instr_first_cycle_i` XOR S = 0 |
+| 0, 1, 22, 23, 24 (ADD, SUB, SH1/2/3ADD) | `adder_result_o` |
+| 2, 3, 4 (XOR, OR, AND) | a ^ b, a \| b, a & b |
+| 5, 6, 7 (XNOR, ORN, ANDN) | a ^ ~b, a \| ~b, a & ~b |
+| 8 (SRA) | a arithmetic right shift by n |
+| 9, 11, 12 (SRL, SRO, SLO) | a **logical right** shift by n (11 and 12 behave identically to 9 here) |
+| 10 (SLL) | a << n |
+| 25–30, 43, 44 (LT, LTU, GE, GEU, EQ, NE, SLT, SLTU) | zero-extended `comparison_result_o` |
+| 31–34 (MIN, MINU, MAX, MAXU) | a if `comparison_result_o`, else b |
+| 35 (PACK) | {b[15:0], a[15:0]} |
+| 36 (PACKU) | {b[31:16], a[31:16]} |
+| 37 (PACKH) | {16'b0, b[7:0], a[7:0]} |
+| 38, 39 (SEXTB, SEXTH) | a[7:0], a[15:0] sign-extended |
+| 40, 41, 42 (CLZ, CTZ, CPOP) | leading zeros, trailing zeros (32 if a = 0), number of ones in a |
+| 49, 50, 51 (BSET, BCLR, BINV) | a \| (1<<n), a & ~(1<<n), a ^ (1<<n) |
+| 52 (BEXT) | zero-extended a[n] |
+| 15 (GREV) | Start from a. If n[0], reverse the bit order within each byte. If n[3], reverse the order of the four bytes. Other bits of n are ignored |
+| 16 (GORC) | Start from a. If n[0], each byte becomes 0xFF if nonzero, else 0x00. If n[3], then reverse the byte order (a swap, **not** an OR) |
+| 55 (BFP) | off = b[20:16]; len = b[27:24], with 0 meaning 16; M = 2^len − 1. Result = (a & ~(M<<off)) \| ((b & M)<<off), truncated to 32 bits. Independent of `instr_first_cycle_i` |
+| 13, 14, 47, 48, 45, 46 | Two-cycle operations, below |
+| 17–21, 53, 54, 56–64, 65–127 | 0 (shuffle, crossbar, compress/decompress, carry-less multiply, CRC, undefined) |
 
-All other ops shift right, **including SLO (12)**.
+### Two-cycle operations
 
-**Shift result** (call it SR):
+The formulas depend only on current inputs, so `result_o` is driven by them in both cycles.
 
-| Op | SR |
-|---|---|
-| BSET/BCLR/BINV | 1 << `amt` |
-| BFP | M << `amt` (M is defined under BFP below), truncated to 32 bits |
-| SRA (8) | arithmetic right shift of `operand_a_i` by `amt` |
-| any other left case | `operand_a_i` << `amt` |
-| any other right case | logical `operand_a_i` >> `amt` |
+**Rotates and funnel shifts.** Define the current partial shift T:
 
-At RV32B = 1 no ones are ever shifted in, so SRO and SLO both give a logical right shift.
-
-### Bitwise logic
-
-- The second operand is NOT `operand_b_i` for ops 5, 6 and 7, and for op 46 when `instr_first_cycle_i` = 0. Otherwise it is `operand_b_i`.
-- The function is OR for ops 3 and 6, AND for ops 4 and 7, and XOR otherwise.
-- CMIX always uses the AND of `operand_a_i` with this (possibly inverted) second operand.
-
-### Bit counting
-
-- CLZ gives the number of leading zeros of `operand_a_i`, and CTZ the number of trailing zeros. Both give 32 for a zero input.
-- CPOP gives the number of set bits in `operand_a_i`.
-- Results are zero-extended to 32 bits.
-
-### Min/max, pack, sign extension
-
-- MIN/MINU/MAX/MAXU (31–34): `operand_a_i` if `comparison_result_o` is 1, else `operand_b_i`.
-- PACK (35): {b[15:0], a[15:0]}.
-- PACKU (36): {b[31:16], a[31:16]}.
-- PACKH (37): {16 zeros, b[7:0], a[7:0]}.
-- SEXTB (38): a[7:0] sign-extended.
-- SEXTH (39): a[15:0] sign-extended.
-
-Here a and b are `operand_a_i` and `operand_b_i`.
-
-### Single-bit ops
-
-| Op | Result |
-|---|---|
-| BSET | a OR SR |
-| BCLR | a AND NOT SR |
-| BINV | a XOR SR |
-| BEXT | {31 zeros, SR[0]}, i.e. bit `amt` of a |
-
-### GREV / GORC (balanced subset)
-
-Start with `operand_a_i` and apply up to five stages in order, with swap distances 1, 2, 4, 8 and 16. Each stage exchanges adjacent groups of that many bits.
-
-- Stages 1, 2 and 4 are **all** enabled by `amt[0]`.
-- Stages 8 and 16 are **both** enabled by `amt[3]`.
-- `amt` bits 1, 2 and 4 are ignored.
-- A disabled stage passes its input through.
-- In stages 1, 2 and 4, GORC (16) ORs the swapped value with the stage input; GREV (15) takes only the swapped value.
-- Stages 8 and 16 are a **pure swap for both GREV and GORC** (no OR).
-
-### BFP (55)
-
-- The length L is `operand_b_i[27:24]`, with 0 meaning 16 (range 1–16).
-- The offset is `operand_b_i[20:16]`.
-- M is a mask with the low L bits set.
-- Result = (`operand_a_i` AND NOT (M << offset)) OR ((`operand_b_i` AND M) << offset), truncated to 32 bits.
-
-### Two-cycle operations and the intermediate-value outputs
-
-Q is `imd_val_q_i[63:32]`.
-
-| Op | Multicycle result | `imd_val_d_o` [63:32] | `imd_val_we_o` |
+| Code | When selector = 1 | When selector = 0 | Selector |
 |---|---|---|---|
-| CMOV (45) | `operand_a_i` if `operand_b_i` (all 32 bits) == 0, else Q | `operand_a_i` | 01 if first cycle, else 00 |
-| CMIX (46) | Q OR (`operand_a_i` AND second logic operand) | that AND term | 01 if first cycle, else 00 |
-| ROR, ROL, FSL, FSR (13, 14, 47, 48) | if `amt` == 0: `operand_a_i` when S = 1, else Q. If `amt` ≠ 0: Q OR SR | SR | 01 if first cycle, else 00 |
-| **every other code**, including 53, 54, 59–64 and unused ones | 0 | `operand_a_i` | 00 |
+| 14 (ROL), 47 (FSL) | a << s | a >> s' (logical) | ROL: `instr_first_cycle_i`; FSL: p |
+| 13 (ROR), 48 (FSR) | a >> s (logical) | a << s' | ROR: `instr_first_cycle_i`; FSR: p |
 
-- `imd_val_d_o[31:0]` is always 0.
-- `imd_val_we_o[1]` is always 0.
-- None of these three-column outputs depends on `multdiv_sel_i`.
-- The multicycle result is computed in both cycles; it is not gated by the cycle flag.
+- If n ≠ 0: `result_o` = Q \| T.
+- If n = 0: `result_o` = a when the code is 47 or 48 and b[5] = 1; otherwise Q.
+- `imd_val_d_o` = {T, 32'b0}.
 
-### `result_o` selection
+**45 (CMOV).** `result_o` = a if b == 0, else Q. `imd_val_d_o` = {a, 32'b0}.
 
-| Ops | `result_o` |
-|---|---|
-| 2–7 | bitwise logic result |
-| 0, 1, 22–24 | `adder_result_o` |
-| 8–12 | SR |
-| 25–30, 43, 44 | `comparison_result_o`, zero-extended |
-| 31–34 | min/max |
-| 35–37 | pack |
-| 38, 39 | sign extension |
-| 40–42 | bit count |
-| 13, 14, 45–48, 53, 54, 59–64 | multicycle result (so 53, 54 and 59–64 give 0) |
-| 49–52 | single-bit result |
-| 15, 16 | GREV/GORC |
-| 55 | BFP |
-| 17–21, 56–58 | 0 (unimplemented at this level) |
-| 65–127 | 0 |
+**46 (CMIX).** T = a & b in the first cycle, a & ~b otherwise. `result_o` = Q \| T. `imd_val_d_o` = {T, 32'b0}.
 
-## Timing
+### Intermediate-value outputs
 
-- All outputs respond combinationally in the same cycle, with zero latency and no handshake.
-- Two-cycle ops work through the external registers:
-  1. In the first cycle (`instr_first_cycle_i` = 1), `imd_val_we_o[0]` asks for word 0 to be captured.
-  2. In the second cycle (flag 0), the module combines `imd_val_q_i[63:32]` with the new partial result.
-- For funnel shifts, the surrounding core changes `operand_a_i` between the two cycles. The ALU itself does not track this.
+- `imd_val_we_o` = 2'b01 only when `operator_i` is 13, 14, 45, 46, 47 or 48 **and** `instr_first_cycle_i` = 1. Otherwise it is 2'b00. It is never 2'b10 or 2'b11.
+- For every code other than those six (including 53, 54, 59–64 and undefined codes), `imd_val_d_o` = {a, 32'b0}.
 
 ## Corner cases
 
-- Inputs may be arbitrary every cycle. The cycle flag, Q and the operands need not be consistent with each other.
-- For rotates and funnel shifts with `operand_b_i[4:0]` = 0, `amt` is 0 in both cycles. The special-case result above then applies, even in the first cycle. For ROL/ROR, S = 0, so the result is Q.
-- `multdiv_sel_i` overrides only the adder inputs. Its effects propagate to both adder outputs, `is_equal_result_o`, `comparison_result_o`, and any `result_o` that depends on the adder or comparison (including min/max selection). It does not affect the shifter, logic or other units.
-- SH1ADD–SH3ADD never invert B.
-- `reset` has no relevance, since the module has none.
-
-## Submodules
-
-None. The original instantiates no other design modules.
+- s = 0 gives s' = 0.
+- Back-to-back or changing operators need no special handling.
+- `instr_first_cycle_i` = 0 may occur with any operator and any `imd_val_q_i`; the formulas still apply.
+- With `multdiv_sel_i` = 1, comparisons still use a[31] and b[31] together with the multdiv-driven `adder_result_o[31]`.
 
 ## Where it is used
 
-`design/ibex_ex_block.v`, module `ibex_ex_block`, instantiates it as `alu_i` and passes `RV32B` through.
+`design/ibex_ex_block.v` (module `ibex_ex_block`) instantiates it:
 
-| ALU port | Connected to in `ibex_ex_block` |
-|---|---|
-| `operator_i` | `alu_operator_i` |
-| `operand_a_i`, `operand_b_i` | `alu_operand_a_i`, `alu_operand_b_i` |
-| `instr_first_cycle_i` | `alu_instr_first_cycle_i` |
-| `imd_val_q_i` | `alu_imd_val_q` |
-| `imd_val_d_o`, `imd_val_we_o` | `alu_imd_val_d`, `alu_imd_val_we` |
-| `multdiv_operand_a_i`, `multdiv_operand_b_i` | `multdiv_alu_operand_a`, `multdiv_alu_operand_b`, driven by the mult/div unit |
-| `multdiv_sel_i` | `multdiv_sel` |
-| `adder_result_o` | `alu_adder_result_ex_o` (also fed to the mult/div unit) |
-| `adder_result_ext_o` | `alu_adder_result_ext` (fed to the mult/div unit) |
-| `result_o` | `alu_result` |
-| `comparison_result_o` | `alu_cmp_result` |
-| `is_equal_result_o` | `alu_is_equal_result` (the mult/div unit's equal-to-zero input in the slow variant) |
+- `operator_i`, `operand_a_i`, `operand_b_i` and `instr_first_cycle_i` come from the block's `alu_*` inputs.
+- `multdiv_operand_a_i`, `multdiv_operand_b_i` and `multdiv_sel_i` come from the multiplier/divider logic.
+- `imd_val_q_i` is `alu_imd_val_q`, taken from the execute stage's intermediate-value storage. `imd_val_d_o` and `imd_val_we_o` feed back to that storage.
+- The adder and equality outputs are also consumed by the multiplier/divider.
 
 ---
 

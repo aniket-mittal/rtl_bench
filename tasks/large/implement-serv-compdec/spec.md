@@ -1,154 +1,104 @@
 # Implement `serv_compdec` in serv
 
-This folder holds a large design, olofk/serv (https://github.com/olofk/serv), with the body of one module, `serv_compdec`, removed. `serv_compdec.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, olofk/serv (https://github.com/olofk/serv), with the body of one module, `serv_compdec`, removed. `serv_compdec.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `serv_compdec` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `serv_compdec` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/serv_top.v` (module `serv_top`).
 
 ## Purpose
 
-`serv_compdec` is the RISC-V compressed-instruction (RVC) expander of the SERV core. It sits on the instruction-fetch return path. It takes the 32-bit word from the instruction bus and, if it holds a 16-bit compressed instruction in its low half, produces the equivalent 32-bit instruction. Otherwise it passes the word through unchanged. It also registers a flag saying whether the last acknowledged instruction was expanded.
+`serv_compdec` is the compressed-instruction (RISC-V "C" extension, RV32) expander on the SERV core's instruction fetch path. It turns a 16-bit compressed instruction on the fetch data bus into the equivalent 32-bit instruction, passes other words through, and records whether the last acknowledged fetch was expanded.
 
 ## Parameters
 
-None. The module has no parameters.
+None.
 
 ## Ports
 
-| Port | Direction | Meaning |
+| Port | Dir | Meaning |
 |---|---|---|
-| `i_clk` | in | Clock. Only `o_iscomp` uses it (rising edge). |
-| `i_instr` | in | Raw instruction word from the instruction bus. |
-| `i_ack` | in | Instruction-bus acknowledge. It is the load enable for `o_iscomp`. |
-| `o_instr` | out | Expanded or passed-through instruction (combinational). |
-| `o_iscomp` | out | Registered "instruction was compressed/expanded" flag. |
+| `i_clk` | in | Clock, rising edge active |
+| `i_instr` | in | Fetched instruction word; a compressed instruction occupies bits [15:0] |
+| `i_ack` | in | Fetch acknowledge; qualifies the update of `o_iscomp` |
+| `o_instr` | out | Expanded or passed-through 32-bit instruction |
+| `o_iscomp` | out (reg) | Registered "was compressed" indication |
 
-There is no reset port.
+## Behaviour and timing contract
 
-## Behaviour
+- **`o_instr`** is purely combinational in `i_instr`, with zero latency. It does not depend on `i_ack`, `i_clk` or any history. It is driven by the decode below in every cycle, whether or not `i_ack` is high.
+- **Passthrough cases:** `o_instr` = `i_instr` (all 32 bits) when either:
+  - `i_instr[1:0]` = 11, or
+  - `i_instr[1:0]` = 00 and `i_instr[15:14]` = 10.
+- **All other inputs** are expanded as tabulated below. `i_instr[31:16]` then has no effect.
+- **`o_iscomp`** changes only on a rising edge of `i_clk` where `i_ack` = 1. It then takes 0 if the `i_instr` sampled at that edge is a passthrough case, and 1 otherwise. The new value is visible after the edge (one cycle latency). With `i_ack` = 0 it holds. Back-to-back acknowledges update it on every edge.
+- There is **no reset** and no defined initial value. `o_iscomp` is meaningful only after the first acknowledged edge. There are no handshakes, stalls or flushes beyond this.
 
-### Definitions
+## Port encodings: expansion
 
-- `i[n]` means bit n of `i_instr`.
-- Concatenations `{…}` are listed MSB first.
-- `N×b` means bit b replicated N times.
-- `rd'` = `{01, i[9:7]}` (5 bits, x8–x15).
-- `rs2'` = `{01, i[4:2]}`.
-- `R` = `i[11:7]` (full 5-bit register field).
-- `imm6s` = `{7×i[12], i[6:2]}` (12 bits).
+Notation: b[n] means `i_instr[n]`. R2 = b[6:2], RD = b[11:7]. P = 8 + b[9:7] and Q = 8 + b[4:2] (5-bit register numbers). S6 is the 6-bit value {b[12], b[6:2]}, sign-extended to the target width.
 
-Opcodes (7 bits): LOAD 0x03, OP_IMM 0x13, STORE 0x23, OP 0x33, LUI 0x37, BRANCH 0x63, JALR 0x67, JAL 0x6F.
+Outputs are standard RV32I formats. Opcodes: LOAD 0x03, OP-IMM 0x13, STORE 0x23, OP 0x33, LUI 0x37, BRANCH 0x63, JALR 0x67, JAL 0x6F. Immediate bits not listed are 0. For S, B and J formats, the immediate bits are scattered in the standard RV32I positions.
 
-### Pass-through ("not expanded") condition
+### Quadrant `i_instr[1:0]` = 00 (selected by b[15:14] only; b[13] is ignored)
 
-Define `pass` as true when either:
-
-- `i[1:0] = 11` (a normal 32-bit instruction), or
-- `i[1:0] = 00` and `i[15:14] = 10` (unsupported C0 group, `i[13]` either value).
-
-When `pass` is true, `o_instr = i_instr`, all 32 bits.
-
-In every other case `o_instr` is the expansion below. This includes reserved, illegal, hint and floating-point encodings, such as an all-zero low half. No other illegality checks exist.
-
-Expansions depend only on `i[15:0]`. `i[31:16]` has no effect when `pass` is false.
-
-### Quadrant `i[1:0] = 00` (selected by `i[15:14]` only; `i[13]` ignored)
-
-| `i[15:14]` | Meaning | `o_instr` |
-|---|---|---|
-| 00 | addi4spn | `{00, i[10:7], i[12:11], i[5], i[6], 00, 00010, 000, rs2', OP_IMM}` |
-| 01 | lw | `{00000, i[5], i[12:10], i[6], 00, rd', 010, rs2', LOAD}` |
-| 10 | unsupported | pass-through |
-| 11 | sw | `{00000, i[5], i[12], rs2', rd', 010, i[11:10], i[6], 00, STORE}` |
-
-Here `rd'` (`{01, i[9:7]}`) is the base register rs1'.
-
-### Quadrant `i[1:0] = 01` (selected by `i[15:13]`)
-
-| `i[15:13]` | Meaning | `o_instr` |
-|---|---|---|
-| 000 | addi / nop | `{imm6s, R, 000, R, OP_IMM}` |
-| 001, 101 | jal, j | `{i[12], i[8], i[10:9], i[6], i[7], i[2], i[11], i[5:3], 9×i[12], 0000, ~i[15], JAL}`. So rd is x1 for 001 and x0 for 101. |
-| 010 | li | `{imm6s, 00000, 000, R, OP_IMM}` |
-| 011, `R ≠ 2` (includes R = 0) | lui | `{15×i[12], i[6:2], R, LUI}` |
-| 011, `R = 2` | addi16sp | `{3×i[12], i[4:3], i[5], i[2], i[6], 0000, 00010, 000, 00010, OP_IMM}` |
-| 100 | ALU group | see below |
-| 110, 111 | beqz, bnez | `{4×i[12], i[6:5], i[2], 00000, rd', 00, i[13], i[11:10], i[4:3], i[12], BRANCH}` |
-
-ALU group (`i[15:13] = 100`), selected by `i[11:10]`:
-
-| `i[11:10]` | Meaning | `o_instr` |
-|---|---|---|
-| 00, 01 | srli, srai | `{0, i[10], 00000, i[6:2], rd', 101, rd', OP_IMM}`. `i[12]` is ignored. |
-| 10 | andi | `{imm6s, rd', 111, rd', OP_IMM}` |
-| 11 | register-register | `{f7, rs2', rd', f3, rd', OP}`. `i[12]` is ignored. |
-
-For the register-register case, `i[6:5]` selects:
-
-| `i[6:5]` | Operation | f7 | f3 |
+| b[15:14] | Result | Fields | Immediate |
 |---|---|---|---|
-| 00 | sub | 0100000 | 000 |
-| 01 | xor | 0000000 | 100 |
-| 10 | or | 0000000 | 110 |
-| 11 | and | 0000000 | 111 |
+| 00 | addi (OP-IMM, f3=000) | rd=Q, rs1=2 | imm[9:6]=b[10:7], imm[5:4]=b[12:11], imm[3]=b[5], imm[2]=b[6] |
+| 01 | lw (LOAD, f3=010) | rd=Q, rs1=P | imm[6]=b[5], imm[5:3]=b[12:10], imm[2]=b[6] |
+| 11 | sw (STORE, f3=010) | rs2=Q, rs1=P | same as lw |
+| 10 | passthrough | | |
 
-### Quadrant `i[1:0] = 10` (selected by `i[15:14]` only; `i[13]` ignored)
+### Quadrant 01 (selected by b[15:13])
 
-| `i[15:14]` | Meaning | `o_instr` |
+| b[15:13] | Result | Fields | Immediate |
+|---|---|---|---|
+| 000 | addi (OP-IMM, f3=000) | rd=rs1=RD | S6, 12-bit |
+| 001 | jal (JAL) | rd=1 | J immediate J, below |
+| 101 | jal (JAL) | rd=0 | J immediate J, below |
+| 010 | addi (OP-IMM, f3=000) | rd=RD, rs1=0 | S6, 12-bit |
+| 011, RD≠2 | lui (LUI) | rd=RD | instr[31:12] = S6 sign-extended to 20 bits |
+| 011, RD=2 | addi (OP-IMM, f3=000) | rd=rs1=2 | 12-bit: imm[11:9]=b[12], imm[8:7]=b[4:3], imm[6]=b[5], imm[5]=b[2], imm[4]=b[6] |
+| 110 / 111 | beq / bne (BRANCH, f3=000 / 001) | rs1=P, rs2=0 | imm[12:8]=b[12], imm[7:6]=b[6:5], imm[5]=b[2], imm[4:3]=b[11:10], imm[2:1]=b[4:3], imm[0]=0 |
+| 100 | ALU group, below | rd=rs1=P | |
+
+J immediate (21-bit): imm[20:11]=b[12], imm[10]=b[8], imm[9:8]=b[10:9], imm[7]=b[6], imm[6]=b[7], imm[5]=b[2], imm[4]=b[11], imm[3:1]=b[5:3], imm[0]=0.
+
+ALU group (b[15:13]=100):
+
+| b[11:10] | b[6:5] | Result |
 |---|---|---|
-| 00 | slli | `{0000000, i[6:2], R, 001, R, OP_IMM}`. `i[12]` is ignored. |
-| 01 | lwsp | `{0000, i[3:2], i[12], i[6:4], 00, 00010, 010, R, LOAD}` |
-| 10 | jr / mv / ebreak / jalr / add | see below |
-| 11 | swsp | `{0000, i[8:7], i[12], i[6:2], 00010, 010, i[11:9], 00, STORE}` |
+| 00 or 01 | any | OP-IMM, f3=101; instr[31]=0, instr[30]=b[10] (srli/srai), instr[29:25]=0, shamt instr[24:20]=R2 |
+| 10 | any | andi: OP-IMM, f3=111, imm = S6 (12-bit) |
+| 11 | 00 | sub: OP, f3=000, f7=0x20, rs2=Q |
+| 11 | 01 | xor: OP, f3=100, f7=0, rs2=Q |
+| 11 | 10 | or: OP, f3=110, f7=0, rs2=Q |
+| 11 | 11 | and: OP, f3=111, f7=0, rs2=Q |
 
-For `i[15:14] = 10`, in this order of decision:
+### Quadrant 10 (selected by b[15:14] only; b[13] is ignored)
 
-| `i[12]` | `i[6:2]` | `R` | Meaning | `o_instr` |
-|---|---|---|---|---|
-| 0 | ≠ 0 | any | mv | `{0000000, i[6:2], 00000, 000, R, OP}` |
-| 0 | = 0 | any (including 0) | jr | `{12 zeros, R, 000, 00000, JALR}` |
-| 1 | ≠ 0 | any | add | `{0000000, i[6:2], R, 000, R, OP}` |
-| 1 | = 0 | = 0 | ebreak | constant `0x00100073` |
-| 1 | = 0 | ≠ 0 | jalr | `{12 zeros, R, 000, 00001, JALR}` |
-
-### `o_iscomp` (the only state)
-
-- It is a single flip-flop.
-- On a rising edge of `i_clk` with `i_ack = 1`, it loads `NOT pass`, evaluated from the `i_instr` present at that edge.
-- With `i_ack = 0`, it holds its value.
-- It has no reset and no initialisation. Its value is undefined until the first acknowledged edge. Do not add a reset or an initial value.
-
-## Timing
-
-- `o_instr` is purely combinational from `i_instr`, with zero latency. It does not depend on `i_ack`, the clock or any state.
-- `o_iscomp` reflects an acknowledged instruction from the cycle after the `i_ack` edge, and holds until the next acknowledged edge.
-- There is no other handshake. Back-to-back `i_ack` cycles each update the flag.
+| Condition | Result |
+|---|---|
+| b[15:14]=00 | slli: OP-IMM, f3=001, rd=rs1=RD, shamt=R2, instr[31:25]=0 |
+| b[15:14]=01 | lw: LOAD, f3=010, rd=RD, rs1=2; imm[7:6]=b[3:2], imm[5]=b[12], imm[4:2]=b[6:4] |
+| b[15:14]=11 | sw: STORE, f3=010, rs2=R2, rs1=2; imm[7:6]=b[8:7], imm[5]=b[12], imm[4:2]=b[11:9] |
+| b[15:14]=10, b[12]=0, R2≠0 | add: OP, f3=000, f7=0, rd=RD, rs1=0, rs2=R2 |
+| b[15:14]=10, b[12]=0, R2=0 | jalr: JALR, f3=000, rd=0, rs1=RD, imm=0 |
+| b[15:14]=10, b[12]=1, R2≠0 | add: OP, f3=000, f7=0, rd=rs1=RD, rs2=R2 |
+| b[15:14]=10, b[12]=1, R2=0, RD=0 | ebreak: exactly 0x00100073 |
+| b[15:14]=10, b[12]=1, R2=0, RD≠0 | jalr: JALR, f3=000, rd=1, rs1=RD, imm=0 |
 
 ## Corner cases
 
-- `i_instr[15:0] = 0x0000` is not passed through. It expands as addi4spn with a zero immediate, giving `0x00010413`, and sets `o_iscomp` on ack.
-- "`o_iscomp` = 1" corresponds exactly to `NOT pass`. For C0 with `i[15:14] = 10` it loads 0, even though `i[1:0] ≠ 11`.
-- The "≠ 0" and "= 2" register tests use the full 5-bit fields shown. RV32E register range is not checked here.
-- Any reset applied elsewhere in the system has no effect on this module.
-
-## Submodules
-
-None.
+- Reserved, hint, floating-point and RV64-only encodings are **not** detected. They expand by the tables above and set `o_iscomp` to 1 when acknowledged. The only passthrough cases are the two listed.
+- Zero immediates and x0 registers get no special treatment, except in the explicit RD=2, RD=0 and R2=0 conditions. For example, `i_instr[15:0]` = 0 gives `o_instr` = 0x00010413.
+- For shifts, b[12] is ignored (instr[25] stays 0). In the sub/xor/or/and rows, b[12] is also ignored.
+- RD=0 with b[15:13]=011 in quadrant 01 gives lui with rd=0.
+- RD=0 with b[12]=0 and R2=0 in the quadrant 10 jalr row gives jalr x0, 0(x0).
 
 ## Where it is used
 
-`design/serv_top.v` (module `serv_top`) instantiates it as `compdec`, inside the generate branch that enables compressed-instruction support.
-
-| Port | Connected to |
-|---|---|
-| `i_clk` | `clk` |
-| `i_instr` | `wb_ibus_rdt` (instruction-bus read data) |
-| `i_ack` | `wb_ibus_ack` |
-| `o_instr` | `i_wb_rdt` (the instruction word consumed downstream) |
-| `o_iscomp` | `iscomp` |
-
-In the alternative branch (`gen_no_compressed`), the module is absent: `i_wb_rdt` is `wb_ibus_rdt` directly and `iscomp` is tied to 0.
+`design/serv_top.v` (module `serv_top`) instantiates it as `compdec`, in the generate branch with compressed support enabled. `i_clk` is the core clock `clk`, `i_instr` is the instruction bus read data `wb_ibus_rdt`, and `i_ack` is `wb_ibus_ack`. `o_instr` drives `i_wb_rdt` and `o_iscomp` drives `iscomp`. When compressed support is disabled, the module is absent: the read data is wired straight through and `iscomp` is 0.
 
 ---
 

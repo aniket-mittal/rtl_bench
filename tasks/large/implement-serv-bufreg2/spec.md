@@ -1,8 +1,8 @@
 # Implement `serv_bufreg2` in serv
 
-This folder holds a large design, olofk/serv (https://github.com/olofk/serv), with the body of one module, `serv_bufreg2`, removed. `serv_bufreg2.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, olofk/serv (https://github.com/olofk/serv), with the body of one module, `serv_bufreg2`, removed. `serv_bufreg2.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `serv_bufreg2` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `serv_bufreg2` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/serv_top.v` (module `serv_top`).
 
@@ -10,167 +10,120 @@ Graded at parameter values: `W = 1`, `B = 0` (the defaults in the header). The m
 
 ## Purpose
 
-`serv_bufreg2` is the second buffer register of the bit-serial SERV RISC-V core. It holds a 32-bit data word, built from an 8-bit high part and a 24-bit low part, and serves three roles:
+`serv_bufreg2` is the second data buffer of the bit-serial SERV core. It selects the ALU's second operand and holds a 32-bit word, visible on `o_dat`, that serves three purposes:
 
-- **Stores:** operand B is shifted in serially and positioned according to the address alignment. The word is then presented in parallel on `o_dat` (the data bus write data).
-- **Loads:** bus read data is captured in parallel, then shifted out. `o_q` taps the byte lane selected by the address LSBs.
-- **Shift instructions:** the shift amount is shifted in during the init phase. The low 6 bits of the high byte then act as a down-counter, and `o_sh_done` signals when the count wraps.
-
-It also contains the operand-B multiplexer (rs2 or immediate).
+- **Stores:** operand bits are streamed in serially to form the bus write data.
+- **Loads:** bus read data is captured in parallel and then read out serially, with byte-lane selection.
+- **Shifts:** the shift amount is captured and then counted down to signal completion.
 
 ## Parameters
 
-| Name | Meaning | Graded value |
-|---|---|---|
-| `W` | Serial datapath width in bits processed per cycle | 1 |
-| `B` | Derived as `W-1`, the MSB index of the serial buses. Not to be overridden | 0 |
-
-All behaviour below is for W = 1. (The original also supports W = 4, where the shift step is 4 bits, the counter decrements by 4, and the top two bits of the counter-mode value come from `o_op_b[3:2]`. This is not graded.)
+| Name | Meaning |
+|---|---|
+| `W` | Serial datapath width. This specification and the grading use `W` = 1. |
+| `B` | Derived as `W`-1 (0 here). Do not override. |
 
 ## Ports
 
-**Clock**
-- `i_clk`: clock. All state updates on the rising edge. The module has no reset.
+| Group | Port | Meaning |
+|---|---|---|
+| Clock | `i_clk` | All state changes occur on the rising edge. There is no reset port. |
+| State | `i_en` | Serial cycle enable |
+| | `i_init` | Initialization (first) pass of a two-pass instruction |
+| | `i_cnt7` | Marks serial bit position 7 |
+| | `i_cnt_done` | Marks the last serial bit |
+| | `i_sh_right` | The shift is a right shift |
+| | `i_lsb` | Byte offset (data address bits 1:0) |
+| | `i_bytecnt` | Index of the byte currently being processed serially |
+| | `o_sh_done` | Shift-count completion indication |
+| Control | `i_op_b_sel` | Operand B source select |
+| | `i_shift_op` | The current operation is a shift |
+| Data | `i_rs2`, `i_imm` | Serial rs2 and immediate bits |
+| | `o_op_b` | Selected serial operand B |
+| | `o_q` | Serial read-out of the selected byte lane |
+| External | `i_load`, `i_dat` | Parallel load strobe and 32-bit load data |
+| | `o_dat` | Current 32-bit word |
 
-**State / sequencing inputs**
-- `i_en`: serial counter enable (an operation phase is active).
-- `i_init`: init (first) phase of a two-phase instruction.
-- `i_cnt7`: the serial bit counter is at bit 7.
-- `i_cnt_done`: last cycle of the 32-bit serial count.
-- `i_sh_right`: the current shift is a right shift.
-- `i_lsb`: the two LSBs of the data address (byte offset).
-- `i_bytecnt`: index (0 to 3) of the byte currently being processed serially.
-- `o_sh_done`: shift down-counter wrap indication.
+## Behaviour and timing contract
 
-**Control inputs**
-- `i_op_b_sel`: selects the operand B source.
-- `i_shift_op`: the current instruction is a shift.
+### Combinational outputs
 
-**Data**
-- `i_rs2`: serial rs2 bit.
-- `i_imm`: serial immediate bit.
-- `o_op_b`: selected operand B.
-- `o_q`: serial data output from the buffered word.
+- `o_op_b` equals `i_rs2` when `i_op_b_sel` = 1, otherwise `i_imm`.
+- `o_q` equals bit 8·`i_lsb` of `o_dat`: bit 0, 8, 16 or 24 for `i_lsb` = 0, 1, 2, 3. It does not depend on any enable.
+- `o_sh_done` depends on the current inputs and current `o_dat`, as defined below.
 
-**External (data bus)**
-- `o_dat`: the full 32-bit buffer contents.
-- `i_load`: parallel load strobe.
-- `i_dat`: 32-bit parallel load data.
+`o_dat` changes only at a rising edge of `i_clk`.
 
-## Behaviour
+### When a cycle is "counting"
 
-### State
+A cycle is **counting** when `i_shift_op` = 1 and either:
 
-There are two registers, neither with a reset or a required initial value:
+- `i_init` = 0, or
+- both `i_cnt_done` = 1 and `i_sh_right` = 1.
 
-- `dhi`: 8 bits, forming bits 31:24 of the word.
-- `dlo`: 24 bits, forming bits 23:0 of the word.
+Counting does **not** depend on `i_en`.
 
-### Operand mux (combinational)
+### When a cycle is "streaming"
 
-`o_op_b` equals `i_rs2` when `i_op_b_sel` is 1, otherwise `i_imm`.
+- With `i_shift_op` = 0: `i_en` = 1 and `i_lsb` + `i_bytecnt` < 4 (unsigned sum, no wrap). `i_init` is irrelevant.
+- With `i_shift_op` = 1: `i_en` = 1, `i_init` = 1 and `i_bytecnt` = 0.
 
-### Internal conditions (combinational)
+A cycle can be both counting and streaming (shift, init, enabled, byte 0, last bit, right shift).
 
-- **byte_valid** is true exactly when `i_lsb + i_bytecnt < 4`, with both treated as unsigned and the sum not truncated:
+### `o_sh_done`
 
-| `i_bytecnt` | `i_lsb` values giving byte_valid |
+- In a counting cycle, it is bit 5 of the 6-bit value (`o_dat[29:24]` − 1) mod 64. For example, it is 1 when that field is 0 (wrap to 63).
+- In any other cycle, it equals `o_dat[30]`. This applies whether or not the cycle is streaming.
+
+### Next value of `o_dat` (visible one cycle later)
+
+**`i_load` = 1** has highest priority: `o_dat` becomes `i_dat`, all 32 bits, regardless of every other input. `o_sh_done` in that cycle still follows the rules above, using the old `o_dat`.
+
+Otherwise, the new value depends on the cycle type:
+
+| Counting | Streaming | New `o_dat[31]` | New `o_dat[30]` | New `o_dat[29:24]` | New `o_dat[23:0]` |
+|---|---|---|---|---|---|
+| no | no | hold | hold | hold | hold |
+| no | yes | `o_op_b` | old bit 31 | old bits 30:25, subject to the clear below | old bits 24:1 |
+| yes | no | `o_op_b` | old bit 31 | (old bits 29:24 − 1) mod 64 | hold |
+| yes | yes | `o_op_b` | old bit 31 | (old bits 29:24 − 1) mod 64 | old bits 24:1 |
+
+**Bit 29 clear:** on a streaming, non-counting edge with `i_shift_op` = 1 and `i_cnt7` = 1, new `o_dat[29]` is 0 instead of old `o_dat[30]`. This never affects `o_sh_done` in the same cycle. It never applies when `i_shift_op` = 0 or in a counting cycle.
+
+### Reset, handshakes and initial value
+
+There is no reset, so a core reset has no effect here; the inputs act normally during it. The power-up value of `o_dat` is unspecified until it has been loaded or shifted through. There are no stalls, flushes or internal handshakes. Back-to-back loads, streams and counts each take effect on every edge.
+
+## Port encodings and resulting usage
+
+| `i_lsb` | `i_bytecnt` values that stream (non-shift, `i_en` = 1) |
 |---|---|
 | 0 | 0, 1, 2, 3 |
 | 1 | 0, 1, 2 |
 | 2 | 0, 1 |
 | 3 | 0 |
 
-- **shift_en** depends on `i_shift_op`:
-  - If `i_shift_op` = 1: `i_en` AND `i_init` AND (`i_bytecnt` = 0). byte_valid is irrelevant here.
-  - If `i_shift_op` = 0: `i_en` AND byte_valid. `i_init` is irrelevant here.
-- **cnt_en** (down-counter mode) is `i_shift_op` AND ( NOT `i_init` OR (`i_cnt_done` AND `i_sh_right`) ). It does **not** depend on `i_en` or `i_bytecnt`.
-
-### Next high-byte candidate `nxt` (8 bits, combinational)
-
-This value is always computed, whether or not any register is enabled.
-
-| bit(s) of `nxt` | when cnt_en = 1 (counter mode) | when cnt_en = 0 (shift mode) |
-|---|---|---|
-| 7 | `o_op_b` | `o_op_b` |
-| 6 | `dhi[7]` | `dhi[7]` |
-| 5:0 | (`dhi[5:0]` − 1) mod 64 | `dhi[6:1]` |
-
-In counter mode, the old `dhi[6]` is discarded, and the decrement never borrows from or affects bits 7:6.
-
-### Outputs
-
-All outputs are combinational. None has its own output register.
-
-- `o_sh_done` = `nxt[5]`. So it is bit 5 of (`dhi[5:0]` − 1) mod 64 in counter mode, and `dhi[6]` otherwise. It is not gated by `i_shift_op`, `i_en` or `i_load`. It also uses `nxt` **before** the bit-5 mask described below.
-- `o_dat` = {`dhi`, `dlo`}.
-- `o_q` is one bit of `o_dat`, selected by `i_lsb`:
-
-| `i_lsb` | `o_q` |
-|---|---|
-| 0 | `o_dat[0]` |
-| 1 | `o_dat[8]` |
-| 2 | `o_dat[16]` |
-| 3 | `o_dat[24]` |
-
-- `o_op_b`: as given under "Operand mux".
-
-### Register updates (rising edge of `i_clk`)
-
-**`dhi`** updates when shift_en OR cnt_en OR `i_load`; otherwise it holds.
-
-1. If `i_load` = 1 (highest priority): `dhi` takes `i_dat[31:24]`, unmodified.
-2. Otherwise `dhi` takes `nxt`, except that bit 5 is forced to 0 when `i_shift_op` AND `i_cnt7` AND NOT cnt_en. All other bits pass through.
-
-**`dlo`** updates when shift_en OR `i_load`; otherwise it holds. cnt_en alone does **not** update `dlo`.
-
-1. If `i_load` = 1: `dlo` takes `i_dat[23:0]`.
-2. Otherwise `dlo` shifts right by one: new `dlo[22:0]` is old `dlo[23:1]`, and new `dlo[23]` is old `dhi[0]`.
-
-## Timing
-
-- A parallel load or a shift/count step becomes visible on `o_dat` and `o_q` in the cycle after the enabling edge.
-- `o_op_b` follows its inputs in the same cycle.
-- `o_sh_done` reflects, in the same cycle, the value that counter or shift mode would produce from the current `dhi` and inputs. In counter mode it first goes high in the cycle where `dhi[5:0]` is 0 (wrapping to 63), assuming bit 5 of the count was initially clear. It also reads high for any current count of 33 to 63, and for 0.
-- There is no handshake. `i_load` is a single-cycle strobe that is honoured in any cycle, and holding it reloads every cycle.
+- In a non-shift stream, the whole word moves right by one, with `o_op_b` entering at bit 31. Operand bits arrive LSB first.
+- For shifts, `o_dat[29:24]` acts as an unsigned 6-bit down-count. Bit 30 is not part of the subtraction.
 
 ## Corner cases
 
-- `i_load` overrides shifting and counting for both registers, including the bit-5 mask.
-- shift_en and cnt_en can both be true (`i_shift_op`, `i_en`, `i_init`, `i_bytecnt` = 0, `i_cnt_done`, `i_sh_right`). Then `dhi` takes the counter-mode `nxt` with no mask, and `dlo` shifts, taking the old `dhi[0]`.
-- The bit-5 mask depends on neither `i_en` nor `i_init` directly. It applies to any non-load `dhi` write in which `i_shift_op` and `i_cnt7` are 1 and cnt_en is 0. Its purpose is to clear bit 5 of the shift amount as it is shifted in, so the counter starts with bit 5 at 0.
-- With `i_shift_op` = 1, `i_init` = 0 and `i_en` = 0, the counter still decrements every cycle.
-- With `i_shift_op` = 0, cnt_en is always 0 and the mask never applies.
-- Every input combination is legal and follows the rules above. There is no reset, so any external reset has no effect on this module.
-
-## Submodules
-
-None.
+- All input combinations are legal and follow the rules above, including `i_init`, `i_cnt_done` or `i_cnt7` asserted with `i_en` = 0.
+- A counting cycle updates `o_dat[31:24]` even when `i_en` = 0.
+- `i_sh_right` and `i_cnt_done` matter only when `i_shift_op` = 1 and `i_init` = 1.
+- In a counting cycle, old `o_dat[30]` does not carry into any bit of the new top byte.
 
 ## Where it is used
 
-It is instantiated once, as `bufreg2`, in `design/serv_top.v` (module `serv_top`), with `W` passed through from the top level.
+`design/serv_top.v` (module `serv_top`) instantiates this block once:
 
-| Port | Connected to in `serv_top` |
-|---|---|
-| `i_clk` | `clk` |
-| `i_en` | `cnt_en` (the top-level counter enable, distinct from the internal cnt_en condition above) |
-| `i_init` | `init` |
-| `i_cnt7` | `cnt7` |
-| `i_cnt_done` | `cnt_done` |
-| `i_sh_right` | `sh_right` |
-| `i_lsb` | `lsb` |
-| `i_bytecnt` | `mem_bytecnt` |
-| `o_sh_done` | `sh_done` |
-| `i_op_b_sel` | `op_b_sel` |
-| `i_shift_op` | `shift_op` |
-| `i_rs2` | `rs2` |
-| `i_imm` | `imm` |
-| `o_op_b` | `op_b` |
-| `o_q` | `bufreg2_q` |
-| `o_dat` | `o_dbus_dat` (data bus write data) |
-| `i_load` | `dbus_ack` (data bus acknowledge) |
-| `i_dat` | `dbus_rdt` (data bus read data) |
+- `i_clk` is the core clock.
+- The state inputs come from the core's sequencing logic, except `i_lsb` (the data address low bits) and `i_sh_right` (instruction decode).
+- `i_op_b_sel` and `i_shift_op` come from instruction decode.
+- `i_rs2` and `i_imm` are the serial register-file and immediate streams.
+- `i_load` is the data bus acknowledge (`dbus_ack`), and `i_dat` is the bus read data (`dbus_rdt`).
+- `o_dat` drives the data bus write data (`o_dbus_dat`).
+- `o_op_b`, `o_q` and `o_sh_done` feed the rest of the core's datapath and sequencing.
 
 ---
 

@@ -1,8 +1,8 @@
 # Implement `cv32e40p_alu` in cv32e40p
 
-This folder holds a large design, openhwgroup/cv32e40p (https://github.com/openhwgroup/cv32e40p), with the body of one module, `cv32e40p_alu`, removed. `cv32e40p_alu.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openhwgroup/cv32e40p (https://github.com/openhwgroup/cv32e40p), with the body of one module, `cv32e40p_alu`, removed. `cv32e40p_alu.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `cv32e40p_alu` is used and which submodules you can instantiate (`cv32e40p_alu_div`, `cv32e40p_ff_one`, `cv32e40p_popcnt`).
+The rest of the design is in `design/` and is read-only: read it to see how `cv32e40p_alu` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/cv32e40p_ex_stage.v` (module `cv32e40p_ex_stage`).
 
@@ -10,289 +10,200 @@ The original is SystemVerilog; every file here was converted to Verilog-2005 wit
 
 ## Purpose
 
-`cv32e40p_alu` is the integer ALU of the CV32E40P core's execute stage. It implements:
-
-- partitioned (32, 2×16, 4×8) add/subtract, with optional rounding and normalisation shift
-- shifts and rotate
-- comparisons, min/max/abs and clip
-- byte/halfword shuffle, pack, extract and insert
-- bit-field extract, insert, clear and set, and bit reverse
-- bit counting (find first/last one, count leading bits, popcount)
-- serial division and remainder, through a sequential divider submodule
-
-Everything is combinational except what lives inside the divider submodule. The module has no registers of its own.
+`cv32e40p_alu` is the integer ALU of the CV32E40P execute stage. It performs logic, add/subtract with normalisation and rounding, shifts, comparisons, min/max/abs/clip, bit manipulation, bit counting and byte shuffling, including packed 16-bit and 8-bit vector forms. These are all single-cycle and combinational. It also performs multi-cycle 32-bit division and remainder.
 
 ## Parameters
 
-The module has no parameters, so there are no graded parameter values.
+None.
 
 ## Ports
 
-| Group | Port | Meaning |
+| Group | Ports | Meaning |
 |---|---|---|
-| Clock/reset | `clk`, `rst_n` | Clock and active-low reset. Used only by the divider. |
-| Control | `enable_i` | ALU enable. Only affects division (see "Division"). It does **not** gate any other output. |
-| | `operator_i` | Operation code (table below). |
-| | `vector_mode_i` | `2'b10` = 16-bit lanes, `2'b11` = 8-bit lanes, `2'b00` and `2'b01` = 32-bit. |
-| Operands | `operand_a_i`, `operand_b_i`, `operand_c_i` | Source operands (A, B, C below). |
-| Immediates/modifiers | `bmask_a_i` | Bit-mask width minus 1. Also the sign-bit index for signed extract, and in bits [1:0] the bit-reverse radix. |
-| | `bmask_b_i` | Bit-mask position. Also the normalisation shift amount. |
-| | `imm_vec_ext_i` | Lane index for extract and insert. |
-| | `is_clpx_i` | Complex-number mode. Changes the normalisation shift amount and the ABS result. |
-| | `is_subrot_i` | Subtract-with-rotation mode. Changes the adder operands. |
-| | `clpx_shift_i` | Normalisation shift amount in complex mode. |
-| Outputs | `result_o` | Result (combinational). |
-| | `comparison_result_o` | Comparison flag (combinational). |
-| | `ready_o` | The divider's output-valid signal. |
-| Handshake | `ex_ready_i` | Downstream ready, passed to the divider. |
+| Clock/reset | `clk`, `rst_n` | Rising-edge clock; asynchronous active-low reset. Only division uses them. |
+| Command | `enable_i`, `operator_i`, `vector_mode_i` | `enable_i` matters only for starting a division. |
+| Operands | `operand_a_i`, `operand_b_i`, `operand_c_i` | Source operands. |
+| Immediates | `bmask_a_i`, `bmask_b_i`, `imm_vec_ext_i` | Bit-field length minus 1, bit-field position or normalisation shift, lane index. |
+| Complex | `is_clpx_i`, `is_subrot_i`, `clpx_shift_i` | Complex-arithmetic modifiers. |
+| Outputs | `result_o`, `comparison_result_o`, `ready_o` | Result, branch/compare flag, ALU ready. |
+| Handshake | `ex_ready_i` | The consumer accepts a finished division. |
 
-## Behaviour
+## Behaviour and timing contract
 
-Notation: A, B, C are the three operands. rev(x) is the 32-bit bit reversal (output bit k = x[31−k]). Byte i means bits [8i+7:8i].
+- `comparison_result_o` is always a combinational function of the current inputs.
+- `result_o` is combinational (zero latency, independent of `enable_i`, `ex_ready_i` and `ready_o`) for every non-division opcode. These results are correct even while a division is in progress.
+- For division opcodes (48–51), `result_o` shows the division value defined below. It depends on history, not directly on the current operands or opcode.
 
-### Operator codes (hex values of the 7-bit `operator_i`)
+### Division handshake and `ready_o`
 
-| Group | Codes |
+The ALU is in one of three observable phases.
+
+1. **Free** (the phase after reset). `ready_o` = 0 if `enable_i`=1 and `operator_i` is 48–51; otherwise 1. A rising edge with `rst_n`=1 in such a request cycle *starts* a division.
+2. **Computing.** Let the start cycle be t, and N the step count below, taken from the start cycle. Cycles t+1 … t+N+1 have `ready_o`=0, whatever the inputs. Nothing aborts or restarts the division, including dropping `enable_i` or changing the opcode.
+3. **Finished**, from cycle t+N+2. `ready_o`=1 whatever the inputs. This phase lasts until the first rising edge with `ex_ready_i`=1, and the ALU is free in the following cycle. No new division starts at that edge, even if one is requested. `ex_ready_i` is ignored in the other phases.
+
+So a back-to-back request can start at the earliest in the cycle after acceptance. `ready_o` is therefore low for N+2 cycles per division, counting the start cycle.
+
+### Reset
+
+Asserting `rst_n`=0 immediately abandons any division and returns the ALU to free. The division value becomes 0. During reset `ready_o` still follows the free-phase formula, and non-division outputs stay combinational.
+
+### Division value
+
+The dividend is `operand_b_i` and the divisor is `operand_a_i` (note the order). Opcode bit 0 means signed; bit 1 means remainder. The following are all fixed by the **start cycle**:
+
+- **N**: if signed and `operand_a_i[31]`=1, N = (number of leading ones of `operand_a_i`) − 1. Otherwise N = number of leading zeros (32 for zero).
+- **Aligned divisor V**:
+  - `vector_mode_i` 0/1: `operand_a_i` shifted left by N mod 32.
+  - Mode 2: bits [15:0] shifted left within 16 bits by N mod 16; bits [31:16] unchanged.
+  - Mode 3: bits [7:0] shifted left within 8 bits by N mod 8; bits [31:8] unchanged.
+- **s** = signed AND `operand_a_i[31]`.
+- **d** = signed AND (`operand_a_i[31]` XOR `operand_b_i[31]`).
+- **Initial partial remainder**: `operand_b_i`, two's-complement negated if d.
+- **Initial quotient**: 0.
+- **Negate flag**: d AND (remainder operation OR `operand_a_i` ≠ 0).
+
+Exactly N+1 long-division steps follow, one in each of cycles t+1 … t+N+1, numbered k = 0…N. Each takes effect at the edge ending its cycle.
+
+- The trial value for step 0 is V. Each later trial value is the previous one shifted right by 1, with s entering bit 31.
+- A step *succeeds* if both of these hold:
+  - (partial remainder equals trial value) OR ((partial remainder > trial value, unsigned) XOR s).
+  - (partial remainder ≠ 0) OR (`operand_a_i` **in that step's cycle** equals 0). This term uses the live input.
+- On success, the trial value is subtracted from the partial remainder (mod 2^32).
+- The quotient becomes 2·quotient + (1 if success, else 0), mod 2^32.
+
+In any cycle with a division opcode, `result_o` is the quotient or partial remainder (chosen by the start-cycle opcode bit 1), two's-complement negated if the negate flag is set. It reflects all steps completed at earlier edges:
+
+- It shows intermediate values while computing.
+- It shows the final value when finished.
+- It keeps that final value while free, including during the next start cycle, until that start's edge.
+
+With operands held stable and `vector_mode_i`=0, the final value is the RISC-V DIVU/DIV/REMU/REM result. Divide by zero gives all-ones quotient and remainder = dividend.
+
+## Port encodings and functions
+
+**Lanes (`vector_mode_i`):** 0 or 1 = one 32-bit lane; 2 = two 16-bit lanes; 3 = four 8-bit lanes. Below, A, B, C mean `operand_a_i`, `operand_b_i`, `operand_c_i`.
+
+### Opcodes (`operator_i`, decimal)
+
+| Value | Operation |
 |---|---|
-| Compare, lane mask result | LTS 00, LTU 01, LES 04, LEU 05, GTS 08, GTU 09, GES 0A, GEU 0B, EQ 0C, NE 0D |
-| Compare, set-bit result | SLTS 02, SLTU 03, SLETS 06, SLETU 07 |
-| Min/max/abs/clip | MIN 10, MINU 11, MAX 12, MAXU 13, ABS 14, CLIP 16, CLIPU 17 |
-| Logic | AND 15, OR 2E, XOR 2F |
-| Add/sub | ADD 18, SUB 19, ADDU 1A, SUBU 1B, ADDR 1C, SUBR 1D, ADDUR 1E, SUBUR 1F |
-| Shift | SRA 24, SRL 25, ROR 26, SLL 27 |
-| Bit field | BEXT 28, BEXTU 29, BINS 2A, BCLR 2B, BSET 2C, BREV 49 |
-| Shuffle/pack | INS 2D, PCKLO 38, PCKHI 39, SHUF 3A, SHUF2 3B, EXTS 3E, EXT 3F |
-| Divide | DIVU 30, DIV 31, REMU 32, REM 33 |
-| Bit count | CNT 34, CLB 35, FF1 36, FL1 37 |
+| 21, 46, 47 | AND, OR, XOR of A and B |
+| 24, 25, 26, 27 | ADD, SUB, ADDU, SUBU |
+| 28, 29, 30, 31 | ADDR, SUBR, ADDUR, SUBUR |
+| 36, 37, 38, 39 | SRA, SRL, ROR, SLL |
+| 0, 1, 4, 5 | LTS, LTU, LES, LEU |
+| 2, 3, 6, 7 | SLTS, SLTU, SLETS, SLETU |
+| 8, 9, 10, 11, 12, 13 | GTS, GTU, GES, GEU, EQ, NE |
+| 16, 17, 18, 19 | MIN, MINU, MAX, MAXU |
+| 20, 22, 23 | ABS, CLIP, CLIPU |
+| 40, 41, 42, 43, 44 | BEXT, BEXTU, BINS, BCLR, BSET |
+| 73 | BREV |
+| 52, 53, 54, 55 | CNT, CLB, FF1, FL1 |
+| 45, 56, 57, 58, 59, 62, 63 | INS, PCKLO, PCKHI, SHUF, SHUF2, EXTS, EXT |
+| 48, 49, 50, 51 | DIVU, DIV, REMU, REM |
 
-### Adder
-
-All the following apply for **any** operator, since the signals are shared.
-
-- `neg` is true if the operator is SUB, SUBR, SUBU or SUBUR, **or** `is_subrot_i` = 1.
-- Adder operand X:
-  - if the operator is ABS: ~A (this has priority over subrot)
-  - else if `is_subrot_i`: {B[15:0], A[31:16]}
-  - else: A
-- Adder operand Y:
-  - if `neg` and `is_subrot_i`: ~{A[15:0], B[31:16]}
-  - else if `neg`: ~B
-  - else: B
-- Lane carry-in c = 1 if `neg`, or the operator is ABS or CLIP; otherwise 0. CLIPU does not set it.
-- The sum S is computed independently per lane (32, 16 or 8 bits according to `vector_mode_i`) as X + Y + c, modulo the lane width. No carry crosses lane boundaries, and every lane gets the same carry-in c.
-- T is the sign of the exact (non-overflowing) signed sum for the **top** lane only: sign-extend the top lane of X and of Y by at least one bit, add c, and take the sign bit. The top lane is [31:0], [31:16] or [31:24] according to the mode.
-
-**Rounding.** For ADDR, SUBR, ADDUR and SUBUR, R = S + (`bmask` >> 1) as a plain 32-bit addition (logical shift of the mask, carries cross lanes in every vector mode). For all other operators R = S. `bmask` is defined under "Bit-field operations".
-
-### Shifter
-
-Classification by operator:
-
-- **left**: SLL, BINS, FL1, CLB, DIV, DIVU, REM, REMU, BREV
-- **norm**: all of 0x18–0x1F (the add/sub group)
-- **arith**: SRA, BEXT, ADD, SUB, ADDR, SUBR
-
-Shifter input P:
-- left: rev(A)
-- else norm: R
-- else: A
-
-Raw amount M (32 bits):
-- if `div_valid` (see "Division"): the 6-bit `div_shift`, zero-extended
-- else: B
-
-Left-reordered amount ML:
-- 16-bit mode: the two halfwords of M swapped
-- 8-bit mode: the bytes of M in reverse order
-- otherwise: M
-
-Effective amount N:
-- if norm:
-  - if `is_clpx_i`: both halfwords equal `clpx_shift_i` zero-extended to 16 bits
-  - else: all four bytes equal `bmask_b_i` zero-extended to 8 bits
-- else if left: ML
-- else: M
-
-Right-shift output Q:
-
-- **32-bit modes:** form a 64-bit value. For ROR it is {P, P}. Otherwise the upper 32 bits are copies of (arith AND P[31]) and the lower 32 bits are P. Q is the low 32 bits of this value shifted logically right by N[4:0].
-- **16-bit mode:** each halfword is shifted right on its own, filling with (arith AND that halfword's MSB). The amount is N[3:0] for the low half and N[19:16] for the high half.
-- **8-bit mode:** each byte is shifted right on its own, filling with (arith AND that byte's MSB). The amounts for bytes 0..3 are N[2:0], N[10:8], N[18:16] and N[26:24].
-- ROR has no rotate behaviour in vector modes; it acts as a logical right shift per lane.
-
-The shift result SH is rev(Q) if left, else Q. The signal rev(Q) also always feeds the divider, whatever the operator.
+Every other value gives `result_o`=0.
 
 ### Comparisons
 
-Signed byte comparison applies to LTS, LES, GTS, GES, SLTS, SLETS, MIN, MAX, ABS, CLIP and CLIPU. All other operators compare unsigned. In the signed case only the **most significant byte of each lane** is treated as signed: bytes 3..0 in 8-bit mode, bytes 3 and 1 in 16-bit mode, byte 3 in 32-bit modes. All other bytes compare unsigned.
+Comparisons are per lane, A versus B. They are signed for opcodes 0, 2, 4, 6, 8, 10, 16, 18, 20, 22, 23 and unsigned otherwise.
 
-For each byte compute eq (A byte = B byte) and gt (A byte > B byte, with the signedness above). Combine them lexicographically over each lane (most significant byte first) into lane equality E and lane greater G. Replicate each lane's value onto all of its bytes, giving 4-bit vectors E[3:0] and G[3:0]. The comparisons always use A and B directly, regardless of subrot or the adder.
+- The lane predicate is: greater for 8/9; greater-or-equal for 10/11; less for 0–3; less-or-equal for 4–7; equal for 12; not-equal for 13.
+- For **every other opcode** (including division and unused values) the predicate is equality.
+- `comparison_result_o` is the predicate of the lane containing bit 31.
+- For opcodes 0, 1, 4, 5, 8–13, each lane of `result_o` is all ones or all zeros according to its predicate.
+- For opcodes 2, 3, 6, 7, `result_o` = `comparison_result_o` zero-extended.
 
-The 4-bit comparison vector K is:
+### Lane adder sum S (used by 20, 22 and 24–31)
 
-| Operators | K |
-|---|---|
-| NE | ~E |
-| GTS, GTU | G |
-| GES, GEU | G \| E |
-| LTS, LTU, SLTS, SLTU | ~(G \| E) |
-| LES, LEU, SLETS, SLETU | ~G |
-| EQ and **every other code** | E |
+- Subtracting means opcode 25, 27, 29 or 31, or `is_subrot_i`=1.
+- First addend X: ~A for opcode 20. Otherwise, if `is_subrot_i`, {B[15:0], A[31:16]}; otherwise A.
+- Second addend Y: if subtracting with `is_subrot_i`, ~{A[15:0], B[31:16]}; if subtracting without it, ~B; otherwise B.
+- S = X + Y + c in each lane independently, modulo the lane width, with no carry between lanes. c = 1 if subtracting or the opcode is 20 or 22; else 0.
 
-`comparison_result_o` = K[3], for every operator.
+### Bit mask M
 
-### Min / max / abs / clip
+M has ones in bit positions `bmask_b_i` through `bmask_b_i`+`bmask_a_i`, truncated at bit 31.
 
-- The alternative operand W is S (unrounded adder sum) for ABS, otherwise B.
-- `do_min` is true for MIN, MINU, CLIP and CLIPU.
-- MM byte i = A byte i if (G[i] XOR `do_min`) = 1, else W byte i.
-- **ABS result:** if `is_clpx_i`, {S[31:16], A[15:0]}; else MM.
-- **CLIP result:** if T = 1 or A = ~B (full 32-bit compare), the result is ~B; else MM. This override is 32 bits wide in every vector mode.
-- **CLIPU result:** if A[31] = 1 or A = 0, the result is 0; else MM. Again 32 bits wide in every mode.
+### Add/sub (24–31)
 
-### Shuffle / pack / extract / insert
+1. For 28–31 only, add (M logically shifted right by 1) to S as a full 32-bit addition, ignoring lanes. Otherwise add nothing.
+2. Shift each lane right: arithmetically for 24, 25, 28, 29; logically for 26, 27, 30, 31.
 
-Each output byte i (3..0) has:
+Shift amounts:
 
-- a 2-bit byte selector s_i
-- a source-choice bit u_i (1 = source V1, 0 = source V0)
-- a pass bit t_i
+| `vector_mode_i` | `is_clpx_i`=0 | `is_clpx_i`=1 |
+|---|---|---|
+| 0/1 | `bmask_b_i` | `clpx_shift_i` |
+| 2 | `bmask_b_i[3:0]` in both lanes | `clpx_shift_i` in both lanes |
+| 3 | `bmask_b_i[2:0]` in all lanes | byte lanes 0 and 2: `clpx_shift_i`; lanes 1 and 3: 0 |
 
-The output byte is: if t_i = 1, byte s_i of (u_i ? V1 : V0); else byte i of C.
+### Shifts
 
-Defaults: V0 = A, V1 = C, u = 0000, t = 1111, all s_i = 0. Vectors are written as bits [3..0]. In the table, "other" means any mode not listed in the same row group.
+Each lane of A is shifted by an amount from the same lane of B: B[4:0]; or B[3:0] and B[19:16]; or B[2:0], B[10:8], B[18:16], B[26:24].
 
-| Op | Mode | u[3:0] | s3, s2, s1, s0 | Other changes |
-|---|---|---|---|---|
-| EXT, EXTS | 8 | 1110 | all = `imm_vec_ext_i` | see V1 note |
-| EXT, EXTS | 16 | 1100 | with h = imm[0]: {h,1}, {h,1}, {h,1}, {h,0} | see V1 note |
-| EXT, EXTS | 32 | 1100 | all 0 | see V1 note |
-| PCKLO | 8 | 0001 | all 0 | V1 = B, t = 0011 |
-| PCKLO | 16 | 0011 | 1, 0, 1, 0 | V1 = B |
-| PCKLO | 32 | 0011 | all 0 | V1 = B |
-| PCKHI | 8 | 0100 | all 0 | V1 = B, t = 1100 |
-| PCKHI | 16 | 0011 | 3, 2, 3, 2 | V1 = B |
-| PCKHI | 32 | 0011 | all 0 | V1 = B |
-| SHUF, SHUF2 | 8 | SHUF: 0000. SHUF2: {~B[26], ~B[18], ~B[10], ~B[2]} | B[25:24], B[17:16], B[9:8], B[1:0] | |
-| SHUF, SHUF2 | 16 | SHUF: 0000. SHUF2: {~B[17], ~B[17], ~B[1], ~B[1]} | {B[16],1}, {B[16],0}, {B[0],1}, {B[0],0} | |
-| SHUF, SHUF2 | 32 | 0000 | all 0 | |
-| INS | 8 | imm 0: 1110, 1: 1101, 2: 1011, 3: 0111 | 3, 2, 1, 0 | V0 = A[7:0] replicated four times |
-| INS | 16 | {~imm[0], ~imm[0], imm[0], imm[0]} | 3, 2, 1, 0 | V0 = {A[15:0], A[15:0]} |
-| INS | 32 | 0000 | 3, 2, 1, 0 | V0 = A |
-
-In the table, "imm" is `imm_vec_ext_i`.
-
-V1 note: for EXT, V1 = C. For EXTS, V1 is a sign-fill word whose byte k is eight copies of A[8k+7], for k = 0..3. The byte selector indexes it in the same way as any other source.
+- SRA is arithmetic, SRL logical, SLL left.
+- ROR rotates A right by B[4:0] in modes 0/1. In modes 2/3 it behaves as SRL.
 
 ### Bit-field operations
 
-`bmask` is (`bmask_a_i` + 1) contiguous ones starting at bit 0, then shifted left by `bmask_b_i` and truncated to 32 bits. It is computed for every operator.
+Let H be A shifted per lane as above: arithmetic right for 40, logical right for 41, left for 42 and 73.
 
-| Op | Result |
-|---|---|
-| BINS | (SH & `bmask`) \| (C & ~`bmask`) |
-| BEXT | (SH & `bmask`) \| (F & ~`bmask`), where F is 32 copies of SH[`bmask_a_i`] |
-| BEXTU | SH & `bmask` |
-| BCLR | A & ~`bmask` |
-| BSET | A \| `bmask` |
+- 40: M bits come from H. All other bits equal H[`bmask_a_i`].
+- 41: H & M.
+- 42: (H & M) | (C & ~M).
+- 43: A & ~M. 44: A | M.
+- 73 (BREV), selected by `bmask_a_i[1:0]`:
+  - 0 or 3: full bit reversal of H.
+  - 1: reverse the order of the 16 bit pairs of H, keeping bit order within each pair.
+  - 2: for j = 0…9, result[3j+2:3j] = H[31−3j : 29−3j]; result[31:30] = 0.
 
-**BREV** reorders SH according to `bmask_a_i[1:0]`:
+### Min/max/abs/clip
 
-- 00 or 11: rev(SH)
-- 01: reverse the order of the sixteen 2-bit groups, keeping the bit order inside each group (out[2j+1:2j] = SH[31−2j : 30−2j], j = 0..15)
-- 10: for j = 0..9, out[3j+2:3j] = SH[31−3j : 29−3j]; out[31:30] = 0
+- 16/17: per-lane minimum. 18/19: per-lane maximum.
+- 20: each lane is A if A > B (signed), else S. If `is_clpx_i`=1, `result_o` is instead {S[31:16], A[15:0]}, regardless of the comparison.
+- 22 (CLIP): if A equals ~B over all 32 bits, **or** the exact (non-overflowing) signed sum X+Y+c of the top lane, including carries within that lane, is negative, then `result_o` = ~B (all 32 bits). Otherwise it is the per-lane signed minimum of A and B.
+- 23 (CLIPU): if A[31]=1 or A=0, the result is 0. Otherwise it is the per-lane signed minimum of A and B.
 
-### Bit counting
+### Bit counting (32-bit; ignores lanes)
 
-The input to the find-first-one unit, Z, is chosen by operator:
+- 52: population count of A.
+- 54: index of the lowest set bit, or 32 if A=0.
+- 55: index of the highest set bit, or 32 if A=0.
+- 53: (number of leading bits equal to A[31]) − 1, except A=0 gives 0. A = all ones gives 31.
 
-| Operators | Z |
-|---|---|
-| FF1 | A |
-| FL1, DIVU, REMU | rev(A) |
-| CLB, DIV, REM | A[31] ? rev(~A) : rev(A) |
-| all others | 0 |
+The result is zero-extended.
 
-The find-first-one submodule gives f (5 bits, index of the lowest set bit of Z) and a flag `none` (Z has no ones). Define L = (f − 1) computed in **6 bits**, so f = 0 gives 63.
+### Shuffle/pack/extract/insert
 
-| Op | 6-bit count |
-|---|---|
-| FF1 | `none` ? 32 : f |
-| FL1 | `none` ? 32 : 31 − f |
-| CNT | popcount of A |
-| CLB | if `none`: (A[31] ? 31 : 0); else L |
+Notation: byte n of W is W[8n+7:8n]. "Modes 0/1" are listed because they have defined results.
 
-The result is the count zero-extended to 32 bits.
-
-### Division
-
-These signals are computed continuously:
-
-- sgn = A[31] AND `operator_i[0]`
-- `div_shift` (6 bits, wrapping modulo 64) = (`none` ? 31 : L) + (sgn ? 0 : 1). For example, DIVU with A[31] = 1 gives f = 0, L = 63, and `div_shift` = 0.
-- `div_valid` = `enable_i` AND (operator is DIV, DIVU, REM or REMU)
-
-`div_valid` also redirects the shifter amount M to `div_shift`. In vector modes the normal lane reordering and lane amount fields still apply to that value.
-
-The divider is connected as listed under "Submodules". Note that operands A and B are swapped going into it. All its inputs are driven unconditionally, for every operator, with no extra gating. `result_o` for the four divide codes is the divider's result, whether or not `enable_i` is set.
-
-### Result selection
-
-| Operators | `result_o` |
-|---|---|
-| AND / OR / XOR | A & B / A \| B / A ^ B |
-| 0x18–0x1F, SLL, SRL, SRA, ROR | SH |
-| BINS, BEXT, BEXTU, BCLR, BSET, BREV | as in "Bit-field operations" |
-| SHUF, SHUF2, PCKLO, PCKHI, EXT, EXTS, INS | shuffle/pack output |
-| MIN, MINU, MAX, MAXU | MM |
-| ABS, CLIP, CLIPU | as in "Min / max / abs / clip" |
-| LTS, LTU, LES, LEU, GTS, GTU, GES, GEU, EQ, NE | byte i = eight copies of K[i] |
-| SLTS, SLTU, SLETS, SLETU | {31 zeros, K[3]} |
-| FF1, FL1, CLB, CNT | zero-extended count |
-| DIVU, DIV, REMU, REM | divider result |
-| any other code | 0 |
-
-## Timing
-
-- All non-division results and `comparison_result_o` are combinational, with zero latency.
-- `ready_o` is the divider's `OutVld_SO` directly, for every operator and independent of `enable_i`. Its reset value, latency and handshake behaviour come entirely from the divider.
-- A division starts when `div_valid` is presented to the divider. Completion is signalled on `ready_o`, and `ex_ready_i` is the divider's output-ready input.
-- Inputs may change mid-division. The module adds no holding registers or protection.
+| Op | Mode 3 | Mode 2 | Modes 0/1 |
+|---|---|---|---|
+| 58 SHUF | result byte i = byte B[8i+1:8i] of A | upper half = half B[16] of A; lower half = half B[0] of A | A[7:0] in all four bytes |
+| 59 SHUF2 | as SHUF, but byte i is taken from A if B[8i+2]=1, else from C | upper: source A if B[17] else C, half B[16]; lower: source A if B[1] else C, half B[0] | A[7:0] in all four bytes |
+| 56 PCKLO | {C[31:16], A[7:0], B[7:0]} | {A[15:0], B[15:0]} | {A[7:0], A[7:0], B[7:0], B[7:0]} |
+| 57 PCKHI | {A[7:0], B[7:0], C[15:0]} | {A[31:16], B[31:16]} | {A[7:0], A[7:0], B[7:0], B[7:0]} |
+| 63 EXT, n=`imm_vec_ext_i` | low byte = byte n of A; each of the 3 upper bytes = byte n of C | h=`imm_vec_ext_i[0]`: low half = half h of A; each of the 2 upper bytes = byte 2h+1 of C | {C[7:0], C[7:0], A[7:0], A[7:0]} |
+| 62 EXTS | byte n of A, sign-extended to 32 bits | half h of A, sign-extended | low half {A[7:0], A[7:0]}; upper 16 bits all A[7] |
+| 45 INS | C with byte `imm_vec_ext_i` replaced by A[7:0] | `imm_vec_ext_i[0]`=0: {C[31:16], A[15:0]}; =1: {A[15:0], C[15:0]} | A |
 
 ## Corner cases
 
-- `vector_mode_i` values 00 and 01 behave identically everywhere.
-- `is_subrot_i`, `is_clpx_i`, `bmask_*` and `vector_mode_i` take effect whenever the formulas above use them, even for operators that would not normally set them. For example, subrot changes S, and therefore ADD results and CLIP's T; `is_clpx_i` changes the normalisation amount for all of 0x18–0x1F.
-- The rounding mask is derived from both `bmask_a_i` and `bmask_b_i`. The normalisation shift uses `bmask_b_i` only (or `clpx_shift_i`).
-- The divider's zero-divisor flag is "popcount of A = 0".
-
-## Submodules
-
-Reuse these existing design modules; none needs parameter overrides.
-
-| Module | Connections |
-|---|---|
-| `cv32e40p_popcnt` | `in_i` = `operand_a_i`; `result_o` → 6-bit popcount |
-| `cv32e40p_ff_one` | `in_i` = Z; `first_one_o` → f (5 bits); `no_ones_o` → `none` |
-| `cv32e40p_alu_div` | `Clk_CI` = `clk`; `Rst_RBI` = `rst_n`; `OpA_DI` = `operand_b_i`; `OpB_DI` = rev(Q), the bit-reversed right-shifter output; `OpBShift_DI` = `div_shift`; `OpBIsZero_SI` = (popcount == 0); `OpBSign_SI` = sgn; `OpCode_SI` = `operator_i[1:0]`; `Res_DO` → divider result; `InVld_SI` = `div_valid`; `OutRdy_SI` = `ex_ready_i`; `OutVld_SO` → `ready_o` |
+- `is_subrot_i` and `is_clpx_i` act on the opcodes described above whatever the vector mode. They have no effect on division.
+- `enable_i`=0 never blocks combinational results.
+- `imm_vec_ext_i[1]` is ignored in mode 2.
+- A division with N=0 computes for one cycle. A zero divisor computes for 33 cycles.
 
 ## Where it is used
 
-`design/cv32e40p_ex_stage.v` (module `cv32e40p_ex_stage`) instantiates it as `alu_i`:
+It is instantiated once, in `design/cv32e40p_ex_stage.v` (module `cv32e40p_ex_stage`).
 
-| ALU port | Driven by / drives |
-|---|---|
-| `clk`, `rst_n` | `clk`, `rst_n` |
-| `enable_i` | `alu_en_i` |
-| `operator_i` | `alu_operator_i` |
-| `operand_a_i`, `operand_b_i`, `operand_c_i` | `alu_operand_a_i`, `alu_operand_b_i`, `alu_operand_c_i` |
-| `vector_mode_i` | `alu_vec_mode_i` |
-| `bmask_a_i`, `bmask_b_i`, `imm_vec_ext_i` | signals of the same names |
-| `is_clpx_i`, `clpx_shift_i`, `is_subrot_i` | `alu_is_clpx_i`, `alu_clpx_shift_i`, `alu_is_subrot_i` |
-| `result_o` | `alu_result` |
-| `comparison_result_o` | `alu_cmp_result` |
-| `ready_o` | `alu_ready` |
-| `ex_ready_i` | the stage's `ex_ready_o` |
+- `enable_i`, `operator_i`, the operands, `vector_mode_i` and the complex controls come from the stage's `alu_*` inputs, driven by the ID stage.
+- `bmask_a_i`, `bmask_b_i` and `imm_vec_ext_i` come from the stage inputs of the same names.
+- `ex_ready_i` is the stage's own `ex_ready_o`.
+- `result_o`, `comparison_result_o` and `ready_o` feed the stage's result/forwarding, branch decision and stall logic.
 
 ---
 

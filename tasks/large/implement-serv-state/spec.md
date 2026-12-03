@@ -1,8 +1,8 @@
 # Implement `serv_state` in serv
 
-This folder holds a large design, olofk/serv (https://github.com/olofk/serv), with the body of one module, `serv_state`, removed. `serv_state.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, olofk/serv (https://github.com/olofk/serv), with the body of one module, `serv_state`, removed. `serv_state.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `serv_state` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `serv_state` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/serv_top.v` (module `serv_top`).
 
@@ -10,201 +10,125 @@ Graded at parameter values: `RESET_STRATEGY = "MINI"`, `WITH_CSR = 1'b1`, `ALIGN
 
 ## Purpose
 
-`serv_state` is the sequencer of the bit-serial SERV RISC-V core. It:
-
-- keeps the bit counter that steps through the 32 bit positions of an operation;
-- distinguishes the first stage ("init") from the second (run/trap) stage of two-stage instructions;
-- generates the instruction-bus and data-bus cycle requests, register-file read and write requests, and the MDU valid signal;
-- produces counter decode strobes and enables for the datapath;
-- tracks branch/jump taken and misalignment traps.
-
-All logic is on the rising edge of `i_clk`. Reset `i_rst` is synchronous and active high, except that it also gates `o_ibus_cyc` combinationally.
+`serv_state` is the sequencer of the bit-serial SERV RISC-V core. It times the 32-cycle serial passes over a word and flags bit positions within them. It also distinguishes the first ("init") pass of two-pass instructions, requests instruction and data bus cycles and register-file reads and writes, and signals jumps and traps.
 
 ## Parameters
 
 | Parameter | Meaning | Graded value |
 |---|---|---|
-| `RESET_STRATEGY` | If not `"NONE"`, `i_rst` clears the counter, the init-done flag and `o_ctrl_jump`. | `"MINI"` |
-| `WITH_CSR` | Enables trap support (`o_ctrl_trap`, pending-trap detection, misalign-trap register). | 1 |
-| `ALIGN` | When 1, misaligned jump/branch targets never cause a trap. | 0 |
-| `MDU` | Enables the multiply/divide extension handshake. | 0 |
-| `W` | Datapath width, 1 or 4. It selects the counter implementation. | 1 |
+| `RESET_STRATEGY` | Any value other than "NONE" means `i_rst` initializes the sequencing history below | "MINI" |
+| `WITH_CSR` | Enables trap support, including misalignment traps | 1 |
+| `ALIGN` | When 0, a taken jump or branch to a misaligned target traps | 0 |
+| `MDU` | Enables the external multiply/divide handshake | 0 |
+| `W` | Datapath width in bits; 1 means 32 enabled cycles per pass | 1 |
 
 ## Ports
 
-**Clock and reset:** `i_clk`, `i_rst`.
-
-**State and datapath**
-- `i_new_irq`: an interrupt is being taken.
-- `i_alu_cmp`: ALU comparison result.
-- `o_init`: the first stage of a two-stage operation is selected.
-- `o_cnt_en`: the bit counter is running.
-- `o_cnt0to3`, `o_cnt12to31`, `o_cnt0`, `o_cnt1`, `o_cnt2`, `o_cnt3`, `o_cnt7`, `o_cnt11`, `o_cnt12`: bit-position decodes.
-- `o_cnt_done`: last bit position.
-- `o_bufreg_en`: shift enable for the buffer register.
-- `o_ctrl_pc_en`: PC update enable.
-- `o_ctrl_jump`: a branch or jump is taken (registered).
-- `o_ctrl_trap`: a trap is being handled.
-- `i_ctrl_misalign`: the jump target is misaligned.
-- `i_sh_done`: the shift count is exhausted.
-- `o_mem_bytecnt` (2 bits): current byte index.
-- `i_mem_misalign`: the data address is misaligned.
-
-**Decoded instruction control**
-- `i_bne_or_bge`: invert the compare result.
-- `i_cond_branch`: the branch is conditional.
-- `i_dbus_en`: memory operation.
-- `i_two_stage_op`: the instruction needs an init stage.
-- `i_branch_op`: branch or jump.
-- `i_shift_op`: shift.
-- `i_sh_right`: right shift.
-- `i_alu_rd_sel1`: bit 1 of the ALU rd select.
-- `i_rd_alu_en`: rd is written from the ALU.
-- `i_e_op`: ecall/ebreak-type instruction.
-- `i_rd_op`: the instruction writes rd.
-
-**MDU / extension:** `i_mdu_op`, `o_mdu_valid`, `i_mdu_ready`.
-
-**Buses:** `o_dbus_cyc` / `i_dbus_ack` (data bus), `o_ibus_cyc` / `i_ibus_ack` (instruction bus).
-
-**Register file:** `o_rf_rreq` (read request), `o_rf_wreq` (write request), `i_rf_ready` (RF ready; starts the counter), `o_rf_rd_en` (rd write enable).
-
-## Behaviour
-
-### Registers
-
-| Suggested name | Width | Role |
+| Group | Ports | Meaning |
 |---|---|---|
-| `o_cnt` | 3, declared as bits [4:2] | upper part of the bit counter |
-| `cnt_lsb` | 4 | ring/shift register for the lower part (W = 1) |
-| `init_done` | 1 | the init stage has completed |
-| `o_ctrl_jump` | 1 | the output port itself |
-| `ibus_cyc` | 1 | instruction fetch pending |
-| `misalign_trap_sync_r` | 1 | latched misalignment trap (only when `WITH_CSR`) |
+| Clock/reset | `i_clk`, `i_rst` | Rising-edge clock; synchronous, active-high reset |
+| Events | `i_new_irq`, `i_alu_cmp`, `i_sh_done` | Pending interrupt; ALU comparison result; shifter finished |
+| Alignment | `i_ctrl_misalign`, `i_mem_misalign` | Misaligned jump target; misaligned data address |
+| Decode | `i_bne_or_bge`, `i_cond_branch`, `i_branch_op` | Invert comparison; branch is conditional; jump or branch |
+| Decode | `i_dbus_en`, `i_two_stage_op`, `i_shift_op`, `i_sh_right` | Memory access; needs init pass; shift; right shift |
+| Decode | `i_alu_rd_sel1`, `i_rd_alu_en`, `i_e_op`, `i_rd_op` | Set-less-than result selected; rd comes from ALU; ecall/ebreak; instruction writes rd |
+| MDU | `i_mdu_op`, `o_mdu_valid`, `i_mdu_ready` | Multiply/divide handshake |
+| Bus | `o_ibus_cyc`/`i_ibus_ack`, `o_dbus_cyc`/`i_dbus_ack` | Instruction and data bus request/acknowledge |
+| RF | `o_rf_rreq`, `o_rf_wreq`, `i_rf_ready`, `o_rf_rd_en` | Read request, write request, RF ready (starts a pass), rd write enable |
+| Pass timing | `o_cnt_en`, `o_cnt0to3`, `o_cnt12to31`, `o_cnt0`, `o_cnt1`, `o_cnt2`, `o_cnt3`, `o_cnt7`, `o_cnt11`, `o_cnt12`, `o_cnt_done`, `o_mem_bytecnt` | Bit-position indications |
+| Control | `o_init`, `o_bufreg_en`, `o_ctrl_pc_en`, `o_ctrl_jump`, `o_ctrl_trap` | Init pass; address/shift buffer enable; PC update enable; jump; trap |
 
-Using these names helps the formal equivalence matching.
+## Behaviour and timing contract
 
-### Counter (W = 1)
+All outputs are combinational functions of current inputs and/or past port history, except as noted. `o_ctrl_jump` changes only after a clock edge. History always restarts at a rising edge with `i_rst`=1, and reset overrides any simultaneous event.
 
-At each clock edge:
-- `o_cnt` increments by `cnt_lsb[3]`, using the pre-edge value, and wraps from 7 to 0.
-- `cnt_lsb` shifts left by one. The new bit 0 is `(cnt_lsb[3] AND NOT o_cnt_done) OR i_rf_ready`.
-- If `i_rst` is high and `RESET_STRATEGY` is not `"NONE"`, both are cleared instead. Reset has priority.
+### Pass timing
 
-`o_cnt_en` is the OR of all four bits of `cnt_lsb`.
+Bit positions come in nibbles, with a slot s = 0..3 inside the nibble and a nibble index n = 0..7.
 
-In normal use a single 1 is injected by `i_rf_ready` and circulates, giving 32 enabled cycles. `i_rf_ready` can arrive at any time, including while the counter is running or in the `o_cnt_done` cycle. `cnt_lsb` can therefore hold any 4-bit pattern, and must be implemented literally as a shift register, not as a binary counter that assumes one-hot. With several bits set, several strobes can be active over time, and `o_cnt` advances each time a 1 leaves bit 3. If `i_rf_ready` is high in the `o_cnt_done` cycle, a new 1 still enters bit 0.
+**Slot activity.** `i_rf_ready`=1 in a non-reset cycle starts an activity that occupies slot 0 in the next cycle, then slots 1, 2, 3 in successive cycles, then wraps to slot 0, and so on. It ends after a slot-3 cycle in which `o_cnt_done`=1 (it does not wrap). Nothing else stalls or ends it, and reset removes all activity.
 
-### Counter (W = 4, not graded)
+`i_rf_ready` may arrive while activity is already running. Each pulse adds activity as above, so several slots can be active simultaneously. Activities that fall on the same slot in the same cycle merge into one. A pulse during a slot-3 `o_cnt_done` cycle still produces slot 0 next cycle.
 
-- A single enable flip-flop is set when `i_rf_ready` is high; otherwise it is cleared when `o_cnt_done` is high; otherwise it holds.
-- `o_cnt` increments by the pre-edge enable.
-- Reset (when `RESET_STRATEGY` is not `"NONE"`) clears both with priority.
-- `o_cnt_en` equals the enable.
-- In all decodes below, every bit of `cnt_lsb` is treated as constant 1.
+**Nibble index.** n equals the number, modulo 8, of earlier cycles since reset in which slot 3 was active. It advances after each such cycle, including the one with `o_cnt_done`, and otherwise holds.
 
-### Counter decodes (combinational)
-
-Here C is the value of `o_cnt` (0 to 7) and R is `cnt_lsb`. None of these is additionally gated by `o_cnt_en` or `i_rst`.
-
-| Output | Function |
+| Output | Value in the current cycle |
 |---|---|
-| `o_mem_bytecnt` | upper two bits of C, i.e. `o_cnt[4:3]` |
-| `o_cnt0to3` | C = 0 (also true while idle) |
-| `o_cnt12to31` | C ≥ 3 |
-| `o_cnt0`, `o_cnt1`, `o_cnt2`, `o_cnt3` | C = 0 and R[0], R[1], R[2], R[3] respectively |
-| `o_cnt7` | C = 1 and R[3] |
-| `o_cnt11` | C = 2 and R[3] |
-| `o_cnt12` | C = 3 and R[0] |
-| `o_cnt_done` | C = 7 and R[3] |
+| `o_cnt_en` | any slot active |
+| `o_cnt0`, `o_cnt1`, `o_cnt2`, `o_cnt3` | n=0 and slot 0, 1, 2, 3 active, respectively |
+| `o_cnt7` | n=1 and slot 3 active |
+| `o_cnt11` | n=2 and slot 3 active |
+| `o_cnt12` | n=3 and slot 0 active |
+| `o_cnt_done` | n=7 and slot 3 active |
+| `o_cnt0to3` | n=0, **even when idle** |
+| `o_cnt12to31` | n≥3, **even when idle** |
+| `o_mem_bytecnt` | floor(n/2), even when idle |
 
-### Internal combinational terms
+So a single pulse from idle after reset gives exactly 32 consecutive `o_cnt_en` cycles, starting one cycle later, for bits 4n+s = 0..31.
 
-- **take_branch** = `i_branch_op` AND (NOT `i_cond_branch` OR (`i_alu_cmp` XOR `i_bne_or_bge`)).
-- **last_init** = `o_cnt_done` AND `o_init`.
-- **trap_pending** = `WITH_CSR` AND ((take_branch AND `i_ctrl_misalign` AND NOT `ALIGN`) OR (`i_dbus_en` AND `i_mem_misalign`)).
-- **waiting** = NOT `o_cnt_en` AND `init_done`.
+### Definitions used below
 
-### Combinational outputs
+- *taken* = `i_branch_op` and (not `i_cond_branch`, or (`i_alu_cmp` xor `i_bne_or_bge`)).
+- *fault* = (*taken* and `i_ctrl_misalign`) or (`i_dbus_en` and `i_mem_misalign`).
+- *lastinit* = `o_cnt_done` and `o_init`.
+- *initdone* (history): true iff `o_init` was 1 in the most recent earlier cycle that had `o_cnt_done`=1, with no reset since that cycle (inclusive). It is false if there is no such cycle.
+- *mtrap* (history): true iff some earlier cycle had *lastinit* and *fault*, and no cycle from that one through the previous cycle had `i_ibus_ack` or `i_rst`. Later `o_cnt_done` cycles alone do not clear it.
 
-- `o_init` = `i_two_stage_op` AND NOT `i_new_irq` AND NOT `init_done`.
-- `o_ctrl_pc_en` = `o_cnt_en` AND NOT `o_init`.
-- `o_ctrl_trap` = `WITH_CSR` AND (`i_e_op` OR `i_new_irq` OR `misalign_trap_sync_r`). The register term is constant 0 without CSR.
-- `o_rf_rd_en` = `i_rd_op` AND NOT `o_init`.
-- `o_rf_rreq` = `i_ibus_ack` OR (trap_pending AND last_init).
-- `o_rf_wreq` is the OR of:
-  - `i_shift_op` AND NOT `i_sh_right` AND last_init;
-  - `i_shift_op` AND `i_sh_right` AND `i_sh_done` AND (last_init OR waiting);
-  - `i_dbus_ack`, unconditionally;
-  - `MDU` AND `i_mdu_ready`;
-  - `i_branch_op` AND last_init AND NOT trap_pending;
-  - `i_rd_alu_en` AND `i_alu_rd_sel1` AND last_init. This term is not blocked by trap_pending.
-- `o_dbus_cyc` = waiting AND `i_dbus_en` AND NOT `i_mem_misalign`.
-- `o_mdu_valid` = `MDU` AND waiting AND `i_mdu_op`. It is constant 0 when graded.
-- `o_bufreg_en` is the OR of:
-  - `o_cnt_en` AND (`o_init` OR ((`o_ctrl_trap` OR `i_branch_op`) AND `i_two_stage_op`));
-  - `i_shift_op` AND `init_done` AND (`i_sh_right` OR `i_sh_done`). This term is not gated by `o_cnt_en`.
-- `o_ibus_cyc` = `ibus_cyc` AND NOT `i_rst`.
+### Outputs
 
-### Sequential updates
+| Output | Value |
+|---|---|
+| `o_init` | `i_two_stage_op` and not `i_new_irq` and not *initdone* (may be 1 while idle) |
+| `o_ctrl_pc_en` | `o_cnt_en` and not `o_init` |
+| `o_ctrl_trap` | `i_e_op` or `i_new_irq` or *mtrap* |
+| `o_ctrl_jump` | Registered: equals (`o_init` and *taken*) from the most recent earlier `o_cnt_done` cycle; 0 after reset |
+| `o_rf_rd_en` | `i_rd_op` and not `o_init` |
+| `o_rf_rreq` | `i_ibus_ack`, or (*lastinit* and *fault*) |
+| `o_dbus_cyc` | `i_dbus_en` and *initdone* and not `o_cnt_en` and not `i_mem_misalign` |
+| `o_mdu_valid` | constant 0 when `MDU`=0. In general: `MDU` and `i_mdu_op` and *initdone* and not `o_cnt_en` |
 
-**`init_done` and `o_ctrl_jump`**
-- When `o_cnt_done` is high: `init_done` takes `o_init AND NOT init_done` (equivalent to `o_init`), and `o_ctrl_jump` takes `o_init AND take_branch`.
-- Otherwise both hold.
-- If `i_rst` is high and `RESET_STRATEGY` is not `"NONE"`, both become 0, overriding the above.
+`o_rf_wreq` is the OR of:
+- `i_dbus_ack` (unconditionally);
+- `MDU` and `i_mdu_ready`;
+- `i_shift_op` and not `i_sh_right` and *lastinit*;
+- `i_shift_op` and `i_sh_right` and `i_sh_done` and (*lastinit*, or (*initdone* and not `o_cnt_en`));
+- `i_branch_op` and *lastinit* and not *fault*;
+- `i_rd_alu_en` and `i_alu_rd_sel1` and *lastinit*.
 
-**`ibus_cyc`**
-- It updates only when `i_ibus_ack`, `o_cnt_done` or `i_rst` is high; otherwise it holds.
-- The new value is `o_ctrl_pc_en OR i_rst`.
-- This applies for every `RESET_STRATEGY`. Reset sets it to 1.
-- Consequently, an ack while `o_ctrl_pc_en` is high leaves it at 1.
+`o_bufreg_en` is the OR of:
+- `o_cnt_en` and (`o_init`, or (`i_two_stage_op` and (`o_ctrl_trap` or `i_branch_op`)));
+- `i_shift_op` and *initdone* and (`i_sh_right` or `i_sh_done`), regardless of `o_cnt_en`.
 
-**`misalign_trap_sync_r`** (only when `WITH_CSR`)
-- It updates only when `i_ibus_ack`, `o_cnt_done` or `i_rst` is high.
-- If `i_ibus_ack` or `i_rst` is high, it becomes 0. This has priority.
-- Otherwise (`o_cnt_done` alone) it becomes `(trap_pending AND o_init) OR its current value`, so it is sticky until the next ack or reset.
-- Its reset does not depend on `RESET_STRATEGY`.
+### Instruction bus request
 
-## Timing and sequences
-
-- **Fetch:** reset sets `ibus_cyc`, so `o_ibus_cyc` rises in the first cycle after `i_rst` falls. `i_ibus_ack` raises `o_rf_rreq` in the same cycle. `o_ibus_cyc` drops on the next cycle (when `o_ctrl_pc_en` is low).
-- **Counter start:** in the cycle after `i_rf_ready`, `o_cnt_en` is high with R = 0001 and C = 0 (from idle). A pass lasts 32 cycles, and `o_cnt_done` is high in the 32nd. The next cycle is idle with C = 0, unless `i_rf_ready` re-injected a bit.
-- **One-stage instruction:** `o_init` is 0 and there is a single pass with `o_ctrl_pc_en` high. At `o_cnt_done`, `ibus_cyc` is set for the next fetch.
-- **Two-stage instruction:** the first pass has `o_init` high. At its `o_cnt_done`, `init_done` and `o_ctrl_jump` are captured. The module then waits (or immediately raises `o_rf_wreq` / `o_rf_rreq`) until `i_rf_ready` starts the second pass. In the second pass `o_init` is 0. At its end, `init_done` and `o_ctrl_jump` clear and a fetch is requested.
-- **Misaligned trap:** at last_init with trap_pending, `o_rf_rreq` pulses. From the next cycle `o_ctrl_trap` is high and stays high through the second pass until the next `i_ibus_ack` (or reset). The `o_cnt_done` of the second pass keeps it set.
+`o_ibus_cyc` is 0 whenever `i_rst`=1 (combinationally). Otherwise, look at the most recent earlier cycle in which `i_rst`, `i_ibus_ack` or `o_cnt_done` was 1:
+- If `i_rst` was 1 in it, `o_ibus_cyc` is 1. A fetch is therefore requested immediately on reset release.
+- Otherwise `o_ibus_cyc` equals the value `o_ctrl_pc_en` had in that cycle. So finishing a non-init pass raises it, an acknowledge outside a PC-update cycle drops it, and an acknowledge during a PC-update cycle leaves or makes it 1.
 
 ## Corner cases
 
-- `i_new_irq` forces `o_init` low immediately and, with CSR, forces `o_ctrl_trap` high.
-- `o_init` and the outputs derived from it follow their inputs combinationally, even mid-pass.
-- trap_pending is evaluated from the live inputs and is only used together with `o_cnt_done` and `o_init`.
-- During reset only `o_ibus_cyc` is forced low. All other outputs are still computed from current state and inputs; for example, `o_rf_rreq` still follows `i_ibus_ack`.
-- With `RESET_STRATEGY = "NONE"`, the counter, `init_done` and `o_ctrl_jump` ignore `i_rst`.
-
-## Submodules
-
-None. The module is self-contained.
+- During reset, combinational outputs still follow the formulas. Only `o_ibus_cyc` is forced low immediately. History-based values clear after the first reset edge.
+- After a reset edge: `o_cnt_en`=0, n=0 (so `o_cnt0to3`=1, `o_cnt12to31`=0, `o_mem_bytecnt`=0), `o_ctrl_jump`=0, and *initdone* and *mtrap* are false.
+- Inputs may be inconsistent or change mid-pass. Every formula uses the current-cycle values; decode inputs are never captured.
+- If `i_ibus_ack` coincides with *lastinit* and *fault*, *mtrap* is cleared, not set. `o_rf_rreq` is 1.
+- *fault* affects *mtrap* and `o_rf_rreq` only through *lastinit*.
+- `i_new_irq` forces `o_init`=0 immediately, which affects every dependent output and history relation.
+- With `MDU`=0, `i_mdu_op` and `i_mdu_ready` have no effect.
 
 ## Where it is used
 
-It is instantiated once, as `state`, in `design/serv_top.v` (module `serv_top`). `RESET_STRATEGY`, `WITH_CSR`, `MDU`, `ALIGN` and `W` are passed through from the top.
+`design/serv_top.v` (module `serv_top`) instantiates it once, passing through all five parameters. Inputs are connected as follows:
 
-| Port(s) | Net in `serv_top` |
+| Input | Driver net in `serv_top` |
 |---|---|
 | `i_clk`, `i_rst` | `clk`, `i_rst` |
-| `i_new_irq`, `i_alu_cmp` | `new_irq`, `alu_cmp` |
-| `o_init`, `o_cnt_en` | `init`, `cnt_en` |
-| `o_cnt0to3`, `o_cnt12to31`, `o_cnt0`–`o_cnt3`, `o_cnt7`, `o_cnt11`, `o_cnt12`, `o_cnt_done` | same names without the `o_` prefix |
-| `o_bufreg_en`, `o_ctrl_pc_en` | `bufreg_en`, `ctrl_pc_en` |
-| `o_ctrl_jump`, `o_ctrl_trap` | `jump`, `trap` |
-| `i_ctrl_misalign` | `lsb[1]` |
-| `i_sh_done`, `o_mem_bytecnt`, `i_mem_misalign` | `sh_done`, `mem_bytecnt`, `mem_misalign` |
-| `i_bne_or_bge`, `i_cond_branch`, `i_dbus_en`, `i_two_stage_op`, `i_branch_op`, `i_shift_op`, `i_sh_right`, `i_rd_alu_en`, `i_e_op`, `i_rd_op`, `i_mdu_op` | same names without the `i_` prefix |
+| `i_new_irq`, `i_alu_cmp`, `i_sh_done`, `i_mem_misalign` | `new_irq`, `alu_cmp`, `sh_done`, `mem_misalign` |
+| `i_ctrl_misalign` | `lsb[1]` (bit 1 of the computed target address) |
+| `i_bne_or_bge`, `i_cond_branch`, `i_dbus_en`, `i_two_stage_op`, `i_branch_op`, `i_shift_op`, `i_sh_right`, `i_rd_alu_en`, `i_e_op`, `i_rd_op`, `i_mdu_op` | Decode nets of the same name without `i_` |
 | `i_alu_rd_sel1` | `alu_rd_sel[1]` |
-| `o_mdu_valid`, `i_mdu_ready` | `o_mdu_valid`, `i_ext_ready` |
-| `o_dbus_cyc`, `i_dbus_ack` | `o_dbus_cyc`, `i_dbus_ack` |
-| `o_ibus_cyc`, `i_ibus_ack` | `wb_ibus_cyc`, `wb_ibus_ack` |
-| `o_rf_rreq`, `o_rf_wreq`, `i_rf_ready`, `o_rf_rd_en` | `o_rf_rreq`, `o_rf_wreq`, `i_rf_ready`, `rd_en` |
+| `i_mdu_ready` | `i_ext_ready` |
+| `i_dbus_ack`, `i_ibus_ack` | `i_dbus_ack`, `wb_ibus_ack` |
+| `i_rf_ready` | `i_rf_ready` |
 
 ---
 

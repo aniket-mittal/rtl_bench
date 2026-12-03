@@ -1,150 +1,108 @@
 # Implement `serv_rf_top` in serv
 
-This folder holds a large design, olofk/serv (https://github.com/olofk/serv), with the body of one module, `serv_rf_top`, removed. `serv_rf_top.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, olofk/serv (https://github.com/olofk/serv), with the body of one module, `serv_rf_top`, removed. `serv_rf_top.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `serv_rf_top` is used and which submodules you can instantiate (`serv_rf_ram`, `serv_rf_ram_if`, `serv_top`).
+The rest of the design is in `design/` and is read-only: read it to see how `serv_rf_top` is used. You may instantiate modules from `design/`.
 
-It is the top module of this design configuration; its submodules are in `design/`.
+It is the top module of this design configuration.
 
 Graded at parameter values: `RESET_PC = 0`, `COMPRESSED = 1'b0`, `ALIGN = 1'b0`, `MDU = 1'b0`, `PRE_REGISTER = 1`, `RESET_STRATEGY = "MINI"`, `DEBUG = 1'b0`, `WITH_CSR = 1`, `W = 1`, `RF_WIDTH = 2`, `RF_L2D = 10` (the defaults in the header). The module only has to be correct at these values.
 
-## `serv_rf_top` specification
+## Purpose
 
-### Purpose
+`serv_rf_top` is the top level of the SERV bit-serial RISC-V processor, complete with its integrated register file. It executes RV32I, plus the machine-mode CSR, trap and timer-interrupt support selected by `WITH_CSR`. It processes one bit per clock (`W`=1) and has separate instruction and data bus masters and an extension/MDU port.
 
-`serv_rf_top` is the top level of this SERV (bit-serial RISC-V) configuration. It joins the CPU core to its register file, which holds the GPRs and CSR registers in a synchronous RAM. It exposes the instruction bus, data bus, timer interrupt and extension/MDU interface.
+Externally, the register file is invisible. It holds x0–x31 and four extra 32-bit CSR words, accessed `RF_WIDTH` bits at a time. The module adds no behaviour, gating or latency of its own beyond what the SERV core and register file facilities already in the design provide. Their existing definitions are the authority for exact cycle timing. Every parameter and port must be honoured consistently across them.
 
-The module is **purely structural**. It has three submodule instances and the nets between them. It has no logic, registers, state machines, muxes or tie-offs of its own. All cycle-by-cycle behaviour comes from the submodules, which exist in the read-only files and must be reused, not reimplemented.
+## Parameters
 
-| Module | Suggested instance name | Role |
-|---|---|---|
-| `serv_top` | `cpu` | The SERV CPU core |
-| `serv_rf_ram_if` | `rf_ram_if` | Converts the core's serial register-file accesses (two read and two write streams) into word accesses on a single RAM |
-| `serv_rf_ram` | `rf_ram` | The register-file storage RAM |
-
-Use these instance names, so that internal state and memory match up readily in the formal equivalence check.
-
-### Parameters
-
-| Parameter | Graded value | Meaning |
-|---|---|---|
-| `RESET_PC` | 0 | Address of the first instruction fetched after reset |
-| `COMPRESSED` | 0 | Enables the compressed-instruction decoder and misaligned PC jumps |
-| `ALIGN` | 0 | Enables two-transaction fetch for misaligned instruction addresses |
-| `MDU` | 0 | Enables the multiply/divide extension interface |
-| `PRE_REGISTER` | 1 | Registers before the decoder (1) or after it (0) |
-| `RESET_STRATEGY` | "MINI" | "MINI" resets the minimum state needed to restart at `RESET_PC`; "NONE" applies no reset |
-| `DEBUG` | 0 | Debug option of the core |
-| `WITH_CSR` | 1 | Includes CSR support, adding 4 CSR registers to the register file |
-| `W` | 1 | Datapath width in bits |
-| `RF_WIDTH` | 2 | Register-file RAM data width (default `W*2`) |
-| `RF_L2D` | 10 | RAM address width: ceil(log2((32 + 4·`WITH_CSR`)·32 / `RF_WIDTH`)) |
-
-Define a local constant `CSR_REGS` = 4·`WITH_CSR` (4 here).
-
-Parameter forwarding is as follows. Any submodule parameter not listed keeps its default.
-
-| Instance | Submodule parameter ← value |
+| Name | Meaning (graded value) |
 |---|---|
-| `cpu` | `RESET_PC`, `PRE_REGISTER`, `RESET_STRATEGY`, `WITH_CSR`, `DEBUG`, `MDU`, `COMPRESSED`, `ALIGN`, `W`, each from the same-named top parameter |
-| `rf_ram_if` | `width` ← `RF_WIDTH`; `reset_strategy` ← `RESET_STRATEGY`; `csr_regs` ← `CSR_REGS`; `W` ← `W` |
-| `rf_ram` | `width` ← `RF_WIDTH`; `csr_regs` ← `CSR_REGS` |
+| `RESET_PC` | First fetch address after reset (0) |
+| `COMPRESSED` | Compressed instruction support and 16-bit-aligned jumps (0) |
+| `ALIGN` | Split misaligned instruction fetches (0) |
+| `MDU` | Multiply/divide extension (0) |
+| `PRE_REGISTER` | Decoder registering choice (1) |
+| `RESET_STRATEGY` | "MINI": reset only what is needed to restart at `RESET_PC` |
+| `DEBUG` | Debug option (0) |
+| `WITH_CSR` | Include CSRs, traps and interrupts (1) |
+| `W` | Datapath bits per cycle (1) |
+| `RF_WIDTH` | Register-file storage word width (2) |
+| `RF_L2D` | Register-file storage address width (10). Capacity needed is 36×32 bits, or 576 two-bit words |
 
-### Ports
+## Ports
 
-**Clock, reset, interrupt**
-- `clk`: the single clock for all three instances.
-- `i_rst`: synchronous reset input, passed unmodified to `cpu` and `rf_ram_if`. The RAM has no reset.
-- `i_timer_irq`: timer interrupt request to the core.
+- **Control:** `clk` (rising edge), `i_rst` (synchronous, active high), `i_timer_irq` (machine timer interrupt, level).
+- **Instruction bus:** `o_ibus_cyc` (request), `o_ibus_adr` (address), `i_ibus_rdt` (instruction), `i_ibus_ack`.
+- **Data bus:** `o_dbus_cyc`, `o_dbus_we`, `o_dbus_adr`, `o_dbus_dat`, `o_dbus_sel`, `i_dbus_rdt`, `i_dbus_ack`.
+- **Extension:** `o_ext_rs1`, `o_ext_rs2`, `o_ext_funct3`, `i_ext_rd`, `i_ext_ready`, `o_mdu_valid`.
+- **`rvfi_*`:** present only when `RISCV_FORMAL` is defined. They carry the core's standard RVFI retirement trace.
 
-**Instruction bus**
-- `o_ibus_adr`: fetch address.
-- `o_ibus_cyc`: fetch request.
-- `i_ibus_rdt`: fetched instruction data.
-- `i_ibus_ack`: fetch acknowledge.
+## Behaviour and timing contract
+
+**Fetch**
+- `o_ibus_cyc` is forced low combinationally while `i_rst` is 1. After reset is released it is high, requesting `RESET_PC`.
+- It stays high until a rising edge with `i_ibus_ack`=1, and is then low while the instruction executes.
+- `o_ibus_adr` is registered. It is meaningful while `o_ibus_cyc` is high and stable while waiting. During execution it changes serially as the next PC is formed.
+- The instruction is captured from `i_ibus_rdt` on an acknowledged edge. Acknowledge is not required to coincide with a request: random or repeated acknowledges still act on the core exactly as in the standard SERV core, and must not be filtered.
+
+**Execution**
+- Register operands are fetched after the instruction acknowledge, followed by a 32-cycle bit-serial pass, so latency is several tens of cycles.
+- Loads, stores, shifts, set-less-than, branches and jumps need a preparatory 32-cycle pass before completion. Shifts add time that depends on the shift amount.
+- The next fetch is requested when execution finishes.
 
 **Data bus**
-- `o_dbus_adr`: access address.
-- `o_dbus_dat`: store data.
-- `o_dbus_sel`: byte enables.
-- `o_dbus_we`: write (1) or read (0).
-- `o_dbus_cyc`: access request.
-- `i_dbus_rdt`: load data.
-- `i_dbus_ack`: access acknowledge.
+- `o_dbus_cyc` rises only for aligned loads and stores, after address and store data have been formed. It remains high until `i_dbus_ack`.
+- Load data is taken from `i_dbus_rdt` on the acknowledge. The register write follows serially.
+- `o_dbus_adr`, `o_dbus_dat`, `o_dbus_sel` and `o_dbus_we` are meaningful during `o_dbus_cyc`. At other times they are not zeroed. They reflect whatever the core's serial operand handling and the last captured instruction produce, and are still compared every cycle.
 
-**Extension / MDU**
-- `o_ext_rs1`, `o_ext_rs2`: operands to the external unit.
-- `o_ext_funct3`: operation selector.
-- `i_ext_rd`: result from the external unit.
-- `i_ext_ready`: result ready.
-- `o_mdu_valid`: MDU request valid.
+**Extension**
+- `o_ext_rs1` and `o_ext_rs2` expose the core's current 32-bit first-operand/address value and second-operand/store-data value. `o_ext_rs2` equals `o_dbus_dat`.
+- `o_ext_funct3` follows the captured instruction's funct3.
+- With `MDU`=0, `o_mdu_valid` is always 0.
 
-**RVFI** (present only when `RISCV_FORMAL` is defined): the `rvfi_*` outputs are the RISC-V formal trace interface produced by the core.
+**Reset**
+- Reset aborts any instruction or data transaction, and execution restarts at `RESET_PC`.
+- Register-file contents are not cleared. Data-path outputs have no guaranteed zero value.
+- Reset may arrive in any cycle and may be a single cycle long.
 
-### Connections
+## Port encodings
 
-#### External ports
+Instructions arrive as standard 32-bit RISC-V words. Bits [1:0] are not used for decoding when `COMPRESSED`=0.
 
-Every external port other than `clk` and `i_rst` connects directly to the **same-named port of `cpu`**:
+| Major opcode, bits [6:0] | Operation |
+|---|---|
+| 0x37 / 0x17 | LUI / AUIPC |
+| 0x6F / 0x67 | JAL / JALR |
+| 0x63 | Branch |
+| 0x03 / 0x23 | Load / store |
+| 0x13 / 0x33 | ALU immediate / register |
+| 0x0F | FENCE (no architectural effect) |
+| 0x73 | ECALL, EBREAK, MRET, CSR access |
 
-- `i_timer_irq`
-- all `o_ibus_*` and `i_ibus_*` ports
-- all `o_dbus_*` and `i_dbus_*` ports
-- `o_ext_rs1`, `o_ext_rs2`, `o_ext_funct3`, `i_ext_rd`, `i_ext_ready`
-- `o_mdu_valid`
-- all `rvfi_*` ports, with these connections wrapped in the same `RISCV_FORMAL` conditional as the header
+`o_dbus_we` is 1 for stores. `o_dbus_adr` is the effective address (rs1+imm, modulo 2^32) with bits [1:0] zero. With a = effective address bits [1:0] and size = funct3[1:0]:
 
-`clk` goes to `cpu.clk`, `rf_ram_if.i_clk` and `rf_ram.i_clk`. `i_rst` goes to `cpu.i_rst` and `rf_ram_if.i_rst`.
+| Size | `o_dbus_sel` |
+|---|---|
+| byte (00) | only bit a set |
+| half (01) | 0011 if a=0; 1100 if a=2 |
+| word (10) | 1111 if a=0 |
 
-Do not gate, register, override or tie off any output, even for features disabled by the graded parameters (for example MDU).
+Store data is positioned in the selected byte lanes. Loads are sign-extended when funct3[2]=0 and zero-extended when it is 1.
 
-#### Core ↔ RAM interface
+CSRs: mstatus 0x300, mie 0x304, mtvec 0x305, mscratch 0x340, mepc 0x341, mcause 0x342, mtval 0x343. Trap causes: misaligned jump target 0, EBREAK 3, misaligned load 4, misaligned store 6, ECALL 11, timer interrupt 0x80000007.
 
-The header uses `default_nettype none`, so declare every internal net explicitly with the correct width.
+## Corner cases
 
-| Net purpose | Width (graded) | `cpu` port | `rf_ram_if` port | Driver |
-|---|---|---|---|---|
-| Read request | 1 | `o_rf_rreq` | `i_rreq` | cpu |
-| Write request | 1 | `o_rf_wreq` | `i_wreq` | cpu |
-| RF ready | 1 | `i_rf_ready` | `o_ready` | rf_ram_if |
-| Write register 0 number | 5+`WITH_CSR` (6) | `o_wreg0` | `i_wreg0` | cpu |
-| Write register 1 number | 6 | `o_wreg1` | `i_wreg1` | cpu |
-| Write enable 0 | 1 | `o_wen0` | `i_wen0` | cpu |
-| Write enable 1 | 1 | `o_wen1` | `i_wen1` | cpu |
-| Write data 0 | `W` (1) | `o_wdata0` | `i_wdata0` | cpu |
-| Write data 1 | `W` (1) | `o_wdata1` | `i_wdata1` | cpu |
-| Read register 0 number | 6 | `o_rreg0` | `i_rreg0` | cpu |
-| Read register 1 number | 6 | `o_rreg1` | `i_rreg1` | cpu |
-| Read data 0 | `W` (1) | `i_rdata0` | `o_rdata0` | rf_ram_if |
-| Read data 1 | `W` (1) | `i_rdata1` | `o_rdata1` | rf_ram_if |
+- Illegal or reserved encodings are not detected as such. They behave according to SERV's partial decoding, including for `o_dbus_sel` at misaligned or reserved sizes.
+- Misaligned loads and stores trap without a data-bus request. Traps redirect fetch to mtvec.
+- `i_timer_irq` takes effect only when enabled by mstatus.MIE and mie.MTIE. It is evaluated at instruction acknowledges, and a new interrupt requires the enabled condition to go from inactive to active between such evaluations.
+- Reads of x0 return zero.
+- With `MDU`=0, `i_ext_rd` and `i_ext_ready` have no architectural role. Connect them to the core's extension interface regardless.
 
-#### RAM interface ↔ RAM
+## Where it is used
 
-| Net purpose | Width (graded) | `rf_ram_if` port | `rf_ram` port | Driver |
-|---|---|---|---|---|
-| Write address | `RF_L2D` (10) | `o_waddr` | `i_waddr` | rf_ram_if |
-| Write data | `RF_WIDTH` (2) | `o_wdata` | `i_wdata` | rf_ram_if |
-| Write enable | 1 | `o_wen` | `i_wen` | rf_ram_if |
-| Read address | `RF_L2D` (10) | `o_raddr` | `i_raddr` | rf_ram_if |
-| Read enable | 1 | `o_ren` | `i_ren` | rf_ram_if |
-| Read data | `RF_WIDTH` (2) | `i_rdata` | `o_rdata` | rf_ram |
-
-### Behaviour and timing
-
-- The wrapper adds **zero latency**. Each external output is exactly the corresponding `cpu` output, and each external input reaches `cpu` in the same cycle.
-- Register-file handshake: the core raises a read or write request, `rf_ram_if` answers with ready, and register data is then streamed `W` bits at a time. `rf_ram_if` serialises this into `RF_WIDTH`-bit synchronous RAM accesses. All of this timing is internal to the reused modules.
-- Bus and extension handshakes (`cyc`/`ack`, `o_mdu_valid`/`i_ext_ready`) are handled entirely by `cpu`.
-- The wrapper itself has no registers and therefore no reset values.
-
-### Corner cases
-
-- Random or protocol-violating inputs (spurious `i_ibus_ack`, `i_dbus_ack` or `i_ext_ready`, and reset asserted mid-operation) need no special handling. Pass them straight through.
-- Reset does not clear the register-file RAM. Do not add any clearing or initialisation logic. Register contents persist across reset, subject only to whatever writes the reused modules perform.
-- Equivalence depends on exact parameter forwarding. In particular, `rf_ram_if` and `rf_ram` must both receive `RF_WIDTH` and `CSR_REGS`, and `rf_ram_if` must also receive `RESET_STRATEGY` and `W`.
-
-### Where it is used
-
-`serv_rf_top` is the top of this design configuration, and no module in the design instantiates it. Its parameters take the graded values listed above. Its inputs are driven directly by the verification environment: `clk` as the clock, and all other inputs, including `i_rst`, randomised every cycle. Reset is held for the first two cycles and then asserted about 2% of the time. All outputs are compared every cycle.
+This is the top module of this design configuration. Nothing else in the design instantiates it. Its ports connect directly to the external memories or bus fabric, the timer, and the optional extension unit.
 
 ---
 

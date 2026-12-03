@@ -1,8 +1,8 @@
 # Implement `cv32e40p_load_store_unit` in cv32e40p
 
-This folder holds a large design, openhwgroup/cv32e40p (https://github.com/openhwgroup/cv32e40p), with the body of one module, `cv32e40p_load_store_unit`, removed. `cv32e40p_load_store_unit.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openhwgroup/cv32e40p (https://github.com/openhwgroup/cv32e40p), with the body of one module, `cv32e40p_load_store_unit`, removed. `cv32e40p_load_store_unit.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `cv32e40p_load_store_unit` is used and which submodules you can instantiate (`cv32e40p_obi_interface`).
+The rest of the design is in `design/` and is read-only: read it to see how `cv32e40p_load_store_unit` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/cv32e40p_core.v` (module `cv32e40p_core`).
 
@@ -12,238 +12,131 @@ The original is SystemVerilog; every file here was converted to Verilog-2005 wit
 
 ## Purpose
 
-`cv32e40p_load_store_unit` (LSU) is the data-memory access unit of the cv32e40p core. It:
-
-- computes the data address from EX-stage operands;
-- generates byte enables and rotates store data;
-- issues OBI-style requests and tracks up to 2 outstanding transactions;
-- detects misaligned accesses, which are performed as two bus transactions sequenced by the pipeline;
-- assembles, aligns and extends load data;
-- produces EX/WB ready, busy and load-event (p.elw) indications.
-
-All registers use `clk` (rising edge) and an asynchronous, active-low reset `rst_n`.
+`cv32e40p_load_store_unit` is the data-memory interface of the core. It turns load/store requests from the EX stage into OBI-style memory transactions: it computes the address, byte enables and rotated write data, and detects accesses that cross a word boundary. It also aligns and extends returned load data, reassembling split accesses, and provides stall, busy and load-event signals. At most two transactions may be outstanding.
 
 ## Parameters
 
-| Name | Meaning |
-|---|---|
-| `PULP_OBI` | Default 0. Graded value is **0**. A nonzero value selects legacy behaviour, where a new request is issued while a transaction is outstanding only in a cycle with `data_rvalid_i` = 1. |
-
-The maximum number of outstanding transactions is a fixed local constant, DEPTH = 2.
+- `PULP_OBI` (default 0): selects legacy request-issue behaviour when nonzero. Only `PULP_OBI = 0` is graded, and this specification describes only that value.
 
 ## Ports
 
-### Clock and reset
-- `clk`, `rst_n`.
+- **Clock/reset:** `clk` (rising edge); `rst_n` (asynchronous, active low).
+- **Memory request:** `data_req_o`, `data_gnt_i`, `data_addr_o`, `data_we_o` (1 = store), `data_be_o`, `data_wdata_o`, `data_atop_o`.
+- **Memory response:** `data_rvalid_i`, `data_rdata_i`, `data_err_i` (bus error), `data_err_pmp_i` (PMP error).
+- **EX-stage command:** `data_req_ex_i`, `data_we_ex_i`, `data_type_ex_i` (size), `data_wdata_ex_i`, `data_reg_offset_ex_i` (byte position of the store data within its register), `data_sign_ext_ex_i`, `data_load_event_ex_i`, `data_atop_ex_i`.
+- **Address:** `operand_a_ex_i`, `operand_b_ex_i`, `addr_useincr_ex_i`.
+- **Misalignment:** `data_misaligned_o` (this access needs a second transaction); `data_misaligned_ex_i` (the current command is that second part).
+- **Results/status:** `data_rdata_ex_o`, `lsu_ready_ex_o`, `lsu_ready_wb_o`, `busy_o`, `p_elw_start_o`, `p_elw_finish_o`.
 
-### Data memory (OBI) side
-- `data_req_o`: request valid.
-- `data_gnt_i`: request grant.
-- `data_addr_o`, `data_we_o` (1 = store), `data_be_o` (byte enables), `data_wdata_o`, `data_atop_o` (atomic operation code): address-phase signals.
-- `data_rvalid_i`: response valid.
-- `data_rdata_i`: response read data.
-- `data_err_i`: bus error. It affects no output.
-- `data_err_pmp_i`: PMP error. It affects no output.
+## Behaviour and timing contract, at the ports
 
-### EX-stage side
-- `data_req_ex_i`: EX wants a data access.
-- `data_we_ex_i`: store.
-- `data_type_ex_i`: 00 = word, 01 = halfword, 10 or 11 = byte.
-- `data_wdata_ex_i`: store data.
-- `data_reg_offset_ex_i`: byte offset of the store data within the source register.
-- `data_sign_ext_ex_i`: load extension mode.
-- `data_load_event_ex_i`: this access is a load event (p.elw).
-- `operand_a_ex_i`, `operand_b_ex_i`, `addr_useincr_ex_i`: address operands and select.
-- `data_atop_ex_i`: atomic code.
-- `data_misaligned_ex_i`: 1 while the second part of a misaligned access is being performed.
-- `data_rdata_ex_o`: load result.
+### Address phase (combinational, zero latency)
 
-### Control and status
-- `data_misaligned_o`: a first-part misaligned access is detected.
-- `lsu_ready_ex_o`, `lsu_ready_wb_o`: stage ready flags.
-- `p_elw_start_o`, `p_elw_finish_o`: load-event start and finish.
-- `busy_o`: a transaction is outstanding or being requested.
+Let A = `operand_a_ex_i + operand_b_ex_i` (modulo 2^32) if `addr_useincr_ex_i` is 1, otherwise `operand_a_ex_i`.
 
-## Submodules
+- `data_addr_o` = {A[31:2], 2'b00} if `data_misaligned_ex_i` is 1, otherwise A. The module never adds 4 itself.
+- `data_we_o` = `data_we_ex_i`; `data_atop_o` = `data_atop_ex_i`.
+- `data_be_o` and `data_wdata_o` are defined under Port encodings.
+- All of these are driven from current inputs even when there is no request. They are never held or zeroed.
 
-Reuse `cv32e40p_obi_interface` (instance name `data_obi_i` in the original) with parameter `TRANS_STABLE` = 1. In this mode it is a transparent combinational pass-through.
+### Outstanding transactions
 
-| Submodule port | Connect to |
-|---|---|
-| `clk`, `rst_n` | `clk`, `rst_n` |
-| `trans_valid_i` | internal `trans_valid` |
-| `trans_ready_o` | internal `trans_ready` (equals `data_gnt_i`) |
-| `trans_addr_i`, `trans_we_i`, `trans_be_i`, `trans_wdata_i`, `trans_atop_i` | internal address-phase values defined below |
-| `resp_valid_o` | internal `resp_valid` (equals `data_rvalid_i`) |
-| `resp_rdata_o` | internal `resp_rdata` (equals `data_rdata_i`) |
-| `resp_err_o` | internal, unused |
-| `obi_req_o`, `obi_gnt_i` | `data_req_o`, `data_gnt_i` |
-| `obi_addr_o`, `obi_we_o`, `obi_be_o`, `obi_wdata_o`, `obi_atop_o` | `data_addr_o`, `data_we_o`, `data_be_o`, `data_wdata_o`, `data_atop_o` |
-| `obi_rdata_i`, `obi_rvalid_i`, `obi_err_i` | `data_rdata_i`, `data_rvalid_i`, `data_err_i` |
+Define the outstanding count N as follows. It is the number of rising edges since reset with `data_req_o && data_gnt_i`, minus the number of rising edges since reset with `data_rvalid_i`, taken **modulo 4**. Both events on one edge cancel. There is no saturation or filtering. A `data_rvalid_i` with N = 0 (a protocol violation, but exercised by random test) makes N = 3. `data_gnt_i` without `data_req_o` counts nothing.
 
-So `data_req_o` = `trans_valid`, and each address-phase output equals the corresponding `trans_*` value in the same cycle. These outputs are driven from the inputs even when `data_req_o` = 0.
-
-## Behaviour: request path (combinational)
-
-### Address
-- `addr` = (`operand_a_ex_i` + `operand_b_ex_i`) mod 2^32 if `addr_useincr_ex_i` = 1, else `operand_a_ex_i`.
-- Let `off` = `addr[1:0]`.
-- `data_addr_o` = {`addr[31:2]`, 2'b00} if `data_misaligned_ex_i` = 1, else `addr`.
-- `data_we_o` = `data_we_ex_i`.
-- `data_atop_o` = `data_atop_ex_i`.
-
-### Byte enables `data_be_o` (binary, bit 3 leftmost)
-
-| `data_type_ex_i` | `data_misaligned_ex_i` | `off`=0 | `off`=1 | `off`=2 | `off`=3 |
-|---|---|---|---|---|---|
-| 00 (word) | 0 | 1111 | 1110 | 1100 | 1000 |
-| 00 (word) | 1 | 0000 | 0001 | 0011 | 0111 |
-| 01 (half) | 0 | 0011 | 0110 | 1100 | 1000 |
-| 01 (half) | 1 | 0001 | 0001 | 0001 | 0001 |
-| 10, 11 (byte) | either | 0001 | 0010 | 0100 | 1000 |
-
-`off` here is taken from the unaligned `addr`, including during the second part of a misaligned access.
-
-### Store data `data_wdata_o`
-Let `rot` = (`off` − `data_reg_offset_ex_i`) mod 4. The output is `data_wdata_ex_i` rotated **left** by 8·`rot` bits:
-
-| `rot` | `data_wdata_o` (W = `data_wdata_ex_i`) |
-|---|---|
-| 0 | W |
-| 1 | {W[23:0], W[31:24]} |
-| 2 | {W[15:0], W[31:16]} |
-| 3 | {W[7:0], W[31:8]} |
-
-### Misalignment detection `data_misaligned_o`
-It is 1 only if `data_req_ex_i` = 1 and `data_misaligned_ex_i` = 0, and either:
-- `data_type_ex_i` = 00 and `off` ≠ 0; or
-- `data_type_ex_i` = 01 and `off` = 3.
-
-It is 0 in all other cases, including all byte types. It does not depend on the counter, grant or write enable.
-
-## Behaviour: outstanding-transaction counter and handshakes
-
-### State `cnt` (2 bits, reset 0)
-- `trans_valid` = `data_req_ex_i` AND (`cnt` < 2), with an unsigned compare. This is the `PULP_OBI` = 0 behaviour. For nonzero `PULP_OBI`, when `cnt` ≠ 0, `data_rvalid_i` is additionally required.
-- Count up = `trans_valid` AND `data_gnt_i`.
-- Count down = `data_rvalid_i`.
-- Each clock edge: up only gives `cnt`+1; down only gives `cnt`−1; both or neither holds the value.
-- Arithmetic is modulo 4 with no saturation or guard. A response with `cnt` = 0 and no accepted request wraps `cnt` to 3. The value 3 is reachable only this way, and it blocks requests like 2 does. Random stimulus exercises this, so it must be reproduced.
-
-### Outputs
-- `data_req_o` = `trans_valid`.
-- `busy_o` = (`cnt` ≠ 0) OR `trans_valid`.
-- `lsu_ready_wb_o` = 1 if `cnt` = 0, else `data_rvalid_i`.
+- `data_req_o` = `data_req_ex_i` AND N < 2. It does not depend on `data_rvalid_i` or `data_gnt_i`.
 - `lsu_ready_ex_o`:
 
 | Condition | Value |
 |---|---|
 | `data_req_ex_i` = 0 | 1 |
-| else `cnt` = 0 | `trans_valid` AND `data_gnt_i` |
-| else `cnt` = 1 | `data_rvalid_i` AND `trans_valid` AND `data_gnt_i` |
-| else (`cnt` = 2 or 3) | `data_rvalid_i` |
+| otherwise, N = 0 | `data_gnt_i` |
+| otherwise, N = 1 | `data_rvalid_i && data_gnt_i` |
+| otherwise, N = 2 or 3 | `data_rvalid_i` |
 
-## Behaviour: WB control registers
+- `lsu_ready_wb_o` = 1 if N = 0, else `data_rvalid_i`.
+- `busy_o` = (N ≠ 0) OR `data_req_o`.
 
-Define `ctrl_update` = `lsu_ready_ex_o` AND `data_req_ex_i`. Note that with `cnt` = 2 or 3 it is true whenever there is a request and `data_rvalid_i` = 1, even though no new request is issued in that cycle.
+There is no flush or kill input. A request that is not granted is not remembered.
 
-All of these reset to 0, load on a clock edge when `ctrl_update` = 1, and otherwise hold:
+### Captured access attributes
 
-| Register | Loaded from |
-|---|---|
-| `data_type_q` [1:0] | `data_type_ex_i` |
-| `rdata_offset_q` [1:0] | `off` (`addr[1:0]`, before any word alignment) |
-| `data_sign_ext_q` [1:0] | `data_sign_ext_ex_i` |
-| `data_we_q` | `data_we_ex_i` |
-| `data_load_event_q` | `data_load_event_ex_i` |
+An **acceptance edge** is a rising edge, out of reset, with `data_req_ex_i && lsu_ready_ex_o`. This includes the N = 2/3 case with `data_rvalid_i`, even though `data_req_o` is 0 there.
 
-## Behaviour: load data path
+The "accepted" type, sign-extension mode, write flag, load-event flag and byte offset k are the values of `data_type_ex_i`, `data_sign_ext_ex_i`, `data_we_ex_i`, `data_load_event_ex_i` and A[1:0] at the most recent acceptance edge. A[1:0] is taken before any word alignment. All are 0 after reset. They change only after the edge, so a response in the same cycle as a new acceptance still uses the previous values. There is only this one set: a newer acceptance replaces it regardless of N.
 
-State `rdata_q` [31:0], reset 0. Let R = `data_rdata_i` and Q = `rdata_q`.
+### Load data
 
-### Extended value `ext` (combinational, selected by registered controls)
+Define the **formatted value** F as `data_rdata_i`, formatted according to the accepted type, offset and extension mode, using the **last-load word** L where bytes span two words (see below).
 
-**Word** (`data_type_q` = 00). `data_sign_ext_q` is ignored.
+- `data_rdata_ex_o` = F (combinational) when `data_rvalid_i` is 1, otherwise L. This holds regardless of N or the write flag.
+- L is 0 after reset. It changes only at a rising edge where `data_rvalid_i` is 1 and the accepted write flag (value before that edge) is 0.
+  - If `data_misaligned_ex_i` or `data_misaligned_o` is 1 in that cycle, L becomes the raw `data_rdata_i`.
+  - Otherwise L becomes F (computed with the previous L).
 
-| `rdata_offset_q` | `ext` |
-|---|---|
-| 0 | R |
-| 1 | {R[7:0], Q[31:8]} |
-| 2 | {R[15:0], Q[31:16]} |
-| 3 | {R[23:0], Q[31:24]} |
+### Misalignment and load events
 
-**Halfword** (`data_type_q` = 01). The 16-bit value H is:
+- `data_misaligned_o` (combinational) is 1 only if `data_req_ex_i` = 1, `data_misaligned_ex_i` = 0, and either (type 00 and A[1:0] ≠ 0) or (type 01 and A[1:0] = 3). It is independent of N and grant.
+- `p_elw_start_o` = `data_load_event_ex_i && data_req_o`.
+- `p_elw_finish_o` = accepted load-event flag AND `data_rvalid_i` AND NOT `data_misaligned_ex_i`.
 
-| `rdata_offset_q` | H |
-|---|---|
-| 0 | R[15:0] |
-| 1 | R[23:8] |
-| 2 | R[31:16] |
-| 3 | {R[7:0], Q[31:24]} |
+### Reset
 
-**Byte** (`data_type_q` = 10 or 11). The 8-bit value B is byte number `rdata_offset_q` of R: R[7:0], R[15:8], R[23:16] or R[31:24]. Q is not used.
+Reset immediately gives N = 0, L = 0 and all accepted attributes 0. Combinational outputs keep following inputs during reset:
 
-**Extension of H or B to 32 bits**, according to `data_sign_ext_q`:
+- `data_req_o` = `data_req_ex_i`
+- `lsu_ready_ex_o` = `!data_req_ex_i || data_gnt_i`
+- `lsu_ready_wb_o` = 1
+- `busy_o` = `data_req_ex_i`
+- `data_rdata_ex_o` = `data_rvalid_i ? data_rdata_i : 0`
+- `p_elw_finish_o` = 0
 
-| `data_sign_ext_q` | Upper bits |
-|---|---|
-| 00 | all zeros |
-| 10 | all ones |
-| 01 or 11 | copies of the MSB of H or B |
+## Port encodings
 
-### `rdata_q` update
-On a clock edge, `rdata_q` updates only if `data_rvalid_i` = 1 AND `data_we_q` = 0. `data_we_q` is the registered value before the edge. Otherwise it holds.
+**`data_type_ex_i`:** 0 = word, 1 = halfword, 2 or 3 = byte.
 
-- If `data_misaligned_ex_i` = 1 OR `data_misaligned_o` = 1 (current cycle), it loads raw R.
-- Else it loads `ext`, computed from the pre-edge registers and Q.
+**`data_be_o`** (4-bit binary, bit 0 = byte lane 0), by A[1:0]:
 
-This update does not depend on `cnt` or `ctrl_update`.
+| Type, `data_misaligned_ex_i` | 0 | 1 | 2 | 3 |
+|---|---|---|---|---|
+| word, 0 | 1111 | 1110 | 1100 | 1000 |
+| word, 1 | 0000 | 0001 | 0011 | 0111 |
+| half, 0 | 0011 | 0110 | 1100 | 1000 |
+| half, 1 | 0001 | 0001 | 0001 | 0001 |
+| byte, either | 0001 | 0010 | 0100 | 1000 |
 
-### Output
-`data_rdata_ex_o` = `ext` if `data_rvalid_i` = 1, else `rdata_q`. It is combinational, and `ext` applies on any rvalid, including for stores or when `cnt` = 0.
+**`data_wdata_o`:** `data_wdata_ex_i` rotated **left** by 8·s bits, where s = (A[1:0] − `data_reg_offset_ex_i`) mod 4. It applies to all types, loads and stores alike.
 
-## Behaviour: load events (combinational)
+**F, with R = `data_rdata_i`:**
 
-- `p_elw_start_o` = `data_load_event_ex_i` AND `data_req_o`. Grant is not required.
-- `p_elw_finish_o` = `data_load_event_q` AND `data_rvalid_i` AND NOT `data_misaligned_ex_i`.
+| k | word | half (16-bit field) | byte (8-bit field) |
+|---|---|---|---|
+| 0 | R | R[15:0] | R[7:0] |
+| 1 | {R[7:0], L[31:8]} | R[23:8] | R[15:8] |
+| 2 | {R[15:0], L[31:16]} | R[31:16] | R[23:16] |
+| 3 | {R[23:0], L[31:24]} | {R[7:0], L[31:24]} | R[31:24] |
 
-## Timing
+**Extension of half and byte fields to 32 bits (accepted `data_sign_ext_ex_i`):** 0 = fill upper bits with zeros; 2 = fill with ones; 1 or 3 = replicate the field's MSB. Words are not extended.
 
-- The request path is fully combinational, with zero latency from the EX inputs to the OBI outputs. There is no request buffering or address-stability logic in this module.
-- A response is expected at least one cycle after its grant. Load data is forwarded combinationally in the `data_rvalid_i` cycle and is also held in `rdata_q` from the next cycle (for loads).
-- Control registers captured in an accepting cycle take effect from the next cycle. If a response arrives in the same cycle as a new acceptance (`cnt` = 1), that response is decoded with the **old** registers, and the new ones apply afterwards. `cnt` stays at 1.
-- Misaligned sequence in normal operation:
-  1. The first part is issued with `data_misaligned_o` = 1.
-  2. The pipeline then raises `data_misaligned_ex_i` and presents the incremented address for the second part, which is sent word-aligned.
-  3. The first response is stored raw in `rdata_q`.
-  4. The second response is merged with it through `ext`.
+**`data_atop_ex_i`:** opaque 6-bit atomic code, passed through unchanged.
 
 ## Corner cases
 
-- During reset, all registers are 0 asynchronously. The combinational outputs still follow the inputs using that zero state. For example, `data_req_o` = `data_req_ex_i`, and `data_rdata_ex_o` is R if `data_rvalid_i` = 1 (word, offset 0), else 0.
-- Spurious `data_rvalid_i` is not filtered anywhere: it decrements or wraps `cnt`, can update `rdata_q`, and drives the rdata output.
-- `data_gnt_i` without `data_req_o` has no effect on `cnt`. `lsu_ready_ex_o` with `cnt` of 0 or 1 includes `trans_valid`.
-- `data_err_i` and `data_err_pmp_i` influence nothing observable. The original's internal load and store error signals are unconnected.
-- There are no registered outputs. Every output is combinational from inputs and state.
+- `data_err_i` and `data_err_pmp_i` affect no output.
+- With N = 2 or 3, `data_gnt_i` has no effect on N or `lsu_ready_ex_o`.
+- N = 3 is reachable only through spurious responses. Further responses decrement it normally (3 → 2).
+- With N = 1, a response without a grant leaves `lsu_ready_ex_o` = 0 and takes N to 0. A grant without a response also leaves it 0, but the transaction is still counted (N becomes 2), and no acceptance occurs.
+- Likewise, with N = 0 a grant is both a counted transaction and an acceptance.
+- Store responses never change L, but `data_rdata_ex_o` still shows F during them.
 
 ## Where it is used
 
-The module is instantiated once, as `load_store_unit_i` in `design/cv32e40p_core.v` (module `cv32e40p_core`), with `PULP_OBI` passed through from the core.
+It is instantiated once, in `design/cv32e40p_core.v` (module `cv32e40p_core`).
 
-| LSU port(s) | Connection in the core |
-|---|---|
-| `clk`, `rst_n` | `clk`, `rst_ni` |
-| `data_req_o`, `data_gnt_i`, `data_addr_o`, `data_err_pmp_i` | `data_req_pmp`, `data_gnt_pmp`, `data_addr_pmp`, `data_err_pmp` (the PMP path, or its bypass, to the core data bus) |
-| `data_rvalid_i`, `data_rdata_i`, `data_we_o`, `data_be_o`, `data_wdata_o`, `data_atop_o` | the core's data bus signals of the same names |
-| `data_err_i` | tied to 0 |
-| `data_we_ex_i`, `data_atop_ex_i`, `data_type_ex_i`, `data_reg_offset_ex_i`, `data_load_event_ex_i`, `data_sign_ext_ex_i`, `data_req_ex_i`, `data_misaligned_ex_i` | `data_we_ex`, `data_atop_ex`, `data_type_ex`, `data_reg_offset_ex`, `data_load_event_ex`, `data_sign_ext_ex`, `data_req_ex`, `data_misaligned_ex` |
-| `data_wdata_ex_i` | `alu_operand_c_ex` |
-| `operand_a_ex_i`, `operand_b_ex_i`, `addr_useincr_ex_i` | `alu_operand_a_ex`, `alu_operand_b_ex`, `useincr_addr_ex` |
-| `data_rdata_ex_o` | `lsu_rdata` |
-| `data_misaligned_o` | `data_misaligned` |
-| `p_elw_start_o`, `p_elw_finish_o` | `p_elw_start`, `p_elw_finish` |
-| `lsu_ready_ex_o`, `lsu_ready_wb_o` | `lsu_ready_ex`, `lsu_ready_wb` (the latter also drives `wb_valid`) |
-| `busy_o` | `lsu_busy` |
+- The EX-stage command inputs come from the ID/EX pipeline. `data_wdata_ex_i` is ALU operand C, and the address operands are ALU operands A and B.
+- `data_req_o`, `data_gnt_i`, `data_addr_o` and `data_err_pmp_i` connect through the PMP-side signals.
+- `data_rvalid_i` and `data_rdata_i` come from the core's data bus.
+- `data_err_i` is tied to 0.
+- `lsu_ready_wb_o` serves as the writeback-valid signal.
 
 ---
 

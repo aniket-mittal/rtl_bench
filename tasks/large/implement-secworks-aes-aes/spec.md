@@ -1,115 +1,80 @@
 # Implement `aes` in secworks_aes
 
-This folder holds a large design, secworks/aes (https://github.com/secworks/aes), with the body of one module, `aes`, removed. `aes.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, secworks/aes (https://github.com/secworks/aes), with the body of one module, `aes`, removed. `aes.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `aes` is used and which submodules you can instantiate (`aes_core`).
+The rest of the design is in `design/` and is read-only: read it to see how `aes` is used. You may instantiate modules from `design/`.
 
-It is the top module of this design configuration; its submodules are in `design/`.
+It is the top module of this design configuration.
 
 ## Purpose
 
-`aes` is the top level of an AES block cipher core (encrypt and decrypt, 128-bit or 256-bit key). It is a thin 32-bit memory-mapped register wrapper around the existing submodule `aes_core`, which does all the cryptography. The wrapper:
+`aes` is a memory-mapped, 32-bit register interface to an AES block cipher engine (ECB, single 128-bit block, 128-bit or 256-bit key, encrypt or decrypt). A host writes the key, input block and configuration, issues key-initialisation and block-processing commands, polls status and reads the 128-bit result.
 
-- holds the key, input block and configuration registers;
-- turns writes to the control register into `init` and `next` strobes for the core;
-- registers the core's status and result;
-- provides a combinational read multiplexer.
+The cipher computation, its handshake and its cycle timing are those of the AES cipher core supplied in the read-only remainder of the design. This must be matched cycle for cycle, including its response to commands while busy and to key, block or configuration changes during an operation. This specification defines how the bus maps to that core's `encdec`, `init`, `next`, `key`, `keylen`, `block`, `ready`, `result` and `result_valid` ports. The core shares `clk` and `reset_n`.
 
 ## Parameters
 
-The module has no parameters, and it is graded with none. The address map and ID constants below are fixed internal values.
+The module has no parameters.
 
 ## Ports
 
 | Group | Port | Meaning |
 |---|---|---|
-| Clock/reset | `clk` | Clock. All registers use the rising edge. |
-| | `reset_n` | **Asynchronous**, active-low reset (acts on its falling edge and holds while low). |
-| Bus control | `cs` | Chip select. No write and no non-zero read happens without it. |
-| | `we` | With `cs` = 1: 1 means write, 0 means read. |
-| Bus data | `address` | 8-bit word address. All 8 bits are decoded. |
-| | `write_data` | Write data. |
-| | `read_data` | Read data, **combinational**. |
+| Clock/reset | `clk` | Rising-edge clock |
+| | `reset_n` | Asynchronous, active-low reset |
+| Control | `cs` | Access select |
+| | `we` | 1 = write, 0 = read (only meaningful with `cs`=1) |
+| Data | `address` | Word address; all 8 bits are decoded |
+| | `write_data` | Write value |
+| | `read_data` | Read value |
 
-## Submodule
+## Behaviour and timing contract
 
-Instantiate the existing `aes_core` once (the original instance name is `core`; keeping it may help equivalence matching).
+**Writes.** A write occurs at each rising edge where `reset_n`=1, `cs`=1 and `we`=1. There are no wait states or stalls, and back-to-back writes are all accepted. Writes are accepted regardless of whether the cipher is busy.
 
-| `aes_core` port | Direction (from core) | Connected to |
+- **Configuration, key and block** values hold until rewritten or reset. A new value is visible to the cipher, and to reads where readable, from the cycle after the write edge.
+- **Commands** are not sticky. During the cycle following a write edge to address 0x08, the cipher's `init` equals that write's `write_data[0]` and its `next` equals `write_data[1]`. In every cycle not immediately following such a write, both are 0. Consecutive writes to 0x08 give consecutive command cycles, each following its own data. Commands are not queued, filtered or gated by this interface.
+
+**Reads.** `read_data` is combinational, with zero-cycle latency, from `cs`, `we`, `address` and the currently visible state. It is 0 whenever `cs`=0, `we`=1, or the address is not readable. Reads have no side effects.
+
+**Status and result sampling.** The status bits and the readable result are the cipher's `ready`, `result_valid` and `result` as sampled at the most recent rising edge. They therefore lag the cipher's outputs by exactly one clock, update at every edge, and need no bus access to be captured.
+
+**Reset.** While `reset_n`=0 (effective immediately, without a clock edge):
+
+- Configuration, all key and block words, pending command bits, both status bits and the readable result are all 0.
+- No write takes effect.
+- `read_data` still decodes combinationally. The identification addresses return their constants, and all other addresses return 0.
+
+In the first cycle after reset release, the status and result still read 0 until a rising edge samples the cipher.
+
+## Port encodings
+
+| Address | Access | Contents |
 |---|---|---|
-| `clk`, `reset_n` | in | Top-level `clk`, `reset_n` directly |
-| `encdec` | in | `encdec_reg` |
-| `init` | in | `init_reg` |
-| `next` | in | `next_reg` |
-| `keylen` | in | `keylen_reg` |
-| `key` (256 bits) | in | Concatenation of the eight key words, with word 0 (address 0x10) in bits [255:224] and word 7 (address 0x17) in bits [31:0] |
-| `block` (128 bits) | in | Concatenation of the four block words, with word 0 (address 0x20) in bits [127:96] and word 3 (address 0x23) in bits [31:0] |
-| `ready` | out | Sampled into `ready_reg` |
-| `result` (128 bits) | out | Sampled into `result_reg` |
-| `result_valid` | out | Sampled into `valid_reg` |
-
-## Behaviour
-
-### Registers
-
-All of these reset to 0 asynchronously while `reset_n` is low. Using these names is recommended to help formal matching.
-
-| Register | Width | Update on rising `clk` (when not in reset) |
-|---|---|---|
-| `init_reg` | 1 | **Every cycle:** loads `write_data[0]` if `cs` & `we` & `address` == 0x08, otherwise 0 |
-| `next_reg` | 1 | **Every cycle:** loads `write_data[1]` under the same condition, otherwise 0 |
-| `encdec_reg` | 1 | Loads `write_data[0]` if `cs` & `we` & `address` == 0x0A, otherwise holds |
-| `keylen_reg` | 1 | Loads `write_data[1]` under the same condition, otherwise holds |
-| `key_reg[0..7]` | 8 × 32 | If `cs` & `we` and 0x10 ≤ `address` ≤ 0x17, the word indexed by `address[2:0]` loads `write_data`. All others hold. |
-| `block_reg[0..3]` | 4 × 32 | If `cs` & `we` and 0x20 ≤ `address` ≤ 0x23, the word indexed by `address[1:0]` loads `write_data`. All others hold. |
-| `ready_reg` | 1 | Every cycle: loads the core's `ready` |
-| `valid_reg` | 1 | Every cycle: loads the core's `result_valid` |
-| `result_reg` | 128 | Every cycle: loads the core's `result` |
-
-Notes on writes:
-
-- Writes are never gated by core status. Key, block and config can be changed while the core is busy, and the new values reach the core immediately after the clock edge.
-- `init` and `next` are not gated by `ready` either. Both can be set by the same write.
-- Writes to any other address have no effect. This includes the ID, status and result addresses.
-- Unused `write_data` bits are ignored.
-
-### `read_data`
-
-`read_data` is a pure combinational function of `cs`, `we`, `address` and the current register values. It is 0 whenever `cs` = 0 or `we` = 1. When `cs` = 1 and `we` = 0:
-
-| `address` | `read_data` |
-|---|---|
-| 0x00 | 0x61657320 (ASCII "aes ") |
-| 0x01 | 0x20202020 (four spaces) |
-| 0x02 | 0x302E3630 (ASCII "0.60") |
-| 0x08 | bit 0 = `init_reg`, bit 1 = `next_reg`, bit 2 = `encdec_reg`, bit 3 = `keylen_reg`, bits [31:4] = 0 |
-| 0x09 | bit 0 = `ready_reg`, bit 1 = `valid_reg`, bits [31:2] = 0 |
-| 0x30 | `result_reg[127:96]` |
-| 0x31 | `result_reg[95:64]` |
-| 0x32 | `result_reg[63:32]` |
-| 0x33 | `result_reg[31:0]` |
-| any other | 0 |
-
-The config address 0x0A, the key addresses 0x10–0x17 and the block addresses 0x20–0x23 are **not readable** and return 0. The config bits are visible only through address 0x08, at bits 2 and 3. Note that this layout differs from the write layout at 0x0A, where they are bits 0 and 1.
-
-## Timing
-
-- **Reads** have zero latency: `read_data` follows the inputs and registers within the same cycle.
-- **Register writes** take effect at the next rising edge.
-- **`init` / `next`:** a control write in cycle N makes `init_reg` / `next_reg` equal to the written bits during cycle N+1 only. They then self-clear, unless another write to 0x08 occurs in cycle N+1, in which case they take that write's bits. Back-to-back control writes therefore keep a strobe high for consecutive cycles. A read of 0x08 shows a strobe only during the cycle following the write.
-- **Status and result:** `ready_reg`, `valid_reg` and `result_reg` lag the core outputs by exactly one clock.
-- There is no bus handshake or wait state.
+| 0x00 | R | 0x61657320 ("aes ") |
+| 0x01 | R | 0x20202020 (four spaces) |
+| 0x02 | R | 0x302e3630 ("0.60") |
+| 0x08 | R/W | Control. Write: bit 0 = init (key setup), bit 1 = next (process block). Read: bit 0 = init command currently active, bit 1 = next command currently active, bit 2 = encdec, bit 3 = keylen, bits 31:4 = 0 |
+| 0x09 | R | Status: bit 0 = ready, bit 1 = result valid, bits 31:2 = 0 |
+| 0x0a | W | Config: bit 0 = encdec (1 encrypt, 0 decrypt), bit 1 = keylen (1 = 256-bit, 0 = 128-bit) |
+| 0x10–0x17 | W | Key words. 0x10 is `key[255:224]`, continuing downward to 0x17, which is `key[31:0]` |
+| 0x20–0x23 | W | Block words. 0x20 is `block[127:96]`, through 0x23, which is `block[31:0]` |
+| 0x30–0x33 | R | Result words. 0x30 is `result[127:96]`, through 0x33, which is `result[31:0]` |
 
 ## Corner cases
 
-- While `reset_n` is low, all wrapper registers are 0. `read_data` is still decoded combinationally: ID addresses return their constants, while status, control and result addresses return 0.
-- `ready_reg` is 0 in reset. It shows the core's `ready` only after the first rising edge following reset release.
-- Reset takes priority over any simultaneous write.
-- Address decoding is exact, with no aliasing. For example, 0x18, 0x24, 0x34 and 0x90 neither write anything nor return data.
+- Writing 0x08 changes only the command bits. Bits 2 and 3 of that write do **not** alter encdec or keylen, which change only through 0x0a.
+- Writing 0x0a uses only `write_data[1:0]`.
+- Writing 0x08 with both bits set asserts `init` and `next` to the cipher in the same cycle. The cipher core determines the outcome.
+- Address 0x0a and the key and block addresses are write-only and read as 0.
+- Writes to read-only or unmapped addresses (including 0x00–0x02, 0x09, 0x30–0x33, 0x18–0x1f, 0x24–0x2f) change nothing.
+- Control bits 1:0 can be read as 1 only in the cycle immediately after a write to 0x08 that set them. Reading in that cycle does not extend the command.
+- All eight key words are always presented to the cipher, whatever the value of keylen.
+- A reset in the middle of an operation clears everything listed above, including a pending command.
 
 ## Where it is used
 
-`aes` is the top module of this design configuration. No other module instantiates it, so all its ports are driven externally. In grading, every input, including `reset_n`, is randomized.
+`aes` is the top module of this design configuration. Its ports are the external host interface.
 
 ---
 

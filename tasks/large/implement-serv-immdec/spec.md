@@ -1,8 +1,8 @@
 # Implement `serv_immdec` in serv
 
-This folder holds a large design, olofk/serv (https://github.com/olofk/serv), with the body of one module, `serv_immdec`, removed. `serv_immdec.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, olofk/serv (https://github.com/olofk/serv), with the body of one module, `serv_immdec`, removed. `serv_immdec.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `serv_immdec` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `serv_immdec` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/serv_top.v` (module `serv_top`).
 
@@ -10,131 +10,112 @@ Graded at parameter values: `SHARED_RFADDR_IMM_REGS = 1`, `W = 1` (the defaults 
 
 ## Purpose
 
-`serv_immdec` is the immediate decoder of the bit-serial SERV RISC-V core. When an instruction word arrives from the instruction bus, the module captures bits 31:7. While the core's bit counter runs, it shifts these fields through a set of shift registers, so that the immediate appears serially, LSB first, on `o_imm`. The same registers supply the register-file addresses (rd, rs1, rs2) and the serial CSR immediate (zimm).
+`serv_immdec` is the immediate decoder of the bit-serial SERV RISC-V core. It captures instruction bits 31:7 from the instruction bus. It then presents the register addresses, and delivers the instruction's immediate serially (LSB first), one bit per enabled cycle. It also supplies the serial CSR immediate. In the shared configuration, the register-address outputs double as part of the immediate's serial path, so they change while the immediate is streamed.
 
 ## Parameters
 
 | Name | Meaning | Graded value |
 |---|---|---|
-| `W` | Datapath width in bits per cycle (1 or 4 in the core). | 1 |
-| `SHARED_RFADDR_IMM_REGS` | Nonzero: the register addresses are read directly from the immediate shift registers, with no separate address registers. Zero: separate address registers. | 1 |
-
-Only `W` = 1 with `SHARED_RFADDR_IMM_REGS` = 1 is graded, and this specification describes only that configuration.
+| `SHARED_RFADDR_IMM_REGS` | 1: address outputs share storage with the immediate and are consumed as it streams. 0: addresses stay stable after a load. | 1 |
+| `W` | Serial datapath width in bits | 1 |
 
 ## Ports
 
-**Clock**
-- `i_clk`: all state updates on its rising edge.
+- **Clock:** `i_clk`, rising edge. There is no reset port.
+- **State:** `i_cnt_en` advances the serial stream. `i_cnt_done` marks the final bit of a serial operation.
+- **Control:** `i_immdec_en[3:0]` holds per-field advance enables. `i_csr_imm_en` forces the sign value to zero. `i_ctrl[3:0]` selects the immediate format routing.
+- **Instruction load:** `i_wb_en` is the load strobe. `i_wb_rdt[31:7]` is the instruction word, indexed by instruction bit number.
+- **Outputs:** `o_rd_addr`, `o_rs1_addr`, `o_rs2_addr` are register addresses. `o_imm` is the serial immediate. `o_csr_imm` is the serial CSR immediate.
 
-**State**
-- `i_cnt_en`: the serial counter is active, so shifting is allowed.
-- `i_cnt_done`: marks the last cycle of a serial pass. It makes `o_imm` show the sign bit.
+## Behaviour and timing contract
 
-**Control**
-- `i_immdec_en[3:0]`: per-register shift enables (see Behaviour).
-- `i_csr_imm_en`: a CSR immediate is in use. It forces the sign bit to 0, because CSR immediates are zero-extended.
-- `i_ctrl[3:0]`: selects the shift-chain routing and the output tap.
+### Events
 
-**Register addresses (outputs)**
-- `o_rd_addr`, `o_rs1_addr`, `o_rs2_addr`: destination and source register numbers.
+- **Load:** a rising edge with `i_wb_en`=1. It captures the whole instruction. It overrides any simultaneous advance, for every field, whatever `i_cnt_en` and `i_immdec_en` are.
+- **Step:** a rising edge with `i_wb_en`=0 and `i_cnt_en`=1.
+- **Step-k** (k = 0..3): a step with `i_immdec_en[k]`=1.
+- With no load and no step, all history-dependent values hold.
 
-**Data (outputs)**
-- `o_csr_imm`: serial CSR immediate bit.
-- `o_imm`: serial instruction immediate bit.
+### Sign value
 
-**Instruction input**
-- `i_wb_en`: the instruction word is valid; load it.
-- `i_wb_rdt[31:7]`: instruction bits. The indices are the instruction's own bit numbers.
+S = (`i_wb_rdt[31]` as sampled at the most recent load) AND NOT (current `i_csr_imm_en`).
 
-## Behaviour
+S responds combinationally to `i_csr_imm_en`. Wherever S is used at an edge, it takes the `i_csr_imm_en` value of that cycle. A cycle with `i_csr_imm_en`=1 does not erase the captured bit 31.
 
-### State
+### Register address outputs (change only after a clock edge)
 
-There is **no reset** (the module has no reset port) and no initial value. Registers are undefined until loaded or shifted. All are clocked on the rising edge of `i_clk`.
+After a load: `o_rd_addr` = `i_wb_rdt[11:7]`, `o_rs1_addr` = `i_wb_rdt[19:15]`, `o_rs2_addr` = `i_wb_rdt[24:20]`.
 
-The names below are the original's register names. Using the same names, widths and bit order is recommended for the formal equivalence check. In the original they sit inside a generate block labelled `gen_immdec_w_eq_1` (chosen when `W` = 1). The shared/separate address choice is a nested generate, with the shared branch labelled `gen_shared_imm_regs`.
+Each output shifts right by one (new bits [3:0] = old bits [4:1]) only on its own step, and receives a new bit [4]. All right-hand values are those just before the edge.
 
-| Register | Width | Loaded from instruction |
+| Output | Advances on | New bit [4] |
 |---|---|---|
-| `imm31` | 1 | bit 31 |
-| `imm19_12_20` | 9 | register bits 8:1 = instruction bits 19:12; register bit 0 = instruction bit 20 |
-| `imm7` | 1 | bit 7 |
-| `imm30_25` | 6 | bits 30:25 (register bit 0 = instruction bit 25) |
-| `imm24_20` | 5 | bits 24:20 (register bit 0 = instruction bit 20) |
-| `imm11_7` | 5 | bits 11:7 (register bit 0 = instruction bit 7) |
+| `o_rd_addr` | step-0 | high-field bit H |
+| `o_rs1_addr` | step-1 | `i_ctrl[3]` ? S : `o_rs2_addr[0]` |
+| `o_rs2_addr` | step-2 | high-field bit H |
 
-### Sign bit (combinational)
+### High-field bit H
 
-`signbit` = `imm31` AND NOT `i_csr_imm_en`.
+H depends only on history. Let m be the number of step-3 edges since the last load.
 
-It uses the current registered `imm31` and the current value of `i_csr_imm_en`. `i_csr_imm_en` does not alter what is stored in `imm31`.
+- For m = 0..5, H = loaded instruction bit 25+m.
+- For m ≥ 6, H = the value E that was selected at the (m−5)th step-3 edge after that load. In other words, an E value emerges as H after a delay of six step-3 edges.
 
-### Register updates
+E is evaluated just before each step-3 edge, with this priority:
 
-For every register, **`i_wb_en` = 1 has priority**: the register loads the instruction field from the table above, whatever the values of `i_cnt_en` and `i_immdec_en`. When `i_wb_en` = 0, a register shifts only if its shift condition holds; otherwise it holds its value.
+1. If `i_ctrl[2]`=1, E = B.
+2. Otherwise, if `i_ctrl[1]`=1, E = S.
+3. Otherwise, E = L.
 
-A "right shift" means that each bit i takes the old bit i+1, the old bit 0 is dropped from that register, and the stated source enters at the MSB. All sources are the values from before the clock edge, and all registers update simultaneously.
+**B (bit-7 term):**
+- If no step has occurred since the last load, B = loaded instruction bit 7.
+- Otherwise, B = the value S had at the most recent step. Any step updates this, regardless of `i_immdec_en`.
 
-| Register | Shift condition (with `i_wb_en` = 0) | New value on shift |
-|---|---|---|
-| `imm31` | never | holds; it changes only on load |
-| `imm19_12_20` | `i_cnt_en` and `i_immdec_en[1]` | right shift; new bit 8 = `signbit` if `i_ctrl[3]`, else `imm24_20[0]` |
-| `imm7` | `i_cnt_en` (**not** gated by any `i_immdec_en` bit) | `signbit` |
-| `imm30_25` | `i_cnt_en` and `i_immdec_en[3]` | right shift; new bit 5 is chosen by priority: if `i_ctrl[2]`, `imm7`; else if `i_ctrl[1]`, `signbit`; else `imm19_12_20[0]` |
-| `imm24_20` | `i_cnt_en` and `i_immdec_en[2]` | right shift; new bit 4 = `imm30_25[0]` |
-| `imm11_7` | `i_cnt_en` and `i_immdec_en[0]` | right shift; new bit 4 = `imm30_25[0]` |
+**L (low-field term):** let n be the number of step-1 edges since the last load.
+- For n = 0, 1, 2, 3, L = loaded instruction bit 20, 12, 13, 14 respectively.
+- For n ≥ 4, L = the value `o_rs1_addr[0]` had just before the (n−3)th step-1 edge after that load.
 
-A source register supplies its current value even when it is not itself enabled to shift in that cycle.
+### Combinational outputs
 
-### Outputs (all combinational from state and, where noted, inputs)
+- `o_imm` = S if `i_cnt_done`=1. Otherwise it is `o_rd_addr[0]` if `i_ctrl[0]`=1, else `o_rs2_addr[0]`. `i_cnt_done` has priority, and does not depend on `i_cnt_en`.
+- `o_csr_imm` = `o_rs1_addr[0]`, always.
 
-| Output | Function |
+Both are valid every cycle; there is no valid flag or gating by `i_cnt_en`. A loaded value is visible in the cycle after the load edge. A step's effect is likewise visible in the following cycle. There are no handshakes, stalls or flushes beyond the enables above.
+
+## Port encodings
+
+| Bit | Effect when 1 |
 |---|---|
-| `o_rs1_addr` | `imm19_12_20[8:4]` |
-| `o_rs2_addr` | `imm24_20[4:0]` |
-| `o_rd_addr` | `imm11_7[4:0]` |
-| `o_csr_imm` | `imm19_12_20[4]` |
-| `o_imm` | if `i_cnt_done`: `signbit`; else if `i_ctrl[0]`: `imm11_7[0]`; else `imm24_20[0]` |
+| `i_ctrl[0]` | `o_imm` is taken from `o_rd_addr[0]` (S/B-type low bits) instead of `o_rs2_addr[0]` |
+| `i_ctrl[1]` | E = S, unless `i_ctrl[2]`=1 |
+| `i_ctrl[2]` | E = B (B-type bit 11) |
+| `i_ctrl[3]` | `o_rs1_addr` is refilled with S instead of `o_rs2_addr[0]` |
+| `i_immdec_en[3:0]` | enables for H/E history, `o_rs2_addr`, `o_rs1_addr`/L, and `o_rd_addr` (bits 3, 2, 1, 0) |
 
-`o_imm` depends combinationally on `i_cnt_done`, `i_ctrl[0]` and, through `signbit`, `i_csr_imm_en`. It does not depend on `i_cnt_en`, `i_immdec_en` or `i_wb_en`. The other outputs depend only on registers.
+All 16 values of each vector are legal and follow the rules above. No arithmetic is performed.
 
-## Timing
-
-- **Load:** when `i_wb_en` is high at a rising edge, the new fields are visible from the following cycle. At that point `o_rs1_addr` equals instruction bits 19:15, `o_rs2_addr` bits 24:20, `o_rd_addr` bits 11:7, and `o_csr_imm` bit 15. There is no same-cycle bypass from `i_wb_rdt` to any output, and no handshake back to the source.
-- **Shift:** each enabled edge advances the chains by one bit. `o_imm` presents the current tap before the edge.
-- **Address validity:** shifting disturbs the address outputs of whichever registers are enabled. A register whose enable bit is low keeps its address stable throughout the count.
-- **CSR immediate:** while `imm19_12_20` shifts, `o_csr_imm` presents instruction bits 15, 16, 17, 18, 19 over successive shifts, starting with bit 15 before the first shift. Later bits are whatever has been shifted in.
+Example: after a load, with all enables set, `i_ctrl`=0010 and continuous steps, `o_imm` presents instruction bits 20..30 and then bit 31 (the I-type immediate).
 
 ## Corner cases
 
-- `i_wb_en` and `i_cnt_en` high together: all registers load; nothing shifts.
-- `i_wb_en` may be held high or pulse at any time, including in the middle of a count. It reloads every time.
-- `i_cnt_en` high with `i_immdec_en` = 0: only `imm7` changes.
-- `i_cnt_done` affects only `o_imm`. It neither loads nor stops shifting.
-- All 16 values of `i_ctrl` and of `i_immdec_en` are legal inputs and follow the rules above. For example, with `i_ctrl[2]` and `i_ctrl[1]` both set, `imm7` wins.
-- In the load cycle itself, `signbit` and `o_imm` still reflect the old register contents.
-
-## Submodules
-
-None. The module is self-contained.
+- Back-to-back or held `i_wb_en` reloads on every edge; the last load wins.
+- `i_cnt_done` alone changes only `o_imm`. It does not end or restart the stream.
+- Enables may differ from cycle to cycle. Each count above advances independently, and a path that is not enabled holds while others use its current value.
+- `i_immdec_en` has no effect without `i_cnt_en`.
+- Steps may continue indefinitely; there is no wrap or saturation beyond the relations above.
+- Outputs have no reset value. Contents before the first load are unspecified, and a system reset has no effect on this module.
 
 ## Where it is used
 
-`design/serv_top.v` (module `serv_top`) instantiates it once, as `immdec`. It passes only `W`, so `SHARED_RFADDR_IMM_REGS` keeps its default of 1.
+`design/serv_top.v` (module `serv_top`) instantiates it as `immdec`, overriding only `W`.
 
-| Port | Connected to in `serv_top` |
-|---|---|
-| `i_clk` | `clk` |
-| `i_cnt_en` | `cnt_en` |
-| `i_cnt_done` | `cnt_done` |
-| `i_immdec_en` | `immdec_en` |
-| `i_csr_imm_en` | `csr_imm_en` |
-| `i_ctrl` | `immdec_ctrl` |
-| `o_rd_addr`, `o_rs1_addr`, `o_rs2_addr` | `rd_addr`, `rs1_addr`, `rs2_addr` |
-| `o_csr_imm` | `csr_imm` |
-| `o_imm` | `imm` (for example, the `i_imm` input of `serv_bufreg`) |
-| `i_wb_en` | `wb_ibus_ack` (instruction-bus acknowledge) |
-| `i_wb_rdt` | `i_wb_rdt[31:7]` |
+- `i_clk` is the core clock.
+- `i_cnt_en` and `i_cnt_done` are `cnt_en` and `cnt_done`, the core's serial bit-counter status.
+- `i_immdec_en`, `i_csr_imm_en` and `i_ctrl` are `immdec_en`, `csr_imm_en` and `immdec_ctrl`, the instruction decode and control signals.
+- `i_wb_en` is `wb_ibus_ack`, the instruction fetch acknowledge.
+- `i_wb_rdt` is `i_wb_rdt[31:7]`.
+
+The `o_imm` output feeds the serial datapath (for example `serv_bufreg`), the addresses go to register file addressing, and `o_csr_imm` is the CSR immediate operand.
 
 ---
 

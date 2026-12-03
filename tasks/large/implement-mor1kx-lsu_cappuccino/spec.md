@@ -1,306 +1,149 @@
 # Implement `mor1kx_lsu_cappuccino` in mor1kx
 
-This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_lsu_cappuccino`, removed. `mor1kx_lsu_cappuccino.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_lsu_cappuccino`, removed. `mor1kx_lsu_cappuccino.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_lsu_cappuccino` is used and which submodules you can instantiate (`mor1kx_dcache`, `mor1kx_dmmu`, `mor1kx_store_buffer`).
+The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_lsu_cappuccino` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/mor1kx_cpu_cappuccino.v` (module `mor1kx_cpu_cappuccino`).
 
 Graded at parameter values: `FEATURE_DATACACHE = "NONE"`, `OPTION_OPERAND_WIDTH = 32`, `OPTION_DCACHE_BLOCK_WIDTH = 5`, `OPTION_DCACHE_SET_WIDTH = 9`, `OPTION_DCACHE_WAYS = 2`, `OPTION_DCACHE_LIMIT_WIDTH = 32`, `OPTION_DCACHE_SNOOP = "NONE"`, `FEATURE_DMMU = "NONE"`, `FEATURE_DMMU_HW_TLB_RELOAD = "NONE"`, `OPTION_DMMU_SET_WIDTH = 6`, `OPTION_DMMU_WAYS = 1`, `FEATURE_STORE_BUFFER = "ENABLED"`, `OPTION_STORE_BUFFER_DEPTH_WIDTH = 8`, `FEATURE_ATOMIC = "ENABLED"` (the defaults in the header). The module only has to be correct at these values.
 
-## `mor1kx_lsu_cappuccino` specification
-
 ## Purpose
 
-This is the load/store unit of the Cappuccino pipeline. It works on the load or store in the control (memory) stage and does the following:
+`mor1kx_lsu_cappuccino` is the load/store unit of the Cappuccino pipeline. It:
 
-- Runs single-beat data-bus reads for loads.
-- Queues stores into a store buffer and drains the buffer onto the data bus.
-- Aligns and extends load data.
-- Detects alignment and bus-error exceptions.
-- Implements the load-linked / store-conditional (atomic) reservation.
-- Stalls `msync` while stores are being written out.
+- performs loads on the data bus,
+- queues stores in an in-order store buffer and writes them out,
+- aligns and extends load data,
+- reports alignment and bus errors,
+- implements the load-linked/store-conditional reservation, and
+- stalls `msync` while writes are draining.
 
 ## Parameters
 
-| Parameter | Graded value | Meaning |
-|---|---|---|
-| FEATURE_DATACACHE | "NONE" | Include a data cache |
-| OPTION_OPERAND_WIDTH | 32 | Data and address width |
-| OPTION_DCACHE_BLOCK_WIDTH | 5 | log2 of the cache line size in bytes |
-| OPTION_DCACHE_SET_WIDTH | 9 | log2 of the number of cache sets |
-| OPTION_DCACHE_WAYS | 2 | Cache associativity |
-| OPTION_DCACHE_LIMIT_WIDTH | 32 | Cacheable address range width |
-| OPTION_DCACHE_SNOOP | "NONE" | Bus snooping |
-| FEATURE_DMMU | "NONE" | Include a data MMU |
-| FEATURE_DMMU_HW_TLB_RELOAD | "NONE" | Hardware TLB reload |
-| OPTION_DMMU_SET_WIDTH | 6 | DMMU sets (log2) |
-| OPTION_DMMU_WAYS | 1 | DMMU ways |
-| FEATURE_STORE_BUFFER | "ENABLED" (any value other than "NONE") | Use a FIFO store buffer |
-| OPTION_STORE_BUFFER_DEPTH_WIDTH | 8 | log2 of the store buffer depth |
-| FEATURE_ATOMIC | "ENABLED" (any value other than "NONE") | Atomic load/store support |
+| Parameter | Meaning (graded value) |
+|---|---|
+| OPTION_OPERAND_WIDTH | Data/address width (32) |
+| FEATURE_DATACACHE, OPTION_DCACHE_* | Data cache presence and geometry; limit and snoop ("NONE") |
+| FEATURE_DMMU, FEATURE_DMMU_HW_TLB_RELOAD, OPTION_DMMU_* | Data MMU ("NONE") |
+| FEATURE_STORE_BUFFER, OPTION_STORE_BUFFER_DEPTH_WIDTH | Store queue enabled, capacity 2^8 = 256 entries |
+| FEATURE_ATOMIC | Atomic support ("ENABLED") |
 
-Only this configuration is graded, and everything below describes it. With no cache and no MMU:
-
-- All cache "ack", "refill", "snoop hit" and "access" conditions are permanently false.
-- All TLB miss, page fault and TLB reload conditions are permanently false.
-- The MMU "physical address" is the constant 0.
-- Snooping never has any effect.
+Only the graded configuration is specified here.
 
 ## Ports
 
-**Clock and reset:** `clk`; `rst` (active high).
+- **Pipeline:** `padv_execute_i` and `padv_ctrl_i` are stage advances. `pipeline_flush_i` is a flush.
+- **Operation (control stage):** `ctrl_op_lsu_load_i`, `ctrl_op_lsu_store_i`, `ctrl_op_lsu_atomic_i`, `ctrl_op_msync_i`, `ctrl_lsu_length_i`, `ctrl_lsu_zext_i`, `ctrl_lsu_adr_i` (address), `ctrl_rfb_i` (store data), `ctrl_epcr_i` (PC carried with a store).
+- **Results:** `lsu_result_o`, `lsu_valid_o`, the `lsu_except_*` outputs, `store_buffer_err_o`, `store_buffer_epcr_o`, `atomic_flag_set_o`, `atomic_flag_clear_o`, `msync_stall_o`.
+- **Data bus:** the `dbus_*` ports.
+- **Constant zero in this configuration:** `lsu_except_dtlb_miss_o`, `lsu_except_dpagefault_o`, `spr_bus_dat_dc_o`, `spr_bus_ack_dc_o`, `spr_bus_dat_dmmu_o`, `spr_bus_ack_dmmu_o`, `dc_hit_o`, `dbus_burst_o`.
+- **No effect in this configuration:** `exec_*` inputs, `spr_bus_*_i`, `dc_enable_i`, `supervisor_mode_i`, `snoop_*`. `dmmu_enable_i` does matter (see below).
 
-**Pipeline control**
-- `padv_execute_i`: the execute stage advances.
-- `padv_ctrl_i`: the control stage advances.
-- `pipeline_flush_i`: flush the pipeline.
+## Port encodings
 
-**Operation (control stage)**
-- `ctrl_op_lsu_load_i`, `ctrl_op_lsu_store_i`: load or store.
-- `ctrl_op_lsu_atomic_i`: the access is atomic.
-- `ctrl_op_msync_i`: memory sync.
-- `ctrl_lsu_length_i`: 00 byte, 01 halfword, 10 word (11 is unused).
-- `ctrl_lsu_zext_i`: zero-extend load data.
-- `ctrl_lsu_adr_i`: effective address.
-- `ctrl_rfb_i`: store operand.
-- `ctrl_epcr_i`: exception PC to carry with a store.
+`ctrl_lsu_length_i`: 00 byte, 01 halfword, 10 word, 11 behaves as word but never misaligns.
 
-**Execute stage (cache only, unused here):** `exec_lsu_adr_i`, `exec_op_lsu_load_i`, `exec_op_lsu_store_i`, `exec_op_lsu_atomic_i`.
+Byte lanes are big-endian:
 
-**Results and status**
-- `lsu_result_o`: load data.
-- `lsu_valid_o`: the LSU operation is complete.
-- `lsu_except_dbus_o`, `lsu_except_align_o`, `lsu_except_dtlb_miss_o`, `lsu_except_dpagefault_o`: exceptions.
-- `store_buffer_err_o`: the bus error came from a buffered store.
-- `store_buffer_epcr_o`: PC read out of the store buffer.
-- `atomic_flag_set_o`, `atomic_flag_clear_o`: store-conditional outcome.
-- `msync_stall_o`: stall for `msync`.
-- `dc_hit_o`: cache hit.
-
-**SPR bus:** `spr_bus_addr_i`, `spr_bus_we_i`, `spr_bus_stb_i`, `spr_bus_dat_i`; replies `spr_bus_dat_dc_o`/`spr_bus_ack_dc_o` (cache) and `spr_bus_dat_dmmu_o`/`spr_bus_ack_dmmu_o` (MMU).
-
-**Mode:** `dc_enable_i`, `dmmu_enable_i`, `supervisor_mode_i`.
-
-**Data bus:** `dbus_adr_o`, `dbus_req_o`, `dbus_dat_o`, `dbus_bsel_o`, `dbus_we_o`, `dbus_burst_o`, `dbus_err_i`, `dbus_ack_i`, `dbus_dat_i`.
-
-**Snoop:** `snoop_adr_i`, `snoop_en_i` (no effect here).
-
-## Behaviour
-
-### Constant outputs
-
-The following are all 0: `dc_hit_o`, `dbus_burst_o`, `spr_bus_dat_dc_o`, `spr_bus_ack_dc_o`, `spr_bus_dat_dmmu_o`, `spr_bus_ack_dmmu_o`, `lsu_except_dtlb_miss_o`, `lsu_except_dpagefault_o`.
-
-These inputs affect nothing: all `exec_*` inputs, all `spr_bus_*` inputs, `dc_enable_i`, `supervisor_mode_i`, `snoop_adr_i` and `snoop_en_i`. `dmmu_enable_i` **does** matter (see below).
-
-### Internal combinational signals
-
-**Byte select** (here called `dbus_bsel`, big-endian), from the length and `ctrl_lsu_adr_i[1:0]`:
-
-| Length | Address bits | `dbus_bsel` |
-|---|---|---|
-| 00 | adr[1:0] = 0 / 1 / 2 / 3 | 1000 / 0100 / 0010 / 0001 |
-| 01 | adr[1] = 0 / 1 (adr[0] ignored) | 1100 / 0011 |
-| 10 or 11 | any | 1111 |
-
-**Store data** (`lsu_sdat`):
-- Length 00: `ctrl_rfb_i[7:0]` replicated four times.
-- Length 01: `ctrl_rfb_i[15:0]` replicated twice.
-- Length 10 or 11: `ctrl_rfb_i` unchanged.
-
-**Match address** (`dc_adr_match`):
-- If `dmmu_enable_i` = 1, it is all zeros.
-- Otherwise it is `ctrl_lsu_adr_i` with bits [1:0] forced to 0.
-
-It is used as the store buffer write address (`store_buffer_wadr`) and as the reservation address.
-
-**Other terms**
-- `ctrl_op_lsu` = load OR store.
-- `align_err` = (length == 10 AND adr[1:0] ≠ 0) OR (length == 01 AND adr[0] = 1). Length 00 and 11 never fault.
-- `except_align` = `ctrl_op_lsu` AND `align_err`.
-- `dbus_stall` = `except_align` OR `except_dbus` (the register below, **not** `store_buffer_err_o`) OR `pipeline_flush_i`.
-
-### Combinational outputs
-
-- `lsu_except_align_o` = `except_align` AND NOT `pipeline_flush_i`.
-- `lsu_except_dbus_o` = `except_dbus` OR `store_buffer_err_o`.
-- `msync_stall_o` = `ctrl_op_msync_i` AND state == WRITE.
-- `lsu_ack` (internal):
-  - If `ctrl_op_lsu_store_i` OR state == WRITE: it is `write_done` when `ctrl_op_lsu_atomic_i` = 1, else `store_buffer_write`.
-  - Otherwise it is the registered `dbus_ack`.
-- `lsu_valid_o` = `lsu_ack` OR `access_done`. It is not qualified by there being an LSU operation.
-- `dbus_adr_o` = register `dbus_adr`.
-- `dbus_dat_o` = register `dbus_dat`.
-- `dbus_we_o` = `dbus_we` AND (NOT `dbus_atomic` OR `atomic_reserve`). An atomic store whose reservation was lost therefore goes out as a read.
-
-### Load result
-
-`lsu_result_o` is combinational from the register `dbus_dat` and the **current** control inputs.
-
-1. Compute `aligned` = `dbus_dat` shifted left by 8 × `ctrl_lsu_adr_i[1:0]` bits, zero filled, truncated to 32 bits.
-2. Select by {`ctrl_lsu_zext_i`, `ctrl_lsu_length_i`}:
-
-| Selector | Result |
-|---|---|
-| 100 | zero-extended `aligned[31:24]` |
-| 101 | zero-extended `aligned[31:16]` |
-| 000 | sign-extended `aligned[31:24]` |
-| 001 | sign-extended `aligned[31:16]` |
-| 010, 011, 110, 111 | `aligned` |
-
-## Sequential logic
-
-All registers are clocked on the rising edge of `clk`. Where marked **(R)**, the register has reset value 0, and its sensitivity list uses the `` `OR_ASYNC_RST `` macro from `mor1kx-defines.v` after `posedge clk`, with `rst` tested first. Keeping the register names used here is recommended, to help equivalence matching.
-
-### Simple registers
-
-Conditions are listed in priority order. If none applies, the register holds.
-
-| Register | Rules |
-|---|---|
-| `access_done` (R) | `padv_execute_i` → 0; else `lsu_ack` → 1 |
-| `except_dbus` (R) | `dbus_err_i` → 1; else (`padv_execute_i` OR `pipeline_flush_i`) → 0 |
-| `store_buffer_err_o` (R, output) | `pipeline_flush_i` → 0; else (`dbus_err_i` AND `dbus_we_o`) → 1 |
-| `dbus_err` (R) | every cycle takes `dbus_err_i` |
-| `store_buffer_write_pending` (plain synchronous reset to 0) | (`store_buffer_write` OR `pipeline_flush_i`) → 0; else (`ctrl_op_lsu_store_i` AND `padv_ctrl_i` AND NOT `dbus_stall` AND `store_buffer_full`) → 1 |
-
-### Store buffer request
-
-`store_buffer_write` is combinational:
-((`ctrl_op_lsu_store_i` AND `padv_ctrl_i`) OR `store_buffer_write_pending`) AND NOT `store_buffer_full` AND NOT `dbus_stall`.
-
-`store_buffer_read` is combinational, the OR of:
-- state == IDLE AND (`store_buffer_write` OR NOT `store_buffer_empty`)
-- state == WRITE AND (`dbus_ack_i` OR NOT `dbus_req_o`) AND (NOT `store_buffer_empty` OR `store_buffer_write`) AND NOT `last_write`
-- state == WRITE AND `last_write` AND `store_buffer_write`
-
-Neither signal is explicitly gated by `rst`.
-
-### Bus state machine
-
-The states are IDLE (suggested encoding 0), READ (1) and WRITE (2), in a 3-bit `state` register. Any other encoding is unreachable and should go to IDLE.
-
-The registers owned by this process are `state`, `dbus_req_o`, `dbus_we`, `dbus_adr`, `dbus_dat`, `dbus_bsel_o`, `dbus_atomic`, `last_write`, `dbus_ack` and `write_done`.
-
-**Reset behaviour (important):** this process is purely synchronous (no async macro). `rst` **only forces the next `state` to IDLE**, overriding everything else for `state`. All the other registers still follow the rules of the *current* state during reset cycles. For example, a qualifying load in IDLE during reset still sets `dbus_req_o`, and WRITE during reset can still set `write_done`. None of them has a reset value.
-
-**Every cycle:** `dbus_ack` and `write_done` become 0 unless set below. So both are single-cycle pulses.
-
-#### IDLE
-
-Defaults: `dbus_req_o` = 0, `dbus_we` = 0, `dbus_adr` = 0, `dbus_bsel_o` = 1111, `dbus_atomic` = 0, `last_write` = 0. `dbus_dat` holds.
-
-Then, in priority order:
-
-1. If `dbus_err_i` OR `dbus_err`: stay in IDLE.
-2. Else if `store_buffer_write` OR NOT `store_buffer_empty`: go to WRITE. The defaults still apply this edge.
-3. Else if `ctrl_op_lsu` AND NOT `dbus_ack` AND NOT `except_dbus` AND NOT `access_done` AND NOT `pipeline_flush_i`:
-   - If `except_align`: nothing beyond the defaults.
-   - Otherwise `dbus_adr` takes 0 when `dmmu_enable_i` = 1, else the full `ctrl_lsu_adr_i` (low bits kept). This happens even if the operation is not a load.
-   - If also `ctrl_op_lsu_load_i`: `dbus_req_o` = 1, `dbus_bsel_o` = `dbus_bsel`, go to READ.
-
-#### READ
-
-- `dbus_ack` takes `dbus_ack_i`.
-- `dbus_dat` takes `dbus_dat_i`, every cycle in this state.
-- If `dbus_ack_i` OR `dbus_err_i`: `dbus_req_o` = 0 and go to IDLE.
-- Everything else holds. A flush does not abort a read.
-
-#### WRITE
-
-All conditions use the current (old) register values. Later items override earlier ones.
-
-1. `dbus_req_o` = 1 and `dbus_we` = 1.
-2. If NOT `dbus_req_o` OR (`dbus_ack_i` AND NOT `last_write`): load from the store buffer outputs:
-   - `dbus_bsel_o` = `store_buffer_bsel`
-   - `dbus_adr` = `store_buffer_radr`
-   - `dbus_dat` = `store_buffer_dat`
-   - `dbus_atomic` = `store_buffer_atomic`
-   - `last_write` = `store_buffer_empty`
-3. If `store_buffer_write`: `last_write` = 0.
-4. If (`last_write` AND `dbus_ack_i`) OR `dbus_err_i`:
-   - `dbus_req_o` = 0 and `dbus_we` = 0.
-   - Additionally, only if NOT `store_buffer_write`: go to IDLE and set `write_done` = 1.
-   - With `store_buffer_write`, stay in WRITE.
-
-### Atomic logic
-
-**`atomic_reserve` (R)**, in priority order:
-1. `pipeline_flush_i` → 0.
-2. Else → 0 if either:
-   - `ctrl_op_lsu_store_i` AND `ctrl_op_lsu_atomic_i` AND `write_done`, or
-   - NOT `ctrl_op_lsu_atomic_i` AND `store_buffer_write` AND `dc_adr_match` == `atomic_addr`.
-3. Else → 1 if `ctrl_op_lsu_load_i` AND `ctrl_op_lsu_atomic_i` AND `padv_ctrl_i`.
-4. Else hold.
-
-**`atomic_addr`** (no reset): takes `dc_adr_match` when `ctrl_op_lsu_load_i` AND `ctrl_op_lsu_atomic_i` AND `padv_ctrl_i`. It is not gated by flush or reset.
-
-**`swa_success`** (combinational) = `ctrl_op_lsu_store_i` AND `ctrl_op_lsu_atomic_i` AND `atomic_reserve` AND `dbus_adr` == `atomic_addr` (full-width compare).
-
-**Flag outputs** are registered, have no reset, and follow this priority:
-
-| Output | `padv_ctrl_i` | else if `write_done` | else |
+| Size | Address bits | Lanes | Store data on bus |
 |---|---|---|---|
-| `atomic_flag_set_o` | 0 | `swa_success` AND `lsu_valid_o` | hold |
-| `atomic_flag_clear_o` | 0 | NOT `swa_success` AND `lsu_valid_o` AND `ctrl_op_lsu_atomic_i` AND `ctrl_op_lsu_store_i` | hold |
+| byte | adr[1:0] = 0, 1, 2, 3 | 1000, 0100, 0010, 0001 | `ctrl_rfb_i[7:0]` replicated 4 times |
+| half | adr[1] = 0, 1 | 1100, 0011 | `ctrl_rfb_i[15:0]` replicated twice |
+| 10 or 11 | any | 1111 | `ctrl_rfb_i` |
 
-## Timing
+**Load result** is combinational at all times. Take `dbus_dat_o` (not `dbus_dat_i`) and shift it left by 8·`ctrl_lsu_adr_i[1:0]`, filling with zeros. Then select by {`ctrl_lsu_zext_i`, length}:
 
-- **Load:** a qualifying load seen in IDLE raises `dbus_req_o` in the next cycle (READ). In the cycle after `dbus_ack_i`, `dbus_req_o` is 0, the state is IDLE, `dbus_ack` = 1, `lsu_valid_o` = 1 and the result is available. `access_done` then holds `lsu_valid_o` high until the edge with `padv_execute_i`.
-- **Non-atomic store:** it completes in the same cycle that `store_buffer_write` is high. If the buffer is full, it is remembered in `store_buffer_write_pending` and completes later.
-- **Drain:** the first WRITE cycle has `dbus_req_o` = 0 and loads the first entry. The request appears in the following cycle. Each ack that is not the last loads the next entry, and the request stays high.
-- **Atomic store:** it completes on the `write_done` pulse, in the cycle after the drain finishes. The atomic flags update at the end of that cycle, so they are visible one cycle later.
-- **Bus error:** `lsu_except_dbus_o` rises the cycle after `dbus_err_i`. `dbus_err` also blocks IDLE from starting anything for that following cycle.
+- 100: bits [31:24], zero-extended.
+- 000: bits [31:24], sign-extended.
+- 101: bits [31:16], zero-extended.
+- 001: bits [31:16], sign-extended.
+- All other codes: the whole shifted word.
+
+**Word address of an operation:** {`ctrl_lsu_adr_i[31:2]`, 00} if `dmmu_enable_i`=0, else 0.
+
+## Behaviour and timing contract
+
+### Reset style
+Items marked † reset to 0 using the project's `` `OR_ASYNC_RST `` convention (see `mor1kx-defines.v`). Other reset behaviour is as stated.
+
+### Alignment and bus errors
+- **Misaligned** means (load or store) and ((length=10 and adr[1:0]≠0) or (length=01 and adr[0]=1)).
+- `lsu_except_align_o` = misaligned & !`pipeline_flush_i` (combinational).
+- **Sticky bus error†:** set after any edge with `dbus_err_i`=1, in any situation. Otherwise it is cleared by `padv_execute_i` or `pipeline_flush_i`.
+- `store_buffer_err_o`† (registered): `pipeline_flush_i` clears it (highest priority). Otherwise `dbus_err_i` & `dbus_we_o` sets it. Otherwise it holds.
+- `lsu_except_dbus_o` = sticky bus error OR `store_buffer_err_o`.
+
+### Store acceptance (combinational event)
+A store is **accepted** in a cycle when all of these hold:
+- (`ctrl_op_lsu_store_i` & `padv_ctrl_i`) or a deferred store is pending,
+- the queue is not full,
+- not misaligned, no sticky bus error, and `pipeline_flush_i`=0.
+
+A deferred store becomes pending when `ctrl_op_lsu_store_i` & `padv_ctrl_i` occur with a full queue and none of the three blocking conditions. It is cleared by acceptance, flush or `rst` (synchronous).
+
+Acceptance captures the word address, replicated data, byte lanes, `ctrl_epcr_i` and `ctrl_op_lsu_atomic_i` as they are in that cycle.
+
+### Bus activity
+Every cycle is **quiet**, part of a **load**, or part of a **write drain**. Bus outputs are registered. A cycle following an edge with `rst`=1 is quiet.
+
+**Queue fetching.** Accepted stores are fetched from the queue in order, at most one per edge. A fetched store is then the next one waiting to be driven; a later fetch replaces it. A store accepted into an empty queue can be fetched on that same edge. Only unfetched stores count toward empty/full. `store_buffer_epcr_o` is the PC of the most recently fetched store. It is updated at the fetch edge, held otherwise, and not reset.
+
+**Quiet cycle.** By default the next cycle has `dbus_req_o`=0, write off, `dbus_adr_o`=0, `dbus_bsel_o`=1111, and `dbus_dat_o` held. If the queue is non-empty or a store is accepted, a fetch occurs. Then, in priority order:
+1. If `dbus_err_i` is 1 now, or was 1 in the previous cycle (that history is reset†), nothing starts. The fetch above still happens, so such stores are lost, one per cycle.
+2. Else, if a fetch occurs, a drain begins. The first drain cycle still shows `dbus_req_o`=0.
+3. Else, a load or store op may use the bus if all hold: no load-completion pulse this cycle, no sticky bus error, no remembered completion (below), no flush, and not misaligned. The next cycle then has `dbus_adr_o` = full `ctrl_lsu_adr_i` (0 if `dmmu_enable_i`), even for a non-accepted store. If it is a load, also `dbus_req_o`=1, `dbus_bsel_o` = lanes, and a load begins.
+
+**Load cycle.** Request, address and lanes hold, with write off. `dbus_dat_o` takes `dbus_dat_i` at every load-cycle edge. The load ends at the first cycle with `dbus_ack_i` or `dbus_err_i`; `dbus_req_o` drops next cycle, with address and lanes still held for that one cycle. If `dbus_ack_i` was 1, that next cycle carries the **load-completion pulse** (even if err was also 1). Flush does not abort a load.
+
+**Drain cycles.**
+- When `dbus_req_o`=0, or on `dbus_ack_i` while the driven store is not final, the next cycle drives the waiting fetched store: its address, data, lanes and atomic attribute, with request and write on.
+- On those same cycles (`dbus_req_o`=0 or ack, driven store not final), the following queued or just-accepted store is fetched.
+- A driven store is **final** if the queue was empty (nothing unfetched) when it was put on the bus, and no store has been accepted since, including on that edge.
+- If the driven store is final, an acceptance also fetches (the new store) and makes it non-final.
+- Otherwise the bus values hold, with request and write on.
+- **Termination:** (final & `dbus_ack_i`) or `dbus_err_i` gives `dbus_req_o`=0 and write off next cycle. Address, data and lanes may still update under the first rule.
+  - If no store is accepted in that cycle, the drain ends, and the next (quiet) cycle carries the **write-done pulse**.
+  - If a store is accepted, the drain continues, re-requesting one cycle later with the waiting fetched store.
+- An errored store is not retried. If an error ends the drain, an already-fetched, undriven store is lost.
+- Flush neither aborts a drain nor empties the queue.
+
+`dbus_we_o` = registered write indication AND (driven store not atomic OR reservation valid). This is combinational with respect to the reservation, so a failed atomic store still requests, but as a read.
+
+### Completion
+- The **completion event** is:
+  - if `ctrl_op_lsu_store_i` or in a drain cycle: the write-done pulse when `ctrl_op_lsu_atomic_i`, else store acceptance;
+  - otherwise: the load-completion pulse.
+- **Remembered completion†:** cleared by `padv_execute_i` (priority), else set by a completion event.
+- `lsu_valid_o` = completion event OR remembered completion. It is not qualified by there being an operation.
+- `msync_stall_o` = `ctrl_op_msync_i` & in a drain cycle (including its `dbus_req_o`=0 cycles).
+
+### Atomics
+- On an edge with atomic load & `padv_ctrl_i`, the reserved address takes the current word address. This happens regardless of reset, flush or alignment.
+- **Reservation valid†**, in priority order:
+  1. Flush clears it.
+  2. It is cleared by (atomic store & write-done pulse), or by (a store accepted with `ctrl_op_lsu_atomic_i`=0 whose word address equals the reserved address).
+  3. It is set by atomic load & `padv_ctrl_i`.
+  4. Otherwise it holds.
+- **Success** = atomic store & reservation valid & `dbus_adr_o` == reserved address.
+- Atomic flags are registered with **no reset**. `padv_ctrl_i` clears both (priority). Else, on a write-done pulse, set ← success & `lsu_valid_o`, and clear ← !success & `lsu_valid_o` & atomic store. Else they hold.
 
 ## Corner cases
 
-- In IDLE with `dbus_err_i` or `dbus_err` high, `store_buffer_read` can still be asserted even though the FSM stays in IDLE. Keep this behaviour.
-- While state == WRITE, a load in the control stage gets `lsu_ack` from the store path (`store_buffer_write`, or `write_done` if atomic), not from `dbus_ack`.
-- Load and store may both be asserted. Apply each formula literally: the store selects the ack path, and the load condition can still start READ.
-- With `dmmu_enable_i` = 1, load addresses, buffered store addresses and reservation addresses are all 0. Alignment checks still use `ctrl_lsu_adr_i`.
-
-## Submodules
-
-Reuse `mor1kx_store_buffer` (instance name `mor1kx_store_buffer`) with parameters DEPTH_WIDTH = OPTION_STORE_BUFFER_DEPTH_WIDTH and OPTION_OPERAND_WIDTH = OPTION_OPERAND_WIDTH.
-
-| Submodule port | Connected to |
-|---|---|
-| `clk`, `rst` | `clk`, `rst` |
-| `pc_i` | `ctrl_epcr_i` |
-| `adr_i` | `dc_adr_match` (`store_buffer_wadr`) |
-| `dat_i` | `lsu_sdat` |
-| `bsel_i` | combinational `dbus_bsel` |
-| `atomic_i` | `ctrl_op_lsu_atomic_i` |
-| `write_i` | `store_buffer_write` |
-| `read_i` | `store_buffer_read` |
-| `pc_o` | `store_buffer_epcr_o` |
-| `adr_o` | `store_buffer_radr` |
-| `dat_o` | `store_buffer_dat` |
-| `bsel_o` | `store_buffer_bsel` (4 bits) |
-| `atomic_o` | `store_buffer_atomic` |
-| `full_o` | `store_buffer_full` |
-| `empty_o` | `store_buffer_empty` |
-
-`mor1kx_dcache` and `mor1kx_dmmu` are not instantiated in the graded configuration.
+- Load and store both high: store rules govern completion, and the quiet-cycle load can still start.
+- `rst` clears the queue, the deferred store and the activity at the edge. In that cycle, the bus-register updates, fetch/`store_buffer_epcr_o` update, and generation of load-completion/write-done pulses still follow the normal rules for the current cycle. For example, `dbus_req_o` may be 1 after a reset edge for a qualifying load, then follows quiet-cycle rules.
+- `dbus_dat_o`, `store_buffer_epcr_o`, the reserved address and the atomic flags are never reset.
+- `dbus_ack_i` in quiet cycles is ignored. `dbus_err_i` still sets the sticky error.
 
 ## Where it is used
 
-The module is instantiated in `design/mor1kx_cpu_cappuccino.v` (module `mor1kx_cpu_cappuccino`), with all parameters passed through. Its inputs are driven as follows:
-
-| LSU port | CPU signal |
-|---|---|
-| `padv_execute_i`, `padv_ctrl_i` | `padv_execute_o`, `padv_ctrl_o` |
-| `exec_lsu_adr_i` | `adder_result_o` |
-| `ctrl_lsu_adr_i`, `ctrl_rfb_i`, `ctrl_epcr_i` | `ctrl_lsu_adr_o`, `ctrl_rfb_o`, `ctrl_epcr_o` |
-| `exec_op_lsu_load_i`, `exec_op_lsu_store_i`, `exec_op_lsu_atomic_i` | `execute_op_lsu_load_o`, `execute_op_lsu_store_o`, `execute_op_lsu_atomic_o` |
-| `ctrl_op_lsu_load_i`, `ctrl_op_lsu_store_i`, `ctrl_op_lsu_atomic_i`, `ctrl_op_msync_i` | `ctrl_op_lsu_load_o`, `ctrl_op_lsu_store_o`, `ctrl_op_lsu_atomic_o`, `ctrl_op_msync_o` |
-| `ctrl_lsu_length_i`, `ctrl_lsu_zext_i` | `ctrl_lsu_length_o`, `ctrl_lsu_zext_o` |
-| `pipeline_flush_i` | `pipeline_flush_o` |
-| `dc_enable_i`, `dmmu_enable_i`, `supervisor_mode_i` | `spr_sr_o` bits DCE, DME, SM |
-| `spr_bus_addr_i`, `spr_bus_we_i`, `spr_bus_stb_i`, `spr_bus_dat_i` | `spr_bus_addr_o[15:0]`, `spr_bus_we_o`, `spr_bus_stb_o`, `spr_bus_dat_o` |
-
-The SPR replies drive `spr_bus_dat_dc_i`, `spr_bus_ack_dc_i`, `spr_bus_dat_dmmu_i` and `spr_bus_ack_dmmu_i`. The remaining ports connect to CPU signals of the same name.
+It is instantiated in `design/mor1kx_cpu_cappuccino.v` (`mor1kx_cpu_cappuccino`):
+- Advances and flush come from pipeline control (`padv_execute_o`, `padv_ctrl_o`, `pipeline_flush_o`).
+- `exec_lsu_adr_i` is the ALU adder result.
+- `ctrl_*` inputs are the execute-to-control stage outputs.
+- `dc_enable_i`, `dmmu_enable_i` and `supervisor_mode_i` are SR bits DCE, DME and SM.
+- The SPR bus comes from the control unit.
+- The `dbus_*` ports go to the CPU's data bus.
 
 ---
 

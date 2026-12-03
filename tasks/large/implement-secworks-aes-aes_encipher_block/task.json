@@ -2,7 +2,7 @@
   "task_id": "large/implement-secworks-aes-aes_encipher_block",
   "suite": "large-implement",
   "kind": "implement",
-  "difficulty": "unknown",
+  "difficulty": "easy",
   "top_module": "aes_encipher_block",
   "interface": {
     "clock": "clk",
@@ -159,7 +159,28 @@
       "design/aes_sbox.v": "aes_sbox.v",
       "aes_encipher_block.v": "aes_encipher_block.v"
     },
-    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
-    "converter": "harness/convert_large_implement.py"
+    "spec_writer": "claude -p --model sonnet (headless, no tools), port-level spec written from the reference module (v3)",
+    "converter": "harness/convert_large_implement.py",
+    "spec_words": 884,
+    "solve_results": {
+      "note": "single attempt per model (solve.py, max 120 turns); difficulty is a single-attempt label: easy = Haiku solved, medium = Haiku failed and Sonnet solved on the first spec within half its turn budget, hard = otherwise",
+      "sonnet": [
+        {
+          "reward": 1.0,
+          "turns": 7,
+          "agent_status": "success",
+          "formal": "sim_only",
+          "cost_usd": 0.1581314
+        }
+      ],
+      "sonnet_failure_triage": "engineer",
+      "haiku": {
+        "reward": 1.0,
+        "turns": 7,
+        "agent_status": "success",
+        "formal": "sim_only",
+        "cost_usd": 0.007634599999999999
+      }
+    }
   }
 }

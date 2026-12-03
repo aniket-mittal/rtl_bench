@@ -1,8 +1,8 @@
 # Implement `cv32e40p_prefetch_controller` in cv32e40p
 
-This folder holds a large design, openhwgroup/cv32e40p (https://github.com/openhwgroup/cv32e40p), with the body of one module, `cv32e40p_prefetch_controller`, removed. `cv32e40p_prefetch_controller.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openhwgroup/cv32e40p (https://github.com/openhwgroup/cv32e40p), with the body of one module, `cv32e40p_prefetch_controller`, removed. `cv32e40p_prefetch_controller.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `cv32e40p_prefetch_controller` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `cv32e40p_prefetch_controller` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/cv32e40p_prefetch_buffer.v` (module `cv32e40p_prefetch_buffer`).
 
@@ -12,169 +12,108 @@ The original is SystemVerilog; every file here was converted to Verilog-2005 wit
 
 ## Purpose
 
-`cv32e40p_prefetch_controller` is the control logic of the instruction prefetch buffer. It:
-
-- issues word fetch requests (address plus valid/ready) to the bus interface adapter;
-- tracks how many accepted requests are still awaiting a response;
-- redirects fetching on taken branches and hardware-loop (HWLP) jumps;
-- discards stale responses after a redirect;
-- controls an external fetch FIFO (push, pop, flush) and the valid signal to the fetch stage.
-
-It holds no instruction data.
+`cv32e40p_prefetch_controller` controls instruction prefetching. It issues word-fetch address requests, tracks responses still outstanding, steers each response either into an external prefetch FIFO or directly to the fetch stage, handles redirects (branches and hardware-loop jumps), and discards stale responses.
 
 ## Parameters
 
-| Name | Meaning | Graded value |
+| Parameter | Graded value | Meaning |
 |---|---|---|
-| `PULP_OBI` | 0: a new request may be issued regardless of outstanding ones, space permitting. 1: legacy mode, where with outstanding requests a new one is issued only in a cycle with a response. | 0 |
-| `COREV_PULP` | Nonzero enables the HWLP flush logic. | 1 |
-| `DEPTH` | Fetch FIFO depth. It limits FIFO occupancy plus outstanding requests. | 2 |
-| `FIFO_ADDR_DEPTH` | Counters and `fifo_cnt_i` are `FIFO_ADDR_DEPTH+1` bits wide (2 bits when graded). | 1 |
+| `PULP_OBI` | 0 | 0: new requests may be issued while earlier ones are outstanding, and `trans_valid_o` does not depend on `resp_valid_i`. (Nonzero is legacy behaviour: with requests outstanding, a new one also needs `resp_valid_i`.) |
+| `COREV_PULP` | 1 | Enables hardware-loop jump handling (`hwlp_jump_i`). |
+| `DEPTH` | 2 | Prefetch FIFO depth; limits FIFO occupancy plus outstanding requests. |
+| `FIFO_ADDR_DEPTH` | 1 | `fifo_cnt_i` and all request/response counts are `FIFO_ADDR_DEPTH`+1 = 2 bits wide. |
 
 ## Ports
 
-**Clock and reset**
-- `clk`: rising-edge clock.
-- `rst_n`: asynchronous, active-low reset.
+- **Clock/reset:** `clk` (rising edge); `rst_n` (asynchronous, active low).
+- **Fetch control:** `req_i` (fetch stage wants instructions); `branch_i` with `branch_addr_i` (taken branch/exception redirect); `hwlp_jump_i` with `hwlp_target_i` (hardware-loop redirect); `busy_o`.
+- **Request channel:** `trans_valid_o`, `trans_ready_i`, `trans_addr_o`. A request is **accepted** in a cycle where `trans_valid_o` and `trans_ready_i` are both 1.
+- **Response channel:** `resp_valid_i`. Each cycle with it high is one response. There is no back-pressure.
+- **Fetch handshake:** `fetch_valid_o`, `fetch_ready_i`.
+- **FIFO:** `fifo_push_o`, `fifo_pop_o`, `fifo_flush_o`, `fifo_flush_but_first_o`; status inputs `fifo_cnt_i`, `fifo_empty_i`. These two are independent inputs and need not be consistent with each other.
 
-**Fetch stage and redirects**
-- `req_i`: the fetch stage wants instructions.
-- `branch_i`: taken branch, jump or exception redirect.
-- `branch_addr_i`: branch target, meaningful with `branch_i`.
-- `busy_o`: requests are outstanding or one is being offered.
-- `hwlp_jump_i`: hardware-loop jump.
-- `hwlp_target_i`: hardware-loop target.
-- `fetch_ready_i`: the consumer accepts an instruction.
-- `fetch_valid_o`: an instruction is available.
+## Behaviour and timing contract
 
-**Transaction request and response**
-- `trans_valid_o`: request valid.
-- `trans_ready_i`: request accepted when both valid and ready are 1.
-- `trans_addr_o`: request address. It need not stay stable while waiting.
-- `resp_valid_i`: a response arrives this cycle. It is always consumed.
+All outputs are combinational in the current inputs and the port history since reset. History takes effect from the cycle after the rising edge at which the event was sampled.
 
-**Fetch FIFO**
-- `fifo_push_o`: write the response into the FIFO.
-- `fifo_pop_o`: remove the FIFO head.
-- `fifo_flush_o`: flush the whole FIFO.
-- `fifo_flush_but_first_o`: flush all entries except the head.
-- `fifo_cnt_i`: number of FIFO entries.
-- `fifo_empty_i`: FIFO is empty. It is independent of `fifo_cnt_i`; under random stimulus the two may be inconsistent, so use each exactly where stated.
+### Outstanding count
 
-## Behaviour
+The **outstanding count** in a cycle is (number of earlier accepted requests − number of earlier cycles with `resp_valid_i`) since reset, **modulo 4**. A cycle with both leaves it unchanged. It does not saturate: a response with count 0 makes it 3, and an acceptance at 3 makes it 0. Redirects do not clear it.
 
-### State
+### Requests and busy
 
-All registers use `clk` and are asynchronously reset (`rst_n` = 0) to zero.
+- `trans_valid_o` = `req_i` AND (occupancy + outstanding count < `DEPTH`). The sum is not truncated. Occupancy is 0 if `branch_i` or `hwlp_jump_i` is 1, otherwise `fifo_cnt_i`.
+- `trans_valid_o` need not stay high until accepted.
+- `busy_o` = (outstanding count ≠ 0) OR `trans_valid_o`.
 
-| Register | Width | Meaning |
-|---|---|---|
-| FSM state | 1 | IDLE (reset state) or BRANCH_WAIT |
-| `cnt_q` | `FIFO_ADDR_DEPTH+1` | outstanding transactions |
-| `flush_cnt_q` | `FIFO_ADDR_DEPTH+1` | responses still to be discarded |
-| `trans_addr_q` | 32 | last captured request address |
-| `hwlp_flush_after_resp` | 1 | a delayed HWLP flush is pending |
-| `hwlp_flush_cnt_delayed_q` | `FIFO_ADDR_DEPTH+1` | flush count saved for the delayed flush |
+### Request address
 
-Below, "accept" means `trans_valid_o && trans_ready_i`.
+`trans_addr_o` is meaningful as shown even when `trans_valid_o` is 0.
 
-### Request valid and busy (combinational)
+Define the **last committed address** as the value `trans_addr_o` had in the most recent earlier cycle in which `branch_i`, `hwlp_jump_i`, or an acceptance occurred (0 if none since reset).
 
-- **Masked FIFO count:** zero if `branch_i || hwlp_jump_i`, otherwise `fifo_cnt_i`. This applies regardless of `COREV_PULP`.
-- **Space condition:** (masked count + `cnt_q`) < `DEPTH`. Both operands are unsigned, and the sum must **not** be truncated to the counter width. It is evaluated at full integer width, so for example 3 + 3 = 6 is not less than 2.
-- **`trans_valid_o`, `PULP_OBI` = 0:** `req_i` AND space.
-- **`trans_valid_o`, `PULP_OBI` ≠ 0:** if `cnt_q` = 0, `req_i` AND space. Otherwise `req_i` AND space AND `resp_valid_i`.
-- **`busy_o`:** (`cnt_q` ≠ 0) OR `trans_valid_o`.
+A **redirect is waiting** if some earlier cycle had `branch_i` or `hwlp_jump_i`, and no request was accepted in that cycle or in any later cycle before the current one.
 
-### Request address and FSM
+| Redirect waiting | `branch_i` | `hwlp_jump_i` | `trans_addr_o` |
+|---|---|---|---|
+| any | 1 | any | {`branch_addr_i`[31:2], 2'b00} |
+| no | 0 | 1 | `hwlp_target_i`, all 32 bits unmodified |
+| no | 0 | 0 | (last committed address with bits [1:0] cleared) + 4, modulo 2^32 |
+| yes | 0 | any | last committed address, unmodified |
 
-Definitions:
-- *Aligned branch address* = `branch_addr_i[31:2]` followed by two zero bits.
-- *Incremented address* = (`trans_addr_q` with bits [1:0] cleared) + 4, modulo 2^32.
+So while a redirect is waiting, a new `hwlp_jump_i` does not change the address, but a new `branch_i` does.
 
-| State | `trans_addr_o` (combinational), in priority order | Next state |
-|---|---|---|
-| IDLE | `branch_i`: aligned branch address. Else `hwlp_jump_i`: `hwlp_target_i`, all 32 bits unmodified. Else: incremented address. | BRANCH_WAIT if (`branch_i` or `hwlp_jump_i`) and not accept. Otherwise IDLE. |
-| BRANCH_WAIT | `branch_i`: aligned branch address. Else: `trans_addr_q`, all 32 bits unmodified. `hwlp_jump_i` does not select `hwlp_target_i` here. | IDLE if accept (even if `branch_i` is also high). Otherwise stay. |
+### Response discarding
 
-`trans_addr_q` loads the current `trans_addr_o` at the clock edge when `branch_i || hwlp_jump_i || accept`. Otherwise it holds. `trans_addr_o` is driven in every cycle, whether or not `trans_valid_o` is high.
+Some responses are **discarded**. "Discarding active" in a cycle means an earlier event still requires responses to be dropped.
 
-### Outstanding counter `cnt_q`
+- `fetch_valid_o` = (NOT `fifo_empty_i` OR `resp_valid_i`) AND NOT `branch_i` AND NOT discarding active.
+- `fifo_push_o` = `resp_valid_i` AND (NOT `fifo_empty_i` OR NOT `fetch_ready_i`) AND NOT `branch_i` AND NOT discarding active.
 
-- Accept without `resp_valid_i`: +1.
-- `resp_valid_i` without accept: −1.
-- Both or neither: hold.
+Note that discarding also forces `fetch_valid_o` low when the FIFO is non-empty.
 
-It wraps modulo 2^(width), with no saturation. For example, a response at 0 gives 3.
+The discard obligation is a number of future response cycles (0 to 3). Discarding is active while it is nonzero. At each rising edge, the first matching rule applies:
 
-### Fetch and FIFO outputs (combinational)
+1. **Immediate redirect:** `branch_i`, or `hwlp_jump_i` with (NOT `fifo_empty_i` OR `resp_valid_i`). The obligation is *replaced* by this cycle's outstanding count, minus 1 if `resp_valid_i` is 1 and that count is nonzero. A request accepted in this same cycle is not included.
+2. **Completion of a deferred hardware-loop redirect** (below): the obligation is replaced by the deferred amount.
+3. `resp_valid_i` with a nonzero obligation: it decreases by 1.
+4. Otherwise it is unchanged.
 
-Let *nonempty* = NOT `fifo_empty_i`, and *discard* = `branch_i` OR (`flush_cnt_q` ≠ 0).
+**Deferred hardware-loop redirect:** a cycle with `hwlp_jump_i`=1, `branch_i`=0, `fifo_empty_i`=1 and `resp_valid_i`=0 records a deferred amount equal to (that cycle's outstanding count − 1) modulo 4. It completes at the first later cycle with `resp_valid_i`=1. That response is not itself discarded unless an earlier obligation is active or `branch_i` is 1. The deferred amount applies to responses after it.
 
-| Output | Function |
-|---|---|
-| `fetch_valid_o` | (nonempty OR `resp_valid_i`) AND NOT discard |
-| `fifo_push_o` | `resp_valid_i` AND (nonempty OR NOT `fetch_ready_i`) AND NOT discard |
-| `fifo_pop_o` | nonempty AND `fetch_ready_i` (not gated by discard) |
-| `fifo_flush_o` (`COREV_PULP` ≠ 0) | `branch_i` OR (`hwlp_jump_i` AND nonempty AND `fetch_ready_i`) |
-| `fifo_flush_but_first_o` (`COREV_PULP` ≠ 0) | `hwlp_jump_i` AND nonempty AND NOT `fetch_ready_i` (not gated by `branch_i`) |
+- A later qualifying cycle before completion overwrites the amount.
+- Any `branch_i` cycle cancels it.
+- If the completing cycle also has `hwlp_jump_i` or `branch_i`, rule 1 sets the obligation and the deferred redirect is gone.
 
-`hwlp_jump_i` does not gate `fetch_valid_o` or `fifo_push_o`.
+### FIFO control (independent of history)
 
-With `COREV_PULP` = 0: `fifo_flush_o` = `branch_i`, and `fifo_flush_but_first_o` = 0.
+- `fifo_pop_o` = NOT `fifo_empty_i` AND `fetch_ready_i`. It is not gated by branches or discarding.
+- `fifo_flush_o` = `branch_i` OR (`hwlp_jump_i` AND NOT `fifo_empty_i` AND `fetch_ready_i`).
+- `fifo_flush_but_first_o` = `hwlp_jump_i` AND NOT `fifo_empty_i` AND NOT `fetch_ready_i`. It is not gated by `branch_i`, so both flush outputs can be 1 together.
 
-### HWLP flush terms (`COREV_PULP` ≠ 0)
+### Reset
 
-- **Immediate flush:** `hwlp_jump_i` AND (nonempty OR `resp_valid_i`). The loop-end word is already available or arriving.
-- **Wait flush:** `hwlp_jump_i` AND `fifo_empty_i` AND NOT `resp_valid_i`. The loop-end word is still in flight.
-- **Delayed flush:** `hwlp_flush_after_resp` AND `resp_valid_i`.
+Asserting `rst_n`=0 immediately clears all history: outstanding count 0, last committed address 0, no waiting redirect, no discard obligation, no deferred redirect. Outputs are not forced; they follow the formulas using this cleared history. For example, with no redirect inputs, `trans_addr_o` = 4 and `busy_o` = `trans_valid_o`.
 
-All three are always 0 when `COREV_PULP` = 0, and the two delayed-flush registers are then constant 0.
+## Port encodings
 
-`hwlp_flush_after_resp` and `hwlp_flush_cnt_delayed_q` update with this priority:
-
-1. `branch_i`: both clear to 0.
-2. Else wait flush: flag set to 1; saved count = `cnt_q` − 1, modulo the width (`cnt_q` = 0 saves all ones). The current `cnt_q` is used, ignoring any accept this cycle. This also overwrites an already pending delayed flush.
-3. Else delayed flush: both clear to 0.
-4. Else hold.
-
-### Flush counter `flush_cnt_q`
-
-Next value, in priority order:
-
-1. `branch_i` OR immediate flush: if `resp_valid_i` and `cnt_q` > 0, then `cnt_q` − 1; otherwise `cnt_q`. A request accepted in this same cycle is not counted.
-2. Else delayed flush: `hwlp_flush_cnt_delayed_q`, loaded as is, with no further decrement for the current response.
-3. Else if `resp_valid_i` and `flush_cnt_q` > 0: `flush_cnt_q` − 1.
-4. Else hold.
-
-## Timing
-
-- `trans_valid_o`, `trans_addr_o`, `busy_o` and all fetch/FIFO outputs are combinational (zero latency) from inputs and current state. No output is directly a register.
-- A redirect can be requested in the same cycle it arrives. If it is not accepted, `trans_addr_o` replays the captured target from the next cycle until accepted. The cycle after acceptance resumes from target (word-aligned) + 4.
-- After a branch, discarding starts in the branch cycle itself (through `branch_i`) and continues while `flush_cnt_q` ≠ 0.
-- In a delayed-flush cycle, `fetch_valid_o` and `fifo_push_o` for that response still follow the current `flush_cnt_q`. The newly loaded count takes effect the next cycle.
+There are no opcode or command fields. All controls are single-bit and active high. `fifo_cnt_i` is an unsigned 0–3; values above `DEPTH` simply block requests unless a redirect masks occupancy. Address priority is `branch_i` over a waiting redirect's held address, which in turn overrides `hwlp_jump_i`.
 
 ## Corner cases
 
-- Inputs may violate the protocol (responses with nothing outstanding, `branch_i` and `hwlp_jump_i` together, counts above `DEPTH`). No assertions or protection are added; the rules above apply literally.
-- With `branch_i` and `hwlp_jump_i` together, the branch wins for the address and clears the delayed-flush registers. `fifo_flush_but_first_o` may be 1 at the same time as `fifo_flush_o`.
-- A redirect with `req_i` = 0 gives no accept, so the FSM goes to (or stays in) BRANCH_WAIT and the target is captured.
-- An immediate HWLP flush coinciding with a pending delayed flush and a response: the flush counter takes rule 1, and the pending flag and saved count clear.
-- While reset is asserted, the registers are zero but the combinational outputs still follow the inputs.
-
-## Submodules
-
-None. The module is self-contained.
+- Responses with no outstanding request wrap the count as described. A redirect in a cycle with count 0 and `resp_valid_i`=1 gives obligation 0.
+- A deferred redirect recorded with count 0 yields amount 3.
+- A redirect with `req_i`=0 still updates the last committed address and becomes waiting.
+- A redirect accepted in its own cycle does not become waiting.
+- Simultaneous `branch_i` and `hwlp_jump_i`: the branch sets the address and discard behaviour. The flush outputs still follow their formulas.
 
 ## Where it is used
 
-It is instantiated once, as `prefetch_controller_i`, in `design/cv32e40p_prefetch_buffer.v` (module `cv32e40p_prefetch_buffer`):
+It is instantiated in `design/cv32e40p_prefetch_buffer.v` (module `cv32e40p_prefetch_buffer`).
 
-- `DEPTH` is set from the buffer's `FIFO_DEPTH`; `PULP_OBI` and `COREV_PULP` are passed through; `FIFO_ADDR_DEPTH` is not overridden.
-- `clk`, `rst_n`, `req_i`, `branch_i`, `branch_addr_i`, `hwlp_jump_i`, `hwlp_target_i`, `fetch_ready_i`, `fetch_valid_o` and `busy_o` connect to the buffer's like-named ports.
-- `trans_valid_o`, `trans_ready_i`, `trans_addr_o` and `resp_valid_i` connect to a `cv32e40p_obi_interface` (`TRANS_STABLE` = 0), which receives the address with bits [1:0] forced to zero.
-- The `fifo_*` signals connect to a non-fall-through `cv32e40p_fifo` of 32-bit words: push, pop, flush and flush-but-first as inputs to it, count and empty back from it. Its write data is the response read data.
-- The buffer's fetch read data is the response data when the FIFO is empty, and the FIFO output otherwise.
+- `req_i`, `branch_i`, `branch_addr_i`, `hwlp_jump_i`, `hwlp_target_i` and `fetch_ready_i` come from that module's ports.
+- `trans_ready_i` and `resp_valid_i` come from a `cv32e40p_obi_interface`, which receives the request address with bits [1:0] forced to zero.
+- `fifo_cnt_i` and `fifo_empty_i` come from a non-fall-through `cv32e40p_fifo` of 32-bit response data, which the four FIFO outputs control.
 
 ---
 

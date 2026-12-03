@@ -1,127 +1,96 @@
 # Implement `mor1kx_pic` in mor1kx
 
-This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_pic`, removed. `mor1kx_pic.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_pic`, removed. `mor1kx_pic.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_pic` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_pic` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/mor1kx_ctrl_cappuccino.v` (module `mor1kx_ctrl_cappuccino`), `design/mor1kx_ctrl_espresso.v` (module `mor1kx_ctrl_espresso`), `design/mor1kx_ctrl_prontoespresso.v` (module `mor1kx_ctrl_prontoespresso`).
 
 Graded at parameter values: `OPTION_PIC_TRIGGER = "LEVEL"`, `OPTION_PIC_NMI_WIDTH = 0` (the defaults in the header). The module only has to be correct at these values.
 
-## `mor1kx_pic` specification
+## Purpose
 
-### Purpose
+`mor1kx_pic` is the programmable interrupt controller of the mor1kx OpenRISC core. It holds the 32-bit interrupt mask register (PICMR), presents the interrupt status (PICSR) derived from 32 interrupt request lines, and gives software access to both through the special-purpose register (SPR) bus. The control unit uses the status to raise the external interrupt exception.
 
-`mor1kx_pic` is the programmable interrupt controller of the mor1kx OpenRISC core. It holds the interrupt mask register (PICMR), derives the interrupt status register (PICSR) from the 32 external interrupt lines, and exposes both on the SPR bus and as direct outputs. The control unit uses PICSR to decide whether to raise an interrupt exception.
+## Parameters
 
-### Parameters
-
-| Parameter | Meaning | Graded value |
-|---|---|---|
-| `OPTION_PIC_TRIGGER` | String selecting how PICSR is derived: `"LEVEL"`, `"EDGE"` or `"LATCHED_LEVEL"` | `"LEVEL"` |
-| `OPTION_PIC_NMI_WIDTH` | Number N of low-order interrupt lines that are non-maskable (their PICMR bits are always 1) | `0` |
-
-### Ports
-
-| Group | Port | Dir | Meaning |
-|---|---|---|---|
-| Clock/reset | `clk` | in | Clock; state updates on the rising edge |
-| | `rst` | in | Active-high reset |
-| Interrupts | `irq_i` | in | External interrupt request lines, one per bit, active high |
-| Register view | `spr_picmr_o` | out | Current PICMR value |
-| | `spr_picsr_o` | out | Current PICSR value |
-| SPR bus | `spr_access_i` | in | This unit is being accessed |
-| | `spr_we_i` | in | The access is a write |
-| | `spr_addr_i` | in | SPR address |
-| | `spr_dat_i` | in | Write data |
-| | `spr_bus_ack` | out | Access acknowledge |
-| | `spr_dat_o` | out | Read data |
-
-### Behaviour
-
-#### Address decode (combinational)
-
-Only the SPR offset field of the address, `spr_addr_i[10:0]`, is compared. Use the `` `SPR_OFFSET `` macro on both `spr_addr_i` and the register address macros from the project defines. The group field `spr_addr_i[15:11]` is **ignored**.
-
-| Select | Condition | Register address macro |
-|---|---|---|
-| PICMR selected | `spr_access_i` = 1 and offset = 0 | `` `OR1K_SPR_PICMR_ADDR `` |
-| PICSR selected | `spr_access_i` = 1 and offset = 2 | `` `OR1K_SPR_PICSR_ADDR `` |
-
-All other offsets select nothing. The two selects are mutually exclusive.
-
-#### PICMR (the only register in the graded configuration)
-
-- 32 bits, sequential, clocked on the rising edge of `clk`.
-- Include the project's `` `OR_ASYNC_RST `` macro in the clocked block's sensitivity list, as other mor1kx modules do, so the reset style follows the build configuration.
-- Priority, highest first:
-  1. `rst` = 1: load the reset value. Bits [N-1:0] are 1 and all other bits are 0. For N = 0 the reset value is `32'h00000000`.
-  2. `spr_we_i` = 1 and PICMR selected: bits [31:N] load `spr_dat_i[31:N]` and bits [N-1:0] load 1. For N = 0 the whole word loads `spr_dat_i`.
-  3. Otherwise: hold.
-- `spr_picmr_o` is the register value directly.
-- Suggested internal name: `spr_picmr`.
-
-#### PICSR, `"LEVEL"` mode (graded)
-
-- Purely combinational: `spr_picsr_o` = PICMR & `irq_i`, bitwise over all 32 bits.
-- There is no PICSR state, no latching and no clearing.
-- SPR writes to PICSR have no effect.
-- `rst` does not gate this expression directly. It affects PICSR only through PICMR.
-
-#### SPR bus outputs (combinational)
-
-- `spr_bus_ack` = `spr_access_i`. It is asserted for any address, for reads and writes alike, including during reset.
-- `spr_dat_o`:
-
-| Condition | Value |
+| Parameter | Meaning |
 |---|---|
-| PICSR selected | current PICSR (`spr_picsr_o`) |
-| PICMR selected | current PICMR |
-| Anything else, including `spr_access_i` = 0 | `32'h00000000` |
+| `OPTION_PIC_TRIGGER` | Interrupt sensitivity. **Graded value: "LEVEL"**, where status follows the masked request lines directly. Other legal values are "EDGE" (status latches a 0-to-1 change of a masked request and is cleared by writing 1 to that PICSR bit) and "LATCHED_LEVEL" (status is sticky and software-writable). Any other string is a fatal configuration error in simulation. |
+| `OPTION_PIC_NMI_WIDTH` | Number of low-order interrupt lines that are non-maskable: those PICMR bits always read 1, both after reset and after any write. **Graded value: 0**, so all 32 bits are maskable. |
 
-`spr_dat_o` does not depend on `spr_we_i` or `rst`.
+The rest of this document describes "LEVEL" with NMI width 0.
 
-#### Other trigger modes (not graded; for completeness)
+## Ports
 
-In both modes below, PICSR is a 32-bit register that resets to 0 (same reset style as PICMR), and each bit is independent. Let U = PICMR & `irq_i`.
+| Group | Port | Meaning |
+|---|---|---|
+| Clock and reset | `clk` | Rising-edge clock |
+| | `rst` | Active-high reset |
+| Interrupts | `irq_i` | Request lines; bit n is interrupt n, active high |
+| SPR bus | `spr_access_i` | This unit is selected |
+| | `spr_we_i` | The access is a write |
+| | `spr_addr_i` | SPR address |
+| | `spr_dat_i` | Write data |
+| | `spr_bus_ack` | Access acknowledge |
+| | `spr_dat_o` | Read data |
+| Status | `spr_picmr_o` | Current PICMR (mask) value |
+| | `spr_picsr_o` | Current PICSR (status) value |
 
-- **`"EDGE"`**: a second register holds U from the previous cycle (reset 0). For each bit, in priority order after reset:
-  1. If U is 1 and its previous value was 0, set the PICSR bit.
-  2. Else if `spr_we_i`, PICSR is selected and that `spr_dat_i` bit is 1, clear it (write-one-to-clear).
-  3. Else hold.
-- **`"LATCHED_LEVEL"`**: on a PICSR write, the next PICSR is U | `spr_dat_i`, so the old value is discarded. Otherwise the next PICSR is the old PICSR | U.
-- **Any other string**: simulation prints an invalid-option error and finishes.
+## Port encodings
 
-### Timing
+Only the offset field `spr_addr_i[10:0]` is decoded. Bits `[15:11]` (the SPR group, nominally 9 for the PIC) are **ignored**. The symbolic addresses and the offset-extraction macro are in the design's included defines.
 
-- `spr_bus_ack` and `spr_dat_o` respond in the same cycle as the request, with no wait states.
-- A PICMR write takes effect after the clock edge. A read of PICMR during the write cycle returns the old value. `spr_picmr_o`, `spr_picsr_o` and reads show the new value from the next cycle.
-- In LEVEL mode, a change on `irq_i` appears on `spr_picsr_o` (and on `spr_dat_o` if PICSR is selected) in the same cycle.
+| Register | Nominal address | `spr_addr_i[10:0]` | Read | Write |
+|---|---|---|---|---|
+| PICMR | 0x4800 | 0x000 | mask value | replaces all 32 bits |
+| PICSR | 0x4802 | 0x002 | status value | no effect in "LEVEL" |
+| any other | — | all other values | zero | no effect |
 
-### Corner cases
+## Behaviour and timing contract
 
-- A write and reset in the same cycle: reset wins.
-- `spr_we_i` = 1 with `spr_access_i` = 0: no write.
-- Addresses with offset 0 or 2 but any value in bits [15:11] decode as PICMR or PICSR respectively.
-- Writes to offset 2 or to unused offsets leave PICMR unchanged.
-- Back-to-back writes each take effect on their own edge.
-- With N = 0, avoid constructs that your tools reject for zero-width fields. A zero-count replication is legal only inside a concatenation that also has nonzero-width members. The part-select `spr_dat_i[31:N]` then covers the full word.
+**`spr_picmr_o` (changes only through the clock or reset)**
+- Reset value is 0x00000000.
+- A mask write happens at a rising edge of `clk` when `rst` is 0, `spr_access_i` is 1, `spr_we_i` is 1 and `spr_addr_i[10:0]` is 0x000. The output then equals the `spr_dat_i` sampled at that edge, visible from just after the edge (one-cycle latency).
+- Otherwise it holds its value, unless reset applies.
+- All 32 bits are written together; there are no byte enables and no set or clear semantics.
+- Reset has priority over a simultaneous write.
+- Reset sensitivity follows the design-wide convention, the `OR_ASYNC_RST` macro from `mor1kx-defines.v`. When that macro adds asynchronous reset, the mask clears as soon as `rst` rises, without waiting for a clock edge.
 
-### Submodules
+**`spr_picsr_o` (combinational)**
+- At all times `spr_picsr_o = spr_picmr_o & irq_i` (bitwise, 32 bits).
+- A change on `irq_i` appears in the same cycle. Nothing is latched or remembered: when a request drops, its status bit drops immediately.
+- A new mask affects status only after the write edge.
+- During reset, once the mask is zero, status is zero whatever `irq_i` is.
+- Writes to PICSR, with any data, change nothing.
 
-None. The module needs only the project defines included by the header.
+**`spr_bus_ack` (combinational)**
+- Always equals `spr_access_i`, in the same cycle, with no wait states.
+- This holds for reads and writes, for unmapped offsets, and during reset.
 
-### Where it is used
+**`spr_dat_o` (combinational)**
+- If `spr_access_i` is 0, it is zero.
+- If `spr_access_i` is 1 and the offset is 0x000, it equals `spr_picmr_o`.
+- If `spr_access_i` is 1 and the offset is 0x002, it equals `spr_picsr_o`, so it also follows `irq_i` in the same cycle.
+- For any other offset it is zero.
+- It does not depend on `spr_we_i`. During a PICMR write cycle it shows the old mask, and the new value appears after the edge.
 
-It is instantiated only when the control unit's `FEATURE_PIC` is not `"NONE"`. Both parameters are passed through from the parent. Otherwise the parent ties the PIC-related signals to 0. In all three parents, `irq_i` is `irq_i[31:0]`, `spr_we_i` is `spr_we`, `spr_addr_i` is `spr_addr`, `spr_dat_i` is `spr_write_dat`, and `spr_picmr_o`/`spr_picsr_o` drive `spr_picmr`/`spr_picsr`.
+There are no handshakes beyond the immediate acknowledge, and no stalls, flushes or kills.
 
-| File / module | `spr_access_i` | `spr_bus_ack` to | `spr_dat_o` to |
-|---|---|---|---|
-| `design/mor1kx_ctrl_cappuccino.v` (`mor1kx_ctrl_cappuccino`) | `` spr_access[`OR1K_SPR_PIC_BASE] `` | `` spr_access_ack[`OR1K_SPR_PIC_BASE] `` | `` spr_internal_read_dat[`OR1K_SPR_PIC_BASE] `` |
-| `design/mor1kx_ctrl_espresso.v` (`mor1kx_ctrl_espresso`) | tied to 1 | `spr_access_ack[9]` | `spr_internal_read_dat[9]` |
-| `design/mor1kx_ctrl_prontoespresso.v` (`mor1kx_ctrl_prontoespresso`) | tied to 1 | `spr_access_ack[9]` | `spr_internal_read_dat[9]` |
+## Corner cases
 
-The parents raise the interrupt exception from the OR-reduction of `spr_picsr`, further qualified by the SR interrupt-enable bit and by pipeline conditions. That logic is outside this module.
+- `spr_we_i` = 1 with `spr_access_i` = 0 does nothing; the acknowledge and read data are zero.
+- Back-to-back mask writes each take effect at their own edge, and the last one wins. A held write rewrites the mask every cycle with the current `spr_dat_i`.
+- An address such as 0x0000 or 0xF800 behaves exactly like 0x4800; likewise for any address with offset 0x002.
+- Offsets 0x001, 0x003, 0x400, etc. are unmapped; all 11 offset bits are compared.
+- Several active interrupts appear simultaneously in the status. The module applies no priority encoding among them.
+
+## Where it is used
+
+- `design/mor1kx_ctrl_cappuccino.v` (module `mor1kx_ctrl_cappuccino`): `irq_i` is the core's `irq_i[31:0]`. `spr_access_i` is the PIC group's bit of the SPR access select vector (`spr_access[OR1K_SPR_PIC_BASE]`). `spr_we_i`, `spr_addr_i` and `spr_dat_i` come from the control unit's SPR bus (`spr_we`, `spr_addr`, `spr_write_dat`). Any set status bit, gated by the interrupt-enable bit of SR and other pipeline conditions, raises the PIC exception.
+- `design/mor1kx_ctrl_espresso.v` (module `mor1kx_ctrl_espresso`) and `design/mor1kx_ctrl_prontoespresso.v` (module `mor1kx_ctrl_prontoespresso`): the wiring is the same, except that `spr_access_i` is tied to 1. The status and mask outputs feed the control unit's interrupt exception logic and SPR visibility.
+
+In all three, `clk` and `rst` are the control unit's clock and reset. When the PIC feature is disabled, the module is not instantiated and its outputs are tied to zero.
 
 ---
 

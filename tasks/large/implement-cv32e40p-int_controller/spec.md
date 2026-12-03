@@ -1,8 +1,8 @@
 # Implement `cv32e40p_int_controller` in cv32e40p
 
-This folder holds a large design, openhwgroup/cv32e40p (https://github.com/openhwgroup/cv32e40p), with the body of one module, `cv32e40p_int_controller`, removed. `cv32e40p_int_controller.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openhwgroup/cv32e40p (https://github.com/openhwgroup/cv32e40p), with the body of one module, `cv32e40p_int_controller`, removed. `cv32e40p_int_controller.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `cv32e40p_int_controller` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `cv32e40p_int_controller` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/cv32e40p_id_stage.v` (module `cv32e40p_id_stage`).
 
@@ -10,137 +10,103 @@ Graded at parameter values: `PULP_SECURE = 0` (the defaults in the header). The 
 
 The original is SystemVerilog; every file here was converted to Verilog-2005 with sv2v, so packages, enums and structs appear as plain parameters and bit vectors.
 
-## Specification: `cv32e40p_int_controller`
-
 ## Purpose
 
-This is the interrupt controller of the cv32e40p core. It:
-
-- samples the 32 level-triggered interrupt lines and the interrupt "secure" bit into registers,
-- exposes the sampled pending interrupts as the MIP CSR value,
-- qualifies them with the per-interrupt enables (MIE) and the global interrupt enable,
-- raises an interrupt request to the core controller, with the ID of the highest-priority qualified interrupt,
-- produces an unregistered wake-up indication that does not depend on a running clock.
+`cv32e40p_int_controller` is the core's interrupt front end. It takes 32 level-sensitive interrupt lines, presents the pending ones as the MIP CSR value, combines them with the interrupt enables to request an interrupt from the core controller, reports the ID of the highest-priority enabled pending interrupt, and provides a wake-up indication.
 
 ## Parameters
 
-| Parameter | Meaning | Graded value |
-|---|---|---|
-| `PULP_SECURE` | Selects how the global interrupt enable is formed (secure/user-mode support when nonzero). Default 0. | 0 |
+| Parameter | Meaning |
+|---|---|
+| `PULP_SECURE` (default 0) | Selects how the global interrupt enable is formed. Grading uses 0, where only `m_ie_i` is the global enable. |
 
 ## Ports
 
-**Clock and reset**
-- `clk`: clock. State updates on the rising edge.
-- `rst_n`: asynchronous, active-low reset.
+| Group | Port | Dir | Meaning |
+|---|---|---|---|
+| Clock/reset | `clk` | in | Rising-edge clock |
+| | `rst_n` | in | Asynchronous, active-low reset |
+| Interrupt sources | `irq_i` | in | Level-triggered interrupt lines; bit n is interrupt ID n |
+| | `irq_sec_i` | in | Secure attribute accompanying the interrupts |
+| CSR side | `mie_bypass_i` | in | Per-interrupt enable mask (MIE CSR value) |
+| | `mip_o` | out | Pending interrupts (MIP CSR value) |
+| | `m_ie_i` | in | Machine-mode global interrupt enable |
+| | `u_ie_i` | in | User-mode global interrupt enable |
+| | `current_priv_lvl_i` | in | Current privilege level |
+| To controller | `irq_req_ctrl_o` | out | Interrupt request |
+| | `irq_id_ctrl_o` | out | ID of the selected interrupt |
+| | `irq_sec_ctrl_o` | out | Secure attribute, delayed |
+| | `irq_wu_ctrl_o` | out | Wake-up indication |
 
-**External interrupt inputs**
-- `irq_i`: level-triggered interrupt lines, one per interrupt ID (bit n is ID n).
-- `irq_sec_i`: secure attribute accompanying the interrupt.
+## Behaviour and timing contract
 
-**To the core controller**
-- `irq_req_ctrl_o`: request to take an interrupt.
-- `irq_id_ctrl_o`: ID of the selected interrupt.
-- `irq_sec_ctrl_o`: registered copy of `irq_sec_i`.
-- `irq_wu_ctrl_o`: wake-up request.
+There are no handshakes, acknowledges, stalls or flushes. Nothing is sticky: a pending indication lasts only as long as the sampled input level.
 
-**To/from the CS registers**
-- `mie_bypass_i`: MIE CSR value (bypassed), one enable bit per interrupt ID.
-- `mip_o`: MIP CSR value (registered pending interrupts).
-- `m_ie_i`: global interrupt enable for machine mode.
-- `u_ie_i`: global interrupt enable for user mode.
-- `current_priv_lvl_i`: current privilege level (0 = user, 3 = machine).
+**`mip_o`** changes only on a rising `clk` edge or on reset. It equals `irq_i & 32'hFFFF0888` as sampled at the most recent rising edge, giving one cycle of latency. Only bits 3, 7, 11 and 16 to 31 can ever be 1; all others are always 0. The sampling happens every cycle, independent of any enable.
 
-## Behaviour
+**`irq_sec_ctrl_o`** equals `irq_sec_i` as sampled at the most recent rising edge (one cycle of latency). It is independent of whether any interrupt is pending or enabled.
 
-### Registers
+Define the *enabled pending set* as `mip_o & mie_bypass_i`. It uses the delayed pending value and the **current** `mie_bypass_i`.
 
-There are two pieces of state. Using the original names (`irq_q`, 32 bits, and `irq_sec_q`, 1 bit) is recommended, as it helps register matching in the equivalence check.
+**`irq_req_ctrl_o`** is 1 exactly when the enabled pending set is nonzero and the global enable is 1. At `PULP_SECURE` = 0 the global enable is the current `m_ie_i`; `u_ie_i`, `current_priv_lvl_i` and `irq_sec_i` have no effect on it. Changes on `mie_bypass_i` or `m_ie_i` act combinationally in the same cycle. Changes on `irq_i` act after the next rising edge.
 
-| Register | Reset value | Update on each rising `clk` edge while `rst_n` is high |
+For nonzero `PULP_SECURE`, the global enable is instead 1 when either:
+- `current_priv_lvl_i` = 0 and (`u_ie_i` or the current, undelayed `irq_sec_i`) is 1, or
+- `current_priv_lvl_i` = 3 and `m_ie_i` is 1.
+
+**`irq_id_ctrl_o`** is a combinational priority selection over the enabled pending set (see below). It does **not** depend on the global enable, so it reports an ID even while `irq_req_ctrl_o` is 0.
+
+**`irq_wu_ctrl_o`** is purely combinational: it is the OR-reduction of `irq_i & mie_bypass_i`, using the current, undelayed `irq_i`. The `32'hFFFF0888` mask is **not** applied, so any of the 32 bit positions can cause wake-up. It ignores all global enables, privilege level, clock and reset.
+
+**Reset:** while `rst_n` is 0, taking effect immediately without a clock edge:
+
+| Output | Value during reset |
+|---|---|
+| `mip_o` | 0 |
+| `irq_sec_ctrl_o` | 0 |
+| `irq_req_ctrl_o` | 0 |
+| `irq_id_ctrl_o` | 7 |
+| `irq_wu_ctrl_o` | Still the combinational function of `irq_i` and `mie_bypass_i` |
+
+After reset is released, these zero values persist until the next rising edge samples the inputs.
+
+## Port encodings
+
+**Interrupt ID priority**, highest first. The output is the first ID whose bit is set in the enabled pending set.
+
+| Priority | ID (`irq_id_ctrl_o`) | Source |
 |---|---|---|
-| `irq_q` (32 bits) | all zeros | `irq_i` AND the interrupt mask `0xFFFF0888` |
-| `irq_sec_q` (1 bit) | 0 | `irq_sec_i` |
+| Highest | 31, then 30, 29, … down to 16 | Custom/fast interrupts; higher number wins |
+| Next | 11 | Machine external |
+| Next | 3 | Machine software |
+| Lowest | 7 | Machine timer |
+| None set | 7 | Idle value; not a request |
 
-- The mask keeps only bits 31:16, 11 (machine external), 7 (machine timer) and 3 (machine software). All other bits of `irq_q` are always loaded with 0.
-- Reset is asynchronous: both registers clear as soon as `rst_n` goes low, and they stay cleared while it is low.
-- There are no enables or other conditions. Both registers reload every cycle, so nothing is sticky. A pending bit disappears one edge after its input line drops.
+Bit positions 0–2, 4–6, 8–10 and 12–15 are reserved. They never appear in `mip_o`, never raise `irq_req_ctrl_o` and are never selected as an ID, but they do count for `irq_wu_ctrl_o`.
 
-### Outputs
-
-Define the **locally qualified vector** `qual` = `irq_q` AND `mie_bypass_i` (bitwise, 32 bits). It uses the registered interrupts and the current, unregistered `mie_bypass_i`.
-
-| Output | Type | Function |
-|---|---|---|
-| `mip_o` | register output | equals `irq_q`. It is not qualified by `mie_bypass_i` or by any global enable. |
-| `irq_sec_ctrl_o` | register output | equals `irq_sec_q`. |
-| `irq_wu_ctrl_o` | combinational | OR-reduction of (`irq_i` AND `mie_bypass_i`) over all 32 bits. It uses the raw `irq_i`, **without** the interrupt mask. It does not depend on any global enable, the registers or `rst_n`. |
-| `irq_req_ctrl_o` | combinational | (OR-reduction of `qual`) AND (global enable). |
-| `irq_id_ctrl_o` | combinational | priority encoding of `qual`, described below. |
-
-### Global enable
-
-- With `PULP_SECURE` = 0 (graded), the global enable is simply `m_ie_i`. `u_ie_i` and `current_priv_lvl_i` have no effect on any output. `irq_sec_i` affects only `irq_sec_ctrl_o`, through its register.
-- For nonzero `PULP_SECURE`, the global enable is true if either of these holds:
-  - `current_priv_lvl_i` is 0 and (`u_ie_i` or the **unregistered** `irq_sec_i`) is set;
-  - `current_priv_lvl_i` is 3 and `m_ie_i` is set.
-  
-  Privilege values 1 and 2 give a disabled result.
-
-### Interrupt ID priority
-
-`irq_id_ctrl_o` is the bit index of the first set bit of `qual` in the following order, highest priority first:
-
-1. Bits 31 down to 16, in descending order (31 is the highest of all).
-2. Bits 15, 14, 13, 12, in that order.
-3. Bit 11, then bit 3, then bit 7.
-4. Bits 10, 2, 6, in that order.
-5. Bits 9, 1, 5, in that order.
-6. Bits 8, 0, 4, in that order.
-
-If no bit of `qual` is set, `irq_id_ctrl_o` = 7.
-
-The bits outside the mask (15:12, 10:8, 6:4, 2:0) can never be set in `qual` in normal operation. Implement the full order anyway, so that the combinational function matches the original for every register value (relevant to formal equivalence).
-
-`irq_id_ctrl_o` does not depend on `m_ie_i` or any other global enable. It reflects `qual` even when `irq_req_ctrl_o` is 0.
-
-## Timing
-
-- **`irq_i` to `mip_o`, `irq_req_ctrl_o` and `irq_id_ctrl_o`:** one clock cycle of latency, through `irq_q`.
-- **`irq_sec_i` to `irq_sec_ctrl_o`:** one clock cycle.
-- **`mie_bypass_i` to `irq_req_ctrl_o`, `irq_id_ctrl_o` and `irq_wu_ctrl_o`:** same cycle, combinational.
-- **`m_ie_i` to `irq_req_ctrl_o`:** same cycle, combinational.
-- **`irq_i` to `irq_wu_ctrl_o`:** same cycle, combinational.
-- There is no handshake or acknowledge input. The module never clears a pending interrupt on its own, and the request persists as long as the sampled line and the enables remain set.
+**`current_priv_lvl_i`:** 0 is user and 3 is machine. Values 1 and 2 are unused. All four values are ignored at `PULP_SECURE` = 0.
 
 ## Corner cases
 
-- **During reset:**
-  - `mip_o` = 0, `irq_sec_ctrl_o` = 0, `irq_req_ctrl_o` = 0 and `irq_id_ctrl_o` = 7.
-  - `irq_wu_ctrl_o` still follows `irq_i` AND `mie_bypass_i`.
-- **First cycle after reset release:** the registers remain zero until the first rising edge with `rst_n` high.
-- **Masked-off lines** (for example `irq_i` bit 0 with `mie_bypass_i` bit 0 set): they assert `irq_wu_ctrl_o`, but never appear in `mip_o`, never cause a request and never affect the ID.
-- **Machine interrupts 11, 3 and 7:** all rank below any of 31:16. Among themselves the order is 11 > 3 > 7, which is not numeric order.
-- **ID 7 is ambiguous:** it is output both for a qualified timer interrupt and when nothing is qualified. `irq_req_ctrl_o` and `qual` distinguish the two.
-- **Changing `mie_bypass_i`:** it can raise or drop the request, or change the ID, immediately, with no clock edge.
-
-## Submodules
-
-None. The module instantiates no other design modules. The interrupt mask is the package constant IRQ_MASK = `0xFFFF0888`. The converted design declares such constants as local parameters inside the module, so define it locally or use the literal value.
+- Simultaneous interrupts are resolved strictly by the table: 11 beats 3, which beats 7, and any of 16–31 beats all three.
+- A one-cycle pulse on `irq_i` that is sampled at an edge appears in `mip_o` for the following cycle only.
+- `irq_wu_ctrl_o` may be 1 while `irq_req_ctrl_o` is 0, for example for a newly arrived interrupt, a reserved bit, or `m_ie_i` = 0.
+- `irq_req_ctrl_o` may be 1 while `irq_wu_ctrl_o` is 0, when `irq_i` has just dropped but is still shown in `mip_o`.
+- Clearing a bit of `mie_bypass_i` removes that interrupt from the request and ID selection in the same cycle, but leaves `mip_o` unchanged.
 
 ## Where it is used
 
-It is instantiated once, as `int_controller_i`, in `design/cv32e40p_id_stage.v` (module `cv32e40p_id_stage`), with `PULP_SECURE` passed through from the ID stage.
+It is instantiated once, in `design/cv32e40p_id_stage.v` (module `cv32e40p_id_stage`), with the stage's `PULP_SECURE` passed through.
 
-| Port(s) | Connected to in the ID stage |
+| Instance input | Driven by (ID stage signal) |
 |---|---|
-| `clk`, `rst_n` | ID stage `clk`, `rst_n` |
-| `irq_i`, `irq_sec_i` | ID stage inputs of the same names |
-| `mie_bypass_i`, `current_priv_lvl_i` | ID stage inputs of the same names |
-| `m_ie_i` | ID stage `m_irq_enable_i` |
-| `u_ie_i` | ID stage `u_irq_enable_i` |
-| `mip_o` | ID stage `mip_o` |
-| `irq_req_ctrl_o`, `irq_sec_ctrl_o`, `irq_id_ctrl_o`, `irq_wu_ctrl_o` | internal nets `irq_req_ctrl`, `irq_sec_ctrl`, `irq_id_ctrl`, `irq_wu_ctrl`, intended for the core controller in the ID stage |
+| `clk`, `rst_n` | `clk`, `rst_n` |
+| `irq_i`, `irq_sec_i` | ID stage inputs `irq_i`, `irq_sec_i`, supplied from the core level |
+| `mie_bypass_i` | ID stage input `mie_bypass_i`, the CSR-side MIE value |
+| `m_ie_i`, `u_ie_i` | ID stage inputs `m_irq_enable_i`, `u_irq_enable_i`, the CSR interrupt enables |
+| `current_priv_lvl_i` | ID stage input `current_priv_lvl_i` |
+
+In the ID stage, `irq_req_ctrl_o`, `irq_sec_ctrl_o`, `irq_id_ctrl_o` and `irq_wu_ctrl_o` connect to the internal nets `irq_req_ctrl`, `irq_sec_ctrl`, `irq_id_ctrl` and `irq_wu_ctrl`, which serve the core controller. `mip_o` drives the ID stage's `mip_o` output toward the CSRs.
 
 ---
 

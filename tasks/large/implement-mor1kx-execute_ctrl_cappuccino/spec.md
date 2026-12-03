@@ -1,8 +1,8 @@
 # Implement `mor1kx_execute_ctrl_cappuccino` in mor1kx
 
-This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_execute_ctrl_cappuccino`, removed. `mor1kx_execute_ctrl_cappuccino.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_execute_ctrl_cappuccino`, removed. `mor1kx_execute_ctrl_cappuccino.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_execute_ctrl_cappuccino` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_execute_ctrl_cappuccino` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/mor1kx_cpu_cappuccino.v` (module `mor1kx_cpu_cappuccino`).
 
@@ -10,225 +10,102 @@ Graded at parameter values: `OPTION_OPERAND_WIDTH = 32`, `OPTION_RESET_PC = 256`
 
 ## Purpose
 
-`mor1kx_execute_ctrl_cappuccino` is the pipeline boundary between the execute stage and the control/memory stage of the Cappuccino mor1kx pipeline. It:
-
-- registers execute-stage results, operation strobes and exception flags into `ctrl_*` outputs;
-- registers the register-file write-back enable and destination address one stage further, into `wb_*` outputs;
-- generates the combinational `ctrl_valid_o` and `execute_valid_o` signals used for stalling.
+`mor1kx_execute_ctrl_cappuccino` is the boundary between the execute stage and the control/memory stage of the Cappuccino pipeline. It presents execute-stage results, operation requests, exceptions, PC and register write-back information to the control stage and write-back. It also generates the execute and control stage "valid" (not stalled) indications.
 
 ## Parameters
 
 | Parameter | Meaning | Graded value |
 |---|---|---|
-| `OPTION_OPERAND_WIDTH` | Data and address width | 32 |
-| `OPTION_RESET_PC` | Reset value of `pc_ctrl_o` (use the parameter, not a literal) | 256 (0x00000100) |
+| `OPTION_OPERAND_WIDTH` | Data and PC width | 32 |
+| `OPTION_RESET_PC` | Reset value of `pc_ctrl_o` | 256 |
 | `OPTION_RF_ADDR_WIDTH` | Register-file address width | 5 |
-| `FEATURE_FPU` | `"NONE"` or enabled (any other string); controls the FPCSR registers | `"NONE"` |
-| `FEATURE_MULTIPLIER` | Only the value `"PIPELINED"` changes behaviour here (`ctrl_op_mul_o`) | `"THREESTAGE"` |
+| `FEATURE_FPU` | `"NONE"` disables FPCSR forwarding | `"NONE"` |
+| `FEATURE_MULTIPLIER` | Only `"PIPELINED"` forwards the multiply request | `"THREESTAGE"` |
 
 ## Ports
 
-**Clock, reset and pipeline control**
-- `clk`: rising-edge clock.
-- `rst`: active-high reset. Registers listed as "reset" below use the sensitivity `posedge clk` followed by the `` `OR_ASYNC_RST `` macro from `mor1kx-defines.v`. Use that macro the same way.
-- `padv_i`: advance the execute-to-ctrl registers.
-- `padv_ctrl_i`: advance the ctrl stage (used only for write-back).
-- `pipeline_flush_i`: flush request.
-- `execute_bubble_i`: the instruction leaving execute is an inserted bubble.
+- **Control:** `clk`; `rst`; `padv_i` (execute-to-control advance); `padv_ctrl_i` (control stage advance); `pipeline_flush_i`; `execute_bubble_i` (the instruction advancing is a bubble).
+- **Exceptions:** `execute_except_*_i` come from the execute stage and `lsu_except_*_i` from the LSU. They appear on the corresponding `ctrl_except_*_o`. Note that `lsu_except_dbus_i`, `lsu_except_align_i`, `lsu_except_dtlb_miss_i` and `lsu_except_dpagefault_i` map to `ctrl_except_dbus_o`, `ctrl_except_align_o`, `ctrl_except_dtlb_miss_o` and `ctrl_except_dpagefault_o`.
+- **Operations:** `op_*_i`, `lsu_length_i`, `lsu_zext_i` map to `ctrl_op_*_o`, `ctrl_lsu_length_o`, `ctrl_lsu_zext_o`.
+- **Completion:** `alu_valid_i`, `lsu_valid_i`, `msync_stall_i`, `ctrl_mfspr_ack_i`, `ctrl_mtspr_ack_i`.
+- **Data:** ALU, adder, operand B, link (`execute_jal_result_i`), PC, flag/carry/overflow set and clear requests, FPCSR, destination register address and write-enable.
 
-**Exception inputs**
-- From the execute stage: `execute_except_ibus_err_i`, `execute_except_itlb_miss_i`, `execute_except_ipagefault_i`, `execute_except_illegal_i`, `execute_except_ibus_align_i`, `execute_except_syscall_i`, `execute_except_trap_i`.
-- From the LSU: `lsu_except_dbus_i`, `lsu_except_align_i`, `lsu_except_dtlb_miss_i`, `lsu_except_dpagefault_i`.
+## Behaviour and timing contract
 
-**Operation inputs (execute stage)**
-- `op_mul_i`: multiply.
-- `op_lsu_load_i`, `op_lsu_store_i`, `op_lsu_atomic_i`: load, store, atomic.
-- `lsu_length_i` (access size), `lsu_zext_i` (zero-extend load).
-- `op_msync_i`, `op_mfspr_i`, `op_mtspr_i`, `op_rfe_i`: msync, SPR read, SPR write, return from exception.
-- `op_jal_i`: jump-and-link.
-- `op_jr_i`: jump register. It is **unused**.
-
-**Status inputs**
-- `alu_valid_i`: ALU result ready.
-- `lsu_valid_i`: LSU access complete.
-- `msync_stall_i`: msync still pending.
-- `ctrl_mfspr_ack_i`, `ctrl_mtspr_ack_i`: SPR access acknowledges for the ctrl stage.
-
-**Data inputs**
-- `alu_result_i`: ALU result.
-- `adder_result_i`: adder result (load/store address).
-- `rfb_i`: operand B.
-- `execute_jal_result_i`: link value.
-- `pc_execute_i`: PC of the execute instruction.
-- `flag_set_i`, `flag_clear_i`, `carry_set_i`, `carry_clear_i`, `overflow_set_i`, `overflow_clear_i`: SR bit update requests.
-- `fpcsr_i`, `fpcsr_set_i`: FPU status value and update strobe.
-- `execute_rf_wb_i`: instruction writes the register file.
-- `execute_rfd_adr_i`: destination register.
-
-**Outputs**
-- `ctrl_*`: ctrl-stage copies of the corresponding inputs. `ctrl_lsu_adr_o` holds the load/store address, and `ctrl_except_align_o` and `ctrl_except_dbus_o` etc. hold the LSU exceptions.
-- `pc_ctrl_o`: PC of the ctrl-stage instruction.
-- `wb_rf_wb_o`, `wb_rfd_adr_o`: write-back enable and address.
-- `execute_valid_o`, `ctrl_valid_o`: stage completion signals.
-
-All outputs declared `reg` are registers. Only the two `*_valid_o` outputs are combinational.
-
-## Behaviour
+"Captures X" means: after a rising `clk` edge where the stated condition holds, the output equals the value X had at that edge. Otherwise it holds, unless stated otherwise. All conditions, including any `ctrl_*` outputs used in them, use values from just before the edge. Reset follows the design's `OR_ASYNC_RST` convention (`mor1kx-defines.v`) for outputs described as reset.
 
 ### Combinational outputs
 
-A ctrl-stage stall, `ctrl_stall`, is the OR of:
+`ctrl_valid_o` is 0 if any of these holds, and 1 otherwise:
+- (`ctrl_op_lsu_load_o` or `ctrl_op_lsu_store_o`) and not `lsu_valid_i`
+- `ctrl_op_msync_o` and `msync_stall_i`
+- `ctrl_op_mfspr_o` and not `ctrl_mfspr_ack_i`
+- `ctrl_op_mtspr_o` and not `ctrl_mtspr_ack_i`
 
-1. (`ctrl_op_lsu_load_o` OR `ctrl_op_lsu_store_o`) AND NOT `lsu_valid_i`
-2. `ctrl_op_msync_o` AND `msync_stall_i`
-3. `ctrl_op_mfspr_o` AND NOT `ctrl_mfspr_ack_i`
-4. `ctrl_op_mtspr_o` AND NOT `ctrl_mtspr_ack_i`
+`execute_valid_o` = `ctrl_valid_o` and `alu_valid_i`.
 
-Then:
+Neither output depends directly on `rst`, `padv_i` or `pipeline_flush_i`. All other outputs change only on clock edges (or on reset), one cycle after the causing input.
 
-- `ctrl_valid_o` = NOT `ctrl_stall`
-- `execute_valid_o` = `alu_valid_i` AND NOT `ctrl_stall`
+### Data outputs (no reset; unaffected by `rst` and `pipeline_flush_i`, and still capture while `rst` is 1)
 
-These use the current registered `ctrl_op_*` values and the current inputs. They are not gated by `rst` or `pipeline_flush_i`.
+- `ctrl_alu_result_o`: when `padv_i`, captures `execute_jal_result_i` if `op_jal_i`, else `alu_result_i`.
+- `ctrl_lsu_adr_o`: captures `adder_result_i` when `padv_i` and (`op_lsu_load_i` or `op_lsu_store_i`).
+- `ctrl_rfb_o`, `ctrl_lsu_length_o`, `ctrl_lsu_zext_o`, `ctrl_rfd_adr_o`: capture `rfb_i`, `lsu_length_i`, `lsu_zext_i`, `execute_rfd_adr_i` when `padv_i`.
+- `wb_rfd_adr_o`: on every rising edge, takes the previous `ctrl_rfd_adr_o`, regardless of any control input.
 
-### Sequential outputs
+### Flags and PC (flush has no effect)
 
-In the tables below, priority runs top to bottom, the first true condition wins, and "otherwise" means hold. All conditions and right-hand sides use pre-edge values.
+- The six `ctrl_{flag,carry,overflow}_{set,clear}_o`: reset to 0; capture their inputs when `padv_i`. Set and clear are independent, and both may be 1.
+- `pc_ctrl_o`: reset to `OPTION_RESET_PC`; captures `pc_execute_i` when `padv_i` and not `execute_bubble_i`.
 
-#### Exception registers
+### Exception outputs
 
-These come in three groups with **different** behaviour.
+- `ctrl_except_{ibus_err,itlb_miss,ipagefault,ibus_align,illegal,syscall,trap}_o`: reset to 0. At an edge, `pipeline_flush_i` clears them (it wins over `padv_i`); otherwise they capture on `padv_i`.
+- `ctrl_except_dbus_o`, `ctrl_except_align_o`: reset to 0. At each edge they become 0 if `pipeline_flush_i`, else take their LSU input (independent of `padv_i`).
+- `ctrl_except_dtlb_miss_o`, `ctrl_except_dpagefault_o`: take their LSU input at every edge where both `rst` and `pipeline_flush_i` are 0. **Reset and flush do not clear them; they hold their previous value.**
 
-| Outputs | `rst` | else `pipeline_flush_i` | else |
-|---|---|---|---|
-| `ctrl_except_ibus_err_o`, `ctrl_except_itlb_miss_o`, `ctrl_except_ipagefault_o`, `ctrl_except_ibus_align_o`, `ctrl_except_illegal_o`, `ctrl_except_syscall_o`, `ctrl_except_trap_o` | 0 | 0 | if `padv_i`, load the matching `execute_except_*_i`; otherwise hold |
-| `ctrl_except_dbus_o`, `ctrl_except_align_o` | 0 | 0 | load `lsu_except_dbus_i` / `lsu_except_align_i` **every cycle**, regardless of `padv_i` |
-| `ctrl_except_dtlb_miss_o`, `ctrl_except_dpagefault_o` | **hold (no reset value)** | **hold (not cleared)** | load `lsu_except_dtlb_miss_i` / `lsu_except_dpagefault_i` every cycle |
+### Operation outputs
 
-The last row is intentional and must be reproduced. These two registers are written only when both `rst` and `pipeline_flush_i` are low. They sit in a reset-sensitive process but are not assigned in its reset branch.
+- `ctrl_op_mfspr_o`, `ctrl_op_mtspr_o`, `ctrl_op_rfe_o`, `ctrl_op_msync_o`: reset to 0. At an edge, `padv_i` captures the input (**wins over flush**); else `pipeline_flush_i` clears; else hold. Acks and `msync_stall_i` do not clear them.
+- `ctrl_op_lsu_load_o`, `ctrl_op_lsu_store_o`, `ctrl_op_lsu_atomic_o`: reset to 0. At an edge, in priority order:
+  1. Clear if any of `ctrl_except_align_o`, `ctrl_except_dbus_o`, `ctrl_except_dtlb_miss_o`, `ctrl_except_dpagefault_o` is 1. This wins over `padv_i`.
+  2. Otherwise capture if `padv_i`.
+  3. Otherwise clear if `pipeline_flush_i`.
+  4. Otherwise hold.
 
-#### LSU operation registers
+  `lsu_valid_i` does not clear them.
 
-This applies to `ctrl_op_lsu_load_o`, `ctrl_op_lsu_store_o` and `ctrl_op_lsu_atomic_o`:
+### Register write-back
 
-1. `rst`: 0.
-2. Else if any of the **registered** outputs `ctrl_except_align_o`, `ctrl_except_dbus_o`, `ctrl_except_dtlb_miss_o`, `ctrl_except_dpagefault_o` is 1: 0. This overrides `padv_i`.
-3. Else if `padv_i`: load `op_lsu_load_i`, `op_lsu_store_i`, `op_lsu_atomic_i` respectively.
-4. Else if `pipeline_flush_i`: 0.
-5. Otherwise hold.
+- `ctrl_rf_wb_o`: reset to 0. At an edge, `padv_i` captures `execute_rf_wb_i` (highest priority). Otherwise it clears if (`ctrl_op_mfspr_o` and `ctrl_mfspr_ack_i`), or (`ctrl_op_lsu_load_o` and `lsu_valid_i`), or `pipeline_flush_i`. Otherwise it holds.
+- `wb_rf_wb_o`: reset to 0 and newly determined at every edge (never held). It becomes 0 if `pipeline_flush_i`. Otherwise it becomes `ctrl_rf_wb_o` AND a qualifier:
+  - `ctrl_mfspr_ack_i` if `ctrl_op_mfspr_o`;
+  - else `lsu_valid_i` if `ctrl_op_lsu_load_o`;
+  - else `padv_ctrl_i`.
 
-#### Other operation registers
+### Constant outputs in the graded configuration
 
-This applies to `ctrl_op_mfspr_o`, `ctrl_op_mtspr_o`, `ctrl_op_rfe_o` and `ctrl_op_msync_o`:
+`ctrl_op_mul_o`, `ctrl_fpcsr_o` and `ctrl_fpcsr_set_o` are always 0. `op_mul_i`, `fpcsr_i` and `fpcsr_set_i` have no effect. (With `"PIPELINED"`, `ctrl_op_mul_o` behaves like `ctrl_op_rfe_o` for `op_mul_i`. With the FPU enabled, the FPCSR outputs reset to 0, are cleared by flush with priority over `padv_i`, and otherwise capture on `padv_i`.)
 
-1. `rst`: 0.
-2. Else if `padv_i`: load the matching `op_*_i`.
-3. Else if `pipeline_flush_i`: 0.
-4. Otherwise hold.
+## Port encodings
 
-`padv_i` has priority over the flush.
-
-#### `ctrl_op_mul_o`
-
-- If `FEATURE_MULTIPLIER` is `"PIPELINED"`: reset to 0; else `padv_i` loads `op_mul_i`; else `pipeline_flush_i` clears it; otherwise hold.
-- For any other value, including the graded `"THREESTAGE"`: it is a register clocked on `posedge clk` only that loads 0 every cycle.
-
-#### SR update registers
-
-This applies to `ctrl_flag_set_o`, `ctrl_flag_clear_o`, `ctrl_carry_set_o`, `ctrl_carry_clear_o`, `ctrl_overflow_set_o` and `ctrl_overflow_clear_o`:
-
-1. `rst`: 0.
-2. Else if `padv_i`: load the matching input.
-3. Otherwise hold.
-
-`pipeline_flush_i` has **no effect**. Set and clear are independent, so both may be 1.
-
-#### `pc_ctrl_o`
-
-1. `rst`: `OPTION_RESET_PC`.
-2. Else if `padv_i` AND NOT `execute_bubble_i`: load `pc_execute_i`.
-3. Otherwise hold.
-
-Flush has no effect.
-
-#### FPCSR registers (`ctrl_fpcsr_o`, `ctrl_fpcsr_set_o`)
-
-- With `FEATURE_FPU` = `"NONE"` (graded): reset to 0 and never loaded with anything else. `fpcsr_i` and `fpcsr_set_i` are ignored.
-- Otherwise: `rst` gives 0; else `pipeline_flush_i` gives 0; else `padv_i` loads `fpcsr_i` and `fpcsr_set_i`; otherwise hold. Here flush beats `padv_i`.
-
-#### `ctrl_rf_wb_o`
-
-1. `rst`: 0.
-2. Else if `padv_i`: load `execute_rf_wb_i`.
-3. Else if (`ctrl_op_mfspr_o` AND `ctrl_mfspr_ack_i`) OR (`ctrl_op_lsu_load_o` AND `lsu_valid_i`): 0. This stops repeated writes and false ctrl-stage bypass once the access has completed.
-4. Else if `pipeline_flush_i`: 0.
-5. Otherwise hold.
-
-#### `wb_rf_wb_o` (assigned every clock)
-
-1. `rst`: 0.
-2. Else if `pipeline_flush_i`: 0.
-3. Else if `ctrl_op_mfspr_o`: `ctrl_rf_wb_o` AND `ctrl_mfspr_ack_i`.
-4. Else if `ctrl_op_lsu_load_o`: `ctrl_rf_wb_o` AND `lsu_valid_i`.
-5. Else: `ctrl_rf_wb_o` AND `padv_ctrl_i`.
-
-In cases 3 and 4, `padv_ctrl_i` is irrelevant. mfspr takes precedence over load if both are set.
-
-#### Datapath registers without reset
-
-These are clocked on `posedge clk` only. They ignore both `rst` and `pipeline_flush_i`, so they **still load while `rst` is high** if their condition holds.
-
-| Output | Load condition | Value |
-|---|---|---|
-| `ctrl_alu_result_o` | `padv_i` | `execute_jal_result_i` if `op_jal_i`, else `alu_result_i` |
-| `ctrl_lsu_adr_o` | `padv_i` AND (`op_lsu_load_i` OR `op_lsu_store_i`) | `adder_result_i` (`op_lsu_atomic_i` alone does not load it) |
-| `ctrl_rfb_o` | `padv_i` | `rfb_i` |
-| `ctrl_lsu_length_o` | `padv_i` | `lsu_length_i` (all four 2-bit codes pass unchanged) |
-| `ctrl_lsu_zext_o` | `padv_i` | `lsu_zext_i` |
-| `ctrl_rfd_adr_o` | `padv_i` | `execute_rfd_adr_i` |
-| `wb_rfd_adr_o` | every clock | `ctrl_rfd_adr_o` (its previous value) |
-
-## Timing
-
-- Execute-to-ctrl latency is one clock edge with `padv_i` high. Write-back signals follow one edge after the ctrl stage.
-- `wb_rfd_adr_o` is always `ctrl_rfd_adr_o` delayed by one cycle.
-- An LSU exception input appears on its `ctrl_except_*` output after one edge. The LSU operation registers are then cleared at the **following** edge, and are held at 0 for as long as any of those four registered flags remains 1.
-- For a load in ctrl with `lsu_valid_i` high, `padv_i` low and no flush or reset, the next cycle has `wb_rf_wb_o` equal to the old `ctrl_rf_wb_o`, and `ctrl_rf_wb_o` = 0. `ctrl_op_lsu_load_o` itself stays set until `padv_i`, a flush or an exception changes it. mfspr with its ack behaves the same way.
+The module decodes no opcodes. `lsu_length_i` is passed through unchanged, including all four 2-bit values. FPCSR width is `` `OR1K_FPCSR_WIDTH ``. `op_jr_i` is unused.
 
 ## Corner cases
 
-- Inputs are not assumed one-hot. Any combination of operation strobes may be registered simultaneously, and each formula above applies independently. The original's formal-only assumptions and assertions need not be implemented.
-- With `padv_i` and `pipeline_flush_i` both high:
-  - the operation registers and `ctrl_rf_wb_o` load their inputs (LSU operations still yield to registered LSU exceptions);
-  - the execute exception flags, `ctrl_except_dbus_o`, `ctrl_except_align_o` and `wb_rf_wb_o` clear;
-  - `ctrl_except_dtlb_miss_o` and `ctrl_except_dpagefault_o` hold.
-- Because the dtlb-miss and page-fault flags survive reset and flush, they can keep the LSU operation registers cleared after a flush, until a later cycle without `rst` or flush reloads them.
-
-## Submodules
-
-None. The module instantiates nothing.
+- Input operation requests need not be one-hot. Each is handled independently, and several stall causes may be active together.
+- `execute_bubble_i` affects only `pc_ctrl_o`.
+- `ctrl_lsu_adr_o` captures on a load or store request even if flush or an LSU exception suppresses the `ctrl_op_lsu_*_o` outputs.
+- Back-to-back advances replace the captured values every cycle. `padv_i` is honoured even when `ctrl_valid_o` or `execute_valid_o` is 0.
 
 ## Where it is used
 
-It is instantiated once, in `design/mor1kx_cpu_cappuccino.v` (module `mor1kx_cpu_cappuccino`). `OPTION_OPERAND_WIDTH`, `OPTION_RESET_PC`, `FEATURE_FPU` and `FEATURE_MULTIPLIER` are passed through. `OPTION_RF_ADDR_WIDTH` is left at its default.
-
-| Port | Driven by |
-|---|---|
-| `padv_i` | `padv_execute_o` |
-| `padv_ctrl_i` | `padv_ctrl_o` |
-| `execute_except_*_i` | the matching `execute_except_*_o` |
-| `lsu_except_*_i` | the matching `lsu_except_*_o` |
-| `op_mul_i`, `op_lsu_load_i`, `op_lsu_store_i`, `op_lsu_atomic_i`, `op_msync_i`, `op_mfspr_i`, `op_mtspr_i`, `op_jr_i`, `op_jal_i`, `op_rfe_i` | the matching `execute_op_*_o` |
-| `lsu_length_i`, `lsu_zext_i` | `execute_lsu_length_o`, `execute_lsu_zext_o` |
-| `alu_valid_i`, `lsu_valid_i`, `msync_stall_i` | `alu_valid_o`, `lsu_valid_o`, `msync_stall_o` |
-| `alu_result_i`, `adder_result_i`, `execute_jal_result_i`, `rfb_i` | `alu_result_o`, `adder_result_o`, `execute_jal_result_o`, `execute_rfb_o` |
-| `flag_*_i`, `carry_*_i`, `overflow_*_i`, `fpcsr_i`, `fpcsr_set_i` | the same names with the `_o` suffix |
-| `pc_execute_i` | `pc_decode_to_execute` |
-| `execute_rf_wb_i`, `execute_rfd_adr_i` | `execute_rf_wb_o`, `execute_rfd_adr_o` |
-| `ctrl_mfspr_ack_i`, `ctrl_mtspr_ack_i` | `ctrl_mfspr_ack_o`, `ctrl_mtspr_ack_o` |
-| `pipeline_flush_i`, `execute_bubble_i` | `pipeline_flush_o`, `execute_bubble_o` |
-
-The output `pc_ctrl_o` connects to `pc_execute_to_ctrl`.
+It is instantiated in `design/mor1kx_cpu_cappuccino.v` (module `mor1kx_cpu_cappuccino`):
+- `padv_i`, `padv_ctrl_i` and `pipeline_flush_i` are driven by `padv_execute_o`, `padv_ctrl_o` and `pipeline_flush_o`.
+- `execute_except_*_i`, `lsu_except_*_i`, the operation and data inputs, valids and acks are driven by the like-named `*_o` nets (e.g. `execute_op_lsu_load_o`, `alu_valid_o`, `lsu_valid_o`, `ctrl_mfspr_ack_o`, `msync_stall_o`).
+- `pc_execute_i` is driven by `pc_decode_to_execute`.
+- `pc_ctrl_o` drives `pc_execute_to_ctrl`.
+- `OPTION_RF_ADDR_WIDTH` is left at its default.
 
 ---
 

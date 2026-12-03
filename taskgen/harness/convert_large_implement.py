@@ -2,7 +2,7 @@
 """Large-design "implement one module" tasks (kind = "implement").
 
 Input : multi-module designs from sources/ (serv, secworks-aes, secworks-sha256, verilog-i2c, verilog-uart, picorv32)
-        and from bare clones in ~/.cache/rtl_bench_repos (ibex, cv32e40p, mor1kx, cvfpu, common_cells; cloned by
+        and from bare clones in ~/.cache/rtl_bench_repos (ibex, cv32e40p, mor1kx, cvfpu; cloned by
         convert_rtlbenchls_task3.py, read with git at the clone's HEAD).
 Output: taskgen/build/large-implement/large-implement__<design>__<module>.json   (FORMAT.md; export_tasks.py
         writes them to tasks/large/implement-<design>-<module>/)
@@ -107,16 +107,14 @@ DESIGNS = [
     {"design": "cv32e40p", "repo": "openhwgroup/cv32e40p", "top": "cv32e40p_core", "sv2v": True},
     {"design": "cvfpu", "repo": "openhwgroup/cvfpu", "top": "fpnew_top", "sv2v": True,
      "mounts": {"src/common_cells": "pulp-platform/common_cells"}, "targets": r"^fpnew_"},
-    {"design": "common_cells", "repo": "pulp-platform/common_cells", "top": "cc_stream_xbar", "sv2v": True},
-    {"design": "common_cells", "repo": "pulp-platform/common_cells", "top": "cc_mem_to_banks_detailed",
-     "sv2v": True},
-    {"design": "common_cells", "repo": "pulp-platform/common_cells", "top": "cc_id_queue", "sv2v": True},
-    {"design": "common_cells", "repo": "pulp-platform/common_cells", "top": "cc_stream_omega_net", "sv2v": True},
+    # common_cells is not used: its stand-alone tops instantiate their submodules with default parameters
+    # (1-bit lzc, 1-input arbiter, depth-1 FIFO, 1x1 crossbar), which makes every module trivial, and sv2v
+    # leaves sibling specializations of a module (the same code) in the read-only design files.
 ]
 # Pure lookup tables (constants from a standard): not an implementation task.
 SKIP = {"aes_sbox": "lookup table", "aes_inv_sbox": "lookup table", "sha256_k_constants": "lookup table"}
 PREFIX = {"serv": "serv_", "picorv32": "picorv32_", "mor1kx": "mor1kx_", "ibex": "ibex_", "cv32e40p": "cv32e40p_",
-          "common_cells": "cc_"}
+          }
 
 _print_lock = threading.Lock()
 
@@ -638,6 +636,10 @@ def prepare_candidate(design, c):
         files[path] = rest
     if edit in files:
         return None, "file name clash for %s" % edit
+    base = re.sub(r"(_[0-9A-F]{5})+$", "", name)
+    twins = [m for m in module_index(files) if m != name and re.sub(r"(_[0-9A-F]{5})+$", "", m) == base]
+    if twins:       # another sv2v specialization of the same module is visible: it would give the answer away
+        return None, "read-only design contains another specialization of the module (%s)" % ", ".join(twins)
     reference = pre + ref_mod.rstrip() + "\n"
     starter = pre + starter_mod
     ref_tree = dict(files, **{edit: reference})
@@ -710,49 +712,69 @@ def sat_self_check(tree, top):
 
 # --------------------------------------------------------------------------- spec
 
-PROMPT = """You are writing the specification for a hardware implementation task.
+SPEC_VERSION = "v3"         # v1 described internals; v2 port-level; v3 also forbids aliases for internal storage
+SPEC_MIN_WORDS, SPEC_MAX_WORDS = 150, 1500
+SPEC_MAX_WORDS_LARGE = 2200   # modules of 800+ lines (wide decoders, ALUs): their port encodings alone are long
+
+PROMPT = """You are writing the specification for a hardware design task.
 
 An engineer receives a large open-source design ({design}) in which the body of one module, `{module}`, has
-been deleted: only its header (parameters and ports) is left. The rest of the design is available to them
-read-only. They must write the module from your specification. Their module is graded by
-(a) simulation against the original on thousands of cycles of random inputs (every input, including reset,
-is randomized every cycle; reset is asserted for the first two cycles and then about 2% of cycles) with every
-output compared every cycle, and (b) a Yosys formal equivalence check against the original.
-So the specification must let a careful engineer reproduce the exact cycle-by-cycle behaviour of every
-output for every input combination, including unusual, illegal or unused encodings.
+been deleted; only its header (parameters and ports) is left, and the rest of the design is available to them
+read-only. They must design the module themselves from your specification. Write it the way a datasheet or an
+interface specification describes a block: what it does as seen from its ports, not how it is built inside.
 
-Write the specification in Markdown, starting at heading level 2 (`##`). Cover:
+Their module is graded by simulation against the original on thousands of cycles of random inputs (every
+input, including reset, is randomized every cycle; reset is held for the first two cycles and then asserted
+about 2% of the time) with every output compared every cycle, and by a formal equivalence check. So the
+observable contract must be exact: an engineer who follows it must produce the same value on every output in
+every cycle. Make sure the contract covers what a random-input test exercises: behaviour for unused, illegal
+or reserved input encodings, simultaneous requests and their priority, back-to-back operations, what outputs
+show when nothing valid is happening (held, zero, or a function of inputs), and what reset does to outputs.
+
+Write Markdown, starting at heading level 2 (`##`), with these sections:
 - Purpose: what the module does and its role in the design.
-- Parameters: meaning of each, and the values it is graded at: {params}.
-- Ports: meaning of every port (group them). Widths are listed separately, you need not repeat them.
-- Behaviour: every output as a function of inputs and state. For combinational logic give the exact function
-  (bit fields, encodings as numeric values, priorities, sign/zero extension, defaults for unlisted encodings).
-  For sequential logic list every register: reset value, when and to what it updates, priority between
-  conditions, and whether outputs are registered or combinational. Describe state machines by their
-  states, transitions and per-state outputs (give numeric state encodings only if they are visible at outputs).
-- Timing: latencies, handshakes, what happens in the cycle after each event.
+- Parameters: meaning of each; it is graded at {params}.
+- Ports: what each port means (group them; widths are listed elsewhere).
+- Behaviour and timing contract, at the ports: for each output, what it carries and when; latency in cycles
+  from an input event to the output effect; which outputs are combinational functions of the current inputs
+  and which change only after a clock edge; handshakes, stalls, flushes and kills; reset values of outputs.
+- Port encodings: opcode, command and field formats that a user of the module must know, with numeric values;
+  the arithmetic or logical function computed, precisely (widths, signedness, rounding, overflow, priority).
 - Corner cases.
-- Submodules: if the original instantiates other modules of the design (they are in the read-only files),
-  name them and say how they are connected, so the engineer can reuse them.
 - Where it is used: {where}
 
-Rules: do not paste or paraphrase the code line by line, and do not include any Verilog/SystemVerilog code
-blocks. Describe behaviour in prose, tables, bit-field lists and short formulas. Use the port and parameter
-names exactly as in the header below (they are the graded interface{sv2v_note}). Be complete but do not pad.
-Reply with only the specification.
+Rules (a spec that breaks them is rejected):
+- Do not name or describe anything inside the module: no internal register, wire, state, counter, instance or
+  generate-block names, no state machine state lists, no per-register update tables, no description of how the
+  original is structured (pipelines, sub-blocks, which submodules it uses). Do not get around this by inventing
+  your own names or letters for internal storage ("group U", "register A", "the shift window", "stage 2") and
+  then describing how they update: that is still a description of the implementation. Where observable
+  behaviour depends on history, state it as a relation between port events, for example "`o_x` equals the
+  value `i_y` had at the most recent rising edge where `i_load` was 1" or "after a load, successive enabled
+  cycles present bits 0, 1, 2, ... of the decoded immediate on `o_imm`".
+- No code, no pseudocode, no code blocks, no line-by-line paraphrase. Use prose, tables of port encodings,
+  and short formulas over port names.
+- Use port and parameter names exactly as in the header below{sv2v_note}.
+- Aim for 300-700 words; go longer only when the port contract genuinely needs it. Reply with only the spec.
 
 ### Header the engineer starts from
 ```
 {starter}
 ```
 
-### Original module (graded reference; for you only)
+### Original module (graded reference; for you only, never quote it)
 ```
 {reference}
 ```
 {original}
 ### How the design instantiates it
 {context}
+{feedback}"""
+
+FEEDBACK = """
+### Problems with an earlier version of this spec
+{text}
+Fix these, still at the port level and without naming anything inside the module.
 """
 
 
@@ -770,10 +792,7 @@ def instantiation_context(files, name, limit=3):
             m = re.search(r"(?m)^.*\b%s\b\s*(#|[A-Za-z_]\w*\s*\()" % re.escape(name), body)
             if not m:
                 continue
-            start = body.rfind("\n", 0, max(0, m.start() - 1))
-            lines_ = body[m.start():].splitlines()
-            snippet = "\n".join(lines_[:60])
-            out.append((p, d[1], snippet))
+            out.append((p, d[1], "\n".join(body[m.start():].splitlines()[:60])))
             if len(out) >= limit:
                 return out
     return out
@@ -789,15 +808,51 @@ def flat(p):
 
 
 def leaked_lines(spec, reference, starter):
-    """Lines of the reference body (not in the starter) that appear verbatim in the spec."""
+    """Lines of the reference body (not in the starter, not a lone identifier) that appear verbatim in the spec."""
     sq = lambda s: re.sub(r"\s+", " ", s).strip()
     st = {sq(l) for l in blank_comments(starter).splitlines()}
     sp = sq(spec)
     bad = []
     for l in blank_comments(reference).splitlines():
         l = sq(l)
-        if len(l) >= 30 and l not in st and l in sp:
+        if len(l) >= 30 and l not in st and not IDENT.match(l.rstrip(";,")) and l in sp:
             bad.append(l)
+    return bad
+
+
+def internal_names(reference, starter, design_modules):
+    """Identifiers used in the reference module that are not ports, parameters or anything else in the starter
+    header: internal signals, registers, localparams, functions, instance and generate-block labels."""
+    def idents(text):
+        out = set()
+        for t, s, e in tokenize(blank_comments(text)):
+            if IDENT.match(t) and t not in t3.KEYWORDS:
+                out.add(t)
+        return out
+    visible = idents(starter) | set(design_modules)
+    names = set()
+    toks = tokenize(blank_comments(reference))
+    for k, (t, s, e) in enumerate(toks):
+        if not IDENT.match(t) or t in t3.KEYWORDS or t in visible:
+            continue
+        if k and toks[k - 1][0] in (".", "`", "'"):
+            continue            # submodule port names, macros
+        names.add(t)
+    return names
+
+
+def named_internals(spec, names):
+    """Internal identifiers that the spec names: any in `backticks`; bare ones only when they cannot be an
+    ordinary word (they contain an underscore or digit, or are camelCase)."""
+    ticked = set()
+    for chunk in re.findall(r"`([^`\n]+)`", spec):
+        ticked |= set(re.findall(r"[A-Za-z_][A-Za-z0-9_$]*", chunk))
+    words = set(re.findall(r"[A-Za-z_][A-Za-z0-9_$]*", spec))
+    bad = []
+    for n in sorted(names):
+        if (n in ticked and len(n) > 2) or (n in words and ("_" in n or re.search(r"\d", n)
+                                                            or re.search(r"[a-z][A-Z]", n))):
+            bad.append(n)
     return bad
 
 
@@ -816,48 +871,307 @@ def ask_claude(prompt):
     return None
 
 
-def write_spec(design, c, cache, cache_lock):
-    key = "%s/%s/%s" % (c["design"], c["module"], hashlib.sha256(c["reference"].encode()).hexdigest()[:16])
+def original_source(t):
+    """Original SystemVerilog text of the module (sv2v designs), read from the repo clone, for the spec writer."""
+    p = t["provenance"]
+    if not p.get("sv2v") or not p.get("repository") or not p.get("commit"):
+        return None
+    try:
+        g = git_for(p["repository"])
+        txt = g.show(p["commit"], p["module_file"].split(" (")[0])
+    except Exception:  # noqa: BLE001
+        return None
+    if not txt:
+        return None
+    base = re.sub(r"(_[0-9A-F]{5})+$", "", p["module"])
+    sp = module_span(txt, base)
+    return txt[sp[0]:sp[1]] if sp else None
+
+
+def spec_problems(spec, ref, starter, names, cap=SPEC_MAX_WORDS):
+    probs = []
+    bad = leaked_lines(spec, ref, starter)
+    if bad:
+        probs.append("It copies lines of the original code, e.g.: " + " | ".join(bad[:4]))
+    if re.search(r"```", spec):
+        probs.append("It contains a code block.")
+    leak = named_internals(spec, names)
+    if leak:
+        probs.append("It names signals or blocks inside the original module (the engineer cannot know them and "
+                     "must not be told them): " + ", ".join("`%s`" % n for n in leak[:20]))
+    n = len(spec.split())
+    if n > cap:
+        probs.append("It is %d words; keep it under %d by describing only the port contract." % (n, cap))
+    if n < SPEC_MIN_WORDS:
+        probs.append("It is too short (%d words)." % n)
+    return probs
+
+
+def write_spec(t, cache, cache_lock, feedback=None, tries=3):
+    """Port-level spec body for task JSON `t`. Returns (spec, None) or (None, reason)."""
+    edit = t["editable"][0]
+    ref, starter, module = t["hidden"]["reference_files"][edit], t["files"][edit], t["top_module"]
+    key = "%s/%s/%s/%s" % (SPEC_VERSION, t["provenance"]["design"], module,
+                           hashlib.sha256((ref + (feedback or "")).encode()).hexdigest()[:16])
     with cache_lock:
         if key in cache:
             return cache[key], None
-    where = instantiation_context(c["files"], c["module"])
+    files = {k: v for k, v in t["files"].items() if k != edit}
+    where = instantiation_context(files, module)
     if where:
-        where_txt = "; ".join("`%s` (module `%s`)" % (flat(p), m) for p, m, _ in where)
+        where_txt = ("say which file(s) and module(s) instantiate it (%s) and what drives its inputs there"
+                     % "; ".join("`%s` (module `%s`)" % (flat(p), m) for p, m, _ in where))
         ctx = "\n".join("From `%s` (module `%s`):\n```\n%s\n```\n" % (flat(p), m, s) for p, m, s in where)
     else:
-        where_txt = "it is the top of this design configuration (%s)" % design["cfg"]["top"]
-        ctx = "(not instantiated: `%s` is the top module of this design configuration)\n" % c["module"]
-    params = ", ".join("%s = %s" % kv for kv in c["params"].items()) or "none"
-    original = ""
-    if c.get("orig_text"):
-        original = ("\n### Original SystemVerilog source (%s), for naming and intent; the graded module above is "
-                    "its sv2v conversion\n```\n%s\n```\n" % (c["orig_path"], c["orig_text"]))
-    sv2v_note = "; the design was converted from SystemVerilog by sv2v, so enums are plain numbers" \
-        if design["cfg"].get("sv2v") else ""
-    prompt = PROMPT.format(design=design["cfg"]["design"], module=c["module"], params=params,
-                           where="say which file(s) and module(s) instantiate it (%s) and how its ports are "
-                                 "driven there." % where_txt,
-                           sv2v_note=sv2v_note, starter=c["starter"], reference=c["reference"],
-                           original=original, context=ctx)
-    spec = ask_claude(prompt)
-    if spec is None:
-        return None, "claude gave no spec"
-    bad = leaked_lines(spec, c["reference"], c["starter"])
-    if bad or "```verilog" in spec.lower() or "```systemverilog" in spec.lower():
-        extra = ("\n\nYour previous answer copied code from the reference, for example:\n"
-                 + "\n".join(bad[:5]) + "\nRewrite the specification in prose without code blocks or copied lines.")
-        spec = ask_claude(prompt + extra)
+        where_txt = "it is the top module of this design configuration"
+        ctx = "(not instantiated: `%s` is the top module of this design configuration)\n" % module
+    params = ", ".join("%s = %s" % kv for kv in t["provenance"]["graded_parameters"].items()) or "no parameters"
+    orig = original_source(t)
+    original = ("\n### Original SystemVerilog source, for naming and intent (for you only; the graded module "
+                "above is its sv2v conversion)\n```\n%s\n```\n" % orig) if orig else ""
+    sv2v_note = ("; the design was converted from SystemVerilog by sv2v, so enumerated port values are plain "
+                 "numbers: give them numerically") if t["provenance"].get("sv2v") else ""
+    names = internal_names(ref, starter, module_index(t["files"]))
+    base = PROMPT.format(design=t["provenance"].get("repository") or t["provenance"]["design"], module=module,
+                         params=params, where=where_txt, sv2v_note=sv2v_note, starter=starter, reference=ref,
+                         original=original, context=ctx,
+                         feedback=FEEDBACK.format(text=feedback) if feedback else "")
+    prompt, probs = base, []
+    for _ in range(tries):
+        spec = ask_claude(prompt)
         if spec is None:
             return None, "claude gave no spec"
-        bad = leaked_lines(spec, c["reference"], c["starter"])
-        if bad or "```verilog" in spec.lower() or "```systemverilog" in spec.lower():
-            return None, "spec copies reference code: %s" % bad[:2]
-    spec = re.sub(r"^```(?:markdown|md)?\n|\n```$", "", spec.strip())
-    with cache_lock:
-        cache[key] = spec
-        SPEC_CACHE.write_text(json.dumps(cache, indent=1, sort_keys=True) + "\n")
-    return spec, None
+        spec = re.sub(r"^```(?:markdown|md)?\n|\n```$", "", spec.strip())
+        big = max(lines(ref), t["provenance"].get("module_lines") or 0) >= 800
+        probs = spec_problems(spec, ref, starter, names, SPEC_MAX_WORDS_LARGE if big else SPEC_MAX_WORDS)
+        if not probs:
+            with cache_lock:
+                cache[key] = spec
+                SPEC_CACHE.write_text(json.dumps(cache, indent=1, sort_keys=True) + "\n")
+            return spec, None
+        prompt = base + "\n### Your previous answer was rejected\n" + "\n".join("- " + p for p in probs) + \
+            "\nWrite the specification again, fixing these.\n"
+    return None, "spec rejected: " + "; ".join(probs)[:300]
+
+
+def spec_head(t):
+    p = t["provenance"]
+    module, edit = t["top_module"], flat(t["editable"][0])
+    head = ["# Implement `%s` in %s" % (module, p["design"]), "",
+            "This folder holds a large design, %s (%s), with the body of one module, `%s`, removed. `%s` keeps "
+            "only the module header: its parameters and ports. Design the body so the module behaves exactly as "
+            "specified below." % (p.get("repository") or p["design"], p.get("url") or "", module, edit), "",
+            "The rest of the design is in `design/` and is read-only: read it to see how `%s` is used. You may "
+            "instantiate modules from `design/`." % module, ""]
+    if p["instantiated_in"]:
+        head.append("It is instantiated in " + ", ".join("`%s` (module `%s`)" % (w["file"], w["module"])
+                                                         for w in p["instantiated_in"]) + ".")
+    else:
+        head.append("It is the top module of this design configuration.")
+    if p["graded_parameters"]:
+        head += ["", "Graded at parameter values: " + ", ".join("`%s = %s`" % kv
+                                                                for kv in p["graded_parameters"].items())
+                 + " (the defaults in the header). The module only has to be correct at these values."]
+    if p.get("sv2v"):
+        head += ["", "The original is SystemVerilog; every file here was converted to Verilog-2005 with sv2v, so "
+                 "packages, enums and structs appear as plain parameters and bit vectors."]
+    return "\n".join(head) + "\n\n"
+
+
+def respec_all(paths, cjobs, feedback=None, report=None):
+    """(Re)write the spec of every task JSON in `paths`. feedback: {task_id: text}. Tasks whose spec is rejected
+    move to <out>.rejected/ (so export skips them)."""
+    cache = json.loads(SPEC_CACHE.read_text()) if SPEC_CACHE.exists() else {}
+    cache = {k: v for k, v in cache.items() if k.startswith(SPEC_VERSION + "/")}
+    lock = threading.Lock()
+    feedback = feedback or {}
+
+    def one(path):
+        t = json.loads(Path(path).read_text())
+        fb = feedback.get(t["task_id"])
+        spec, why = write_spec(t, cache, lock, fb)
+        return path, t, spec, why, fb
+    kept = 0
+    with concurrent.futures.ThreadPoolExecutor(cjobs) as ex:
+        for path, t, spec, why, fb in ex.map(one, paths):
+            if spec is None:
+                log("  no spec %s: %s" % (t["task_id"], why))
+                rej = Path(str(Path(path).parent) + ".rejected")       # kept aside, outside the export input
+                rej.mkdir(exist_ok=True)
+                t["rejected"] = why
+                rt.write_json_atomic(rej / Path(path).name, t)
+                Path(path).unlink()
+                if report is not None:
+                    report["dropped"].append({"task_id": t["task_id"], "reason": why})
+                continue
+            t["spec"] = spec_head(t) + spec.strip() + "\n"
+            t["provenance"]["spec_writer"] = ("claude -p --model sonnet (headless, no tools), port-level spec "
+                                              "written from the reference module (%s)" % SPEC_VERSION)
+            t["provenance"]["spec_words"] = len(spec.split())
+            if fb:
+                t["provenance"]["spec_feedback"] = fb
+            rt.write_json_atomic(path, t)
+            kept += 1
+            log("  spec %s (%d words)" % (t["task_id"], len(spec.split())))
+    return kept
+
+
+TRIAGE = """An engineer (an AI model) tried to implement a Verilog module from a specification and failed the
+grader. Decide whether the failure was caused by the SPECIFICATION (it leaves out, or gets wrong, observable
+port-level behaviour the grader checks, so no careful engineer could have known it) or by the ENGINEER (the
+spec states the behaviour clearly enough and the engineer got it wrong, ran out of turns, or gave up).
+
+The grader compares every output every cycle against the original on random inputs (reset held for the first
+two cycles, then asserted about 2% of the time), and then runs a formal equivalence check.
+
+Reply with one JSON object and nothing else:
+{{"verdict": "spec" or "engineer", "reason": "<one or two sentences>",
+  "missing": "<if verdict is spec: the observable port-level contract detail(s) the spec must add or correct,
+  stated as behaviour at the ports, without naming anything inside the original module; else empty>"}}
+
+### Specification the engineer was given
+{spec}
+
+### Original module (reference)
+```
+{reference}
+```
+
+### Engineer's final module
+```
+{submission}
+```
+
+### Grader result
+{grade}
+
+### Engineer's final message
+{final}
+"""
+
+
+def final_message(log_path):
+    msg = ""
+    try:
+        for line in Path(log_path).read_text().splitlines():
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if ev.get("type") == "result":
+                msg = str(ev.get("result") or ev.get("subtype") or "")
+            elif ev.get("type") == "assistant":
+                for c in (ev.get("message") or {}).get("content") or []:
+                    if c.get("type") == "text":
+                        msg = c["text"]
+    except OSError:
+        pass
+    return msg[-2000:]
+
+
+def triage(eval_path, feedback_path, cjobs):
+    """Classify failed attempts of an eval JSONL (solve.py --keep); write {source task_id: missing} feedback for
+    spec failures and a .triage.jsonl next to it with every verdict."""
+    rows = [json.loads(l) for l in Path(eval_path).read_text().splitlines() if l.strip()]
+    rows = [r for r in rows if r.get("reward") != 1.0 and r["task"].startswith("large/implement-")]
+    log_dir = Path(eval_path).with_name(Path(eval_path).stem + "_logs")
+
+    def one(r):
+        d = REPO / "tasks" / r["task"]
+        meta = json.loads((d / "task.json").read_text())
+        edit = meta["files"]["editable"][0]
+        ws = Path(r.get("workspace") or "/nonexistent")
+        sub = (ws / edit).read_text(errors="replace") if (ws / edit).exists() else "(missing)"
+        grade = {k: r.get(k) for k in ("agent_status", "turns", "compiled", "public", "hidden", "formal",
+                                       "compile_log", "public_log", "hidden_log", "formal_detail", "error")
+                 if r.get(k) is not None}
+        prompt = TRIAGE.format(spec=(d / "spec.md").read_text(), reference=(d / "reference.v").read_text(),
+                               submission=sub[:60000], grade=json.dumps(grade, indent=1),
+                               final=final_message(log_dir / ("%s__%s.jsonl" % (r["task"].replace("/", "__"),
+                                                                                  r.get("attempt", 0)))))
+        out = ask_claude(prompt) or ""
+        try:
+            v = json.loads(out[out.find("{"): out.rfind("}") + 1])
+        except ValueError:
+            v = {"verdict": "engineer", "reason": "triage gave no JSON", "missing": ""}
+        v.update({"task": r["task"], "source_task_id": meta["source_task_id"]})
+        return v
+    with concurrent.futures.ThreadPoolExecutor(cjobs) as ex:
+        verdicts = list(ex.map(one, rows))
+    fb = {v["source_task_id"]: v["missing"] for v in verdicts if v.get("verdict") == "spec" and v.get("missing")}
+    feedback_path.write_text(json.dumps(fb, indent=1) + "\n")
+    Path(str(feedback_path) + ".triage.jsonl").write_text("".join(json.dumps(v) + "\n" for v in verdicts))
+    log(json.dumps({"failed": len(rows), "spec": len(fb), "engineer": len(rows) - len(fb)}))
+    return 0
+
+
+def label(out, sonnet_evals, haiku_eval, triage_files):
+    """Solvability gate + difficulty from single attempts (solve.py rows, keyed by exported task).
+    sonnet_evals: first-spec run, then the run after spec feedback (latest row per task wins within a file).
+    Keep a task if Sonnet solved it, or if its last Sonnet failure was triaged as the engineer's mistake.
+    easy = Haiku solved; medium = Haiku failed and Sonnet solved first time within half its turn budget;
+    hard = otherwise (Sonnet needed the spec retry, more than half its turns, or failed on its own mistake)."""
+    def rows(p):
+        d = {}
+        logs = Path(p).with_name(Path(p).stem + "_logs")
+        for l in Path(p).read_text().splitlines():
+            if l.strip():
+                r = json.loads(l)
+                fm = final_message(logs / ("%s__%s.jsonl" % (r["task"].replace("/", "__"), r.get("attempt", 0))))
+                if r.get("reward") != 1.0 and (r.get("error") or fm.startswith("API Error")):
+                    continue            # infrastructure failure (API error, machine asleep): not an attempt
+                d[r["task"]] = r
+        return d
+    son = [rows(p) for p in sonnet_evals]
+    hai = rows(haiku_eval) if haiku_eval else {}
+    verdict = {}
+    for p in triage_files:
+        for l in Path(p).read_text().splitlines():
+            if l.strip():
+                v = json.loads(l)
+                verdict[v["task"]] = v
+    rej = Path(str(Path(out)) + ".rejected")
+    stats = collections.Counter()
+    for path in sorted(Path(out).glob("*.json")):
+        t = json.loads(path.read_text())
+        group, name = "large", "implement-%s-%s" % (t["provenance"]["design"].replace("_", "-"),
+                                                   t["task_id"].split("/")[-1])
+        task = "%s/%s" % (group, name)
+        attempts = [s[task] for s in son if task in s]
+        if not attempts:
+            stats["no sonnet run"] += 1
+            continue
+        last = attempts[-1]
+        solved = [a for a in attempts if a.get("reward") == 1.0]
+        budget = int(t["limits"]["max_agent_steps"])
+        if not solved and verdict.get(task, {}).get("verdict") != "engineer":
+            t["rejected"] = "unsolved by Sonnet; triage: %s" % verdict.get(task, {}).get("reason", "none")
+            rej.mkdir(exist_ok=True)
+            rt.write_json_atomic(rej / path.name, t)
+            path.unlink()
+            stats["dropped"] += 1
+            continue
+        h = hai.get(task)
+        if h and h.get("reward") == 1.0:
+            diff = "easy"
+        elif solved and solved[0] is attempts[0] and (solved[0].get("turns") or 0) <= budget // 2:
+            diff = "medium"
+        else:
+            diff = "hard"
+        brief = lambda r: {k: r.get(k) for k in ("reward", "turns", "agent_status", "formal", "cost_usd")}
+        t["difficulty"] = diff
+        t["provenance"]["solve_results"] = {
+            "note": "single attempt per model (solve.py, max %d turns); difficulty is a single-attempt label: "
+                    "easy = Haiku solved, medium = Haiku failed and Sonnet solved on the first spec within half "
+                    "its turn budget, hard = otherwise" % budget,
+            "sonnet": [brief(a) for a in attempts],
+            "sonnet_failure_triage": verdict.get(task, {}).get("verdict"),
+            "haiku": brief(h) if h else None,
+        }
+        rt.write_json_atomic(path, t)
+        stats[diff] += 1
+    log(json.dumps(stats))
+    return 0
 
 
 # --------------------------------------------------------------------------- task json
@@ -866,35 +1180,12 @@ def formal_ok(status):
     return status == "equivalent" or (status == "bounded" and FORMAL["accept_bounded"])
 
 
-def make_task(design, c, spec):
+def make_task(design, c):
     cfg, prov = design["cfg"], design["prov"]
     short = short_name(c["design"], c["module"])
     task_id = "%s/%s/%s" % (SUITE, c["design"], short)
     kids = children(c["files"], c["reference"], c["module"])
     where = instantiation_context(c["files"], c["module"])
-    head = ["# Implement `%s` in %s" % (c["module"], cfg["design"]), "",
-            "This folder holds a large design, %s (%s), with the body of one module, `%s`, removed. "
-            "`%s` keeps only the module header: its parameters and ports. Write the body so the module behaves "
-            "exactly as described below." % (prov.get("repository", cfg["design"]), prov.get("url") or "",
-                                             c["module"], flat(c["edit"])),
-            "",
-            "The rest of the design is in `design/` and is read-only: read it to see how `%s` is used%s."
-            % (c["module"], (" and which submodules you can instantiate (%s)" % ", ".join("`%s`" % k for k in kids))
-               if kids else ""),
-            ""]
-    if where:
-        head.append("It is instantiated in " + ", ".join("`%s` (module `%s`)" % (flat(p), m) for p, m, _ in where)
-                    + ".")
-    else:
-        head.append("It is the top module of this design configuration; its submodules are in `design/`.")
-    if c["params"]:
-        head += ["", "Graded at parameter values: " + ", ".join("`%s = %s`" % kv for kv in c["params"].items())
-                 + " (the defaults in the header). The module only has to be correct at these values."]
-    if cfg.get("sv2v"):
-        head += ["", "The original is SystemVerilog; every file here was converted to Verilog-2005 with sv2v, so "
-                 "packages, enums and structs appear as plain parameters and bit vectors."]
-    head.append("")
-    full_spec = "\n".join(head) + "\n" + spec.strip() + "\n"
     files = dict(c["files"])
     files[c["edit"]] = c["starter"]
     file_map = {flat(k): (design["origin"].get(k) or k) for k in sorted(c["files"])}
@@ -926,7 +1217,6 @@ def make_task(design, c, spec):
         **({"sv2v": {"version": t3.sv2v_version(), "applied": True}} if cfg.get("sv2v") else {}),
         "normalizations": design["notes"],
         "file_map": file_map,
-        "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
         "converter": "harness/convert_large_implement.py",
     }
     return {
@@ -935,7 +1225,7 @@ def make_task(design, c, spec):
         "suite": SUITE,
         "kind": "implement",
         "difficulty": "unknown",
-        "spec": full_spec,
+        "spec": "",                         # written by respec_all
         "top_module": c["module"],
         "interface": c["iface"],
         "files": files,
@@ -964,8 +1254,31 @@ def main(argv=None):
     ap.add_argument("--only", nargs="*", help="design names")
     ap.add_argument("--no-spec", action="store_true", help="stop after the checks (no Claude calls)")
     ap.add_argument("--report", default=str(REPO / "taskgen" / "build" / "large-implement.report.json"))
+    ap.add_argument("--respec", action="store_true",
+                    help="only rewrite the specs of the task JSONs already in --out (no design rebuild)")
+    ap.add_argument("--tasks", nargs="*", help="with --respec: only these task ids")
+    ap.add_argument("--feedback", help="with --respec: JSON {task_id: what the earlier spec left out}")
+    ap.add_argument("--triage", help="eval JSONL from solve.py --keep: classify each failure (Sonnet) and write "
+                                     "missing-information feedback for --respec to --feedback")
+    ap.add_argument("--label", action="store_true", help="apply the Sonnet solvability gate and set difficulty "
+                                                          "in --out from --sonnet-evals, --haiku-eval, --triage-files")
+    ap.add_argument("--sonnet-evals", nargs="*", default=[])
+    ap.add_argument("--haiku-eval")
+    ap.add_argument("--triage-files", nargs="*", default=[])
     a = ap.parse_args(argv)
     jobs, cjobs = min(a.jobs, 6), min(a.claude_jobs, 6)
+    if a.label:
+        return label(a.out, a.sonnet_evals, a.haiku_eval, a.triage_files)
+    if a.triage:
+        return triage(a.triage, Path(a.feedback), cjobs)
+    if a.respec:
+        paths = sorted(Path(a.out).glob("*.json"))
+        if a.tasks:
+            paths = [p for p in paths if json.loads(p.read_text())["task_id"] in a.tasks]
+        fb = json.loads(Path(a.feedback).read_text()) if a.feedback else None
+        n = respec_all(paths, cjobs, fb)
+        log(json.dumps({"respecced": n, "failed": len(paths) - n}))
+        return 0
 
     designs, cands, report = [], [], {"dropped": [], "kept": []}
     seen = set()
@@ -1022,29 +1335,15 @@ def main(argv=None):
         Path(a.report).write_text(json.dumps(report, indent=1) + "\n")
         return 0
 
-    cache = json.loads(SPEC_CACHE.read_text()) if SPEC_CACHE.exists() else {}
-    lock = threading.Lock()
     out = Path(a.out)
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
-    with concurrent.futures.ThreadPoolExecutor(cjobs) as ex:
-        futs = {ex.submit(write_spec, d, c, cache, lock): (d, c) for d, c in prepared}
-        for f in concurrent.futures.as_completed(futs):
-            d, c = futs[f]
-            try:
-                spec, why = f.result()
-            except Exception as e:  # noqa: BLE001
-                spec, why = None, "%s: %s" % (type(e).__name__, str(e)[:200])
-            if spec is None:
-                log("  no spec %s/%s: %s" % (c["design"], c["module"], why))
-                report["dropped"].append({"design": c["design"], "module": c["module"], "reason": why})
-                continue
-            t = make_task(d, c, spec)
-            rt.write_json_atomic(out / (t["task_id"].replace("/", "__") + ".json"), t)
-            report["kept"].append({"design": c["design"], "module": c["module"], "lines": c["orig_lines"],
-                                   "task_id": t["task_id"]})
-            log("  spec %s/%s" % (c["design"], c["module"]))
+    for d, c in prepared:
+        t = make_task(d, c)
+        rt.write_json_atomic(out / (t["task_id"].replace("/", "__") + ".json"), t)
+    respec_all(sorted(out.glob("*.json")), cjobs, report=report)
+    report["kept"] = [json.loads(p.read_text())["task_id"] for p in sorted(out.glob("*.json"))]
     Path(a.report).write_text(json.dumps(report, indent=1) + "\n")
     log(json.dumps({"tasks": len(report["kept"]), "dropped": len(report["dropped"])}))
     return 0

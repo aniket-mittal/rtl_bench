@@ -1,8 +1,8 @@
 # Implement `ibex_ex_block` in ibex
 
-This folder holds a large design, lowRISC/ibex (https://github.com/lowRISC/ibex), with the body of one module, `ibex_ex_block`, removed. `ibex_ex_block.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, lowRISC/ibex (https://github.com/lowRISC/ibex), with the body of one module, `ibex_ex_block`, removed. `ibex_ex_block.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `ibex_ex_block` is used and which submodules you can instantiate (`ibex_alu`, `ibex_multdiv_fast`, `ibex_multdiv_slow`).
+The rest of the design is in `design/` and is read-only: read it to see how `ibex_ex_block` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/ibex_core.v` (module `ibex_core`).
 
@@ -11,184 +11,114 @@ Graded at parameter values: `RV32M = 1`, `RV32B = 1`, `BranchTargetALU = 1'b1` (
 The original is SystemVerilog; every file here was converted to Verilog-2005 with sv2v, so packages, enums and structs appear as plain parameters and bit vectors.
 
 ## Purpose
-
-`ibex_ex_block` is the execute stage datapath of the Ibex core. It contains:
-
-- the integer/bit-manipulation ALU,
-- the iterative multiplier/divider, which borrows the ALU's adder,
-- a separate branch-target adder.
-
-It multiplexes the ALU and multiplier/divider results, shares an external two-entry intermediate-value register between them, and reports when the current operation's result is valid.
-
-The module is structural glue around two existing submodules plus a few multiplexers and one adder. It declares **no registers of its own**.
+`ibex_ex_block` is the execute stage of the core. It provides the integer and bit-manipulation ALU, an iterative multiply/divide unit that reuses the ALU adder, and a separate branch-target adder.
 
 ## Parameters
-
-| Parameter | Meaning | Graded value |
-|---|---|---|
-| `RV32M` | Multiplier/divider implementation: 0 = none, 1 = slow iterative (`ibex_multdiv_slow`), 2 = fast, 3 = single-cycle (2 and 3 use `ibex_multdiv_fast`, which receives `RV32M`) | 1 |
-| `RV32B` | Bit-manipulation extension level, passed unchanged to the ALU (0 = none, 1 = balanced, higher values = larger sets) | 1 |
-| `BranchTargetALU` | 1: a dedicated adder produces `branch_target_o`. 0: `branch_target_o` is the main ALU adder result | 1 |
+Graded values: `RV32M`=1 (slow iterative multiply/divide), `RV32B`=1 (balanced bit-manipulation), `BranchTargetALU`=1 (dedicated target adder).
 
 ## Ports
+- **Clock/reset:** `clk_i`; `rst_ni`, asynchronous, active low.
+- **ALU:** `alu_operator_i`, operands a and b (called a, b below), and `alu_instr_first_cycle_i` (first cycle of the instruction).
+- **Branch target:** `bt_a_operand_i`, `bt_b_operand_i`.
+- **Mul/div:** `multdiv_operator_i`; `mult_sel_i`/`div_sel_i` (select); `mult_en_i`/`div_en_i` (advance); `multdiv_signed_mode_i`; operands; `multdiv_ready_id_i` (consumer accepts the result); `data_ind_timing_i` (disables early exits).
+- **Intermediate storage (held outside):** `imd_val_we_o`, `imd_val_d_o`, `imd_val_q_i`. Word 0 is bits [67:34] with enable bit 0. Word 1 is bits [33:0] with enable bit 1.
+- **Results:** `alu_adder_result_ex_o`, `result_ex_o`, `branch_target_o`, `branch_decision_o`, `ex_valid_o`.
 
-**Clock and reset**
-- `clk_i`: clock.
-- `rst_ni`: asynchronous, active-low reset. Both are used only by the multiplier/divider.
+## Behaviour and timing contract
+Let MD = `mult_sel_i | div_sel_i`. All outputs are combinational. Only mul/div history (and external `imd_val_q_i`) makes them depend on past cycles.
 
-**ALU**
-- `alu_operator_i`: ALU operation code (the `ibex_pkg` ALU enum, as a plain number).
-- `alu_operand_a_i`, `alu_operand_b_i`: ALU operands.
-- `alu_instr_first_cycle_i`: high in the first cycle of an instruction. Used by multi-cycle ALU operations.
+- `branch_target_o` = `bt_a_operand_i + bt_b_operand_i`, modulo 2^32, always.
+- `branch_decision_o` is the comparison result (below), even when MD=1.
+- `alu_adder_result_ex_o` is the ALU sum when MD=0, and the mul/div sum when MD=1.
+- When MD=0: `result_ex_o` is the ALU result. `imd_val_we_o`[1]=0, and `imd_val_we_o`[0] is as listed for multicycle ops. Word 0 of `imd_val_d_o` is {2'b0, X} and word 1 is 0. X = a unless stated. `ex_valid_o` = NOT(OR of `imd_val_we_o`).
+- When MD=1: the mul/div contract below applies.
 
-**Branch target adder**
-- `bt_a_operand_i`, `bt_b_operand_i`: the two addends of the branch/jump target.
+## Port encodings
 
-**Multiplier/divider**
-- `multdiv_operator_i`: 0 = MULL, 1 = MULH, 2 = DIV, 3 = REM.
-- `mult_en_i`, `div_en_i`: dynamic enables that control the multdiv FSM.
-- `mult_sel_i`, `div_sel_i`: static decoder selects that steer the data multiplexers.
-- `multdiv_signed_mode_i`: operand signedness (bit 0 for operand a, bit 1 for operand b).
-- `multdiv_operand_a_i`, `multdiv_operand_b_i`: multdiv operands.
-- `multdiv_ready_id_i`: the ID stage can accept the multdiv result.
-- `data_ind_timing_i`: requests data-independent (constant) timing.
+### Adder and comparison (MD=0)
+The sum is a+b. It is a−b for operators 1, 25–34, 43 and 44. It is (a<<1, 2 or 3)+b for 22, 23 and 24.
 
-**Intermediate-value register** (storage is external, in the ID stage)
-- `imd_val_we_o`: per-entry write enables.
-- `imd_val_d_o`: write data, two 34-bit entries. **Entry 0 is bits [67:34] and entry 1 is bits [33:0]**. `imd_val_we_o[0]` belongs to entry 0, and `imd_val_we_o[1]` to entry 1.
-- `imd_val_q_i`: current register contents, with the same packing.
+E means the adder output is zero. G ("a ≥ b") is NOT sum[31] if a[31]=b[31]. Otherwise it is a[31] XOR s, where s=1 for signed operators 25, 27, 31, 33 and 43.
 
-**Results**
-- `alu_adder_result_ex_o`: raw ALU adder result (used by the LSU as the address).
-- `result_ex_o`: selected execution result.
-- `branch_target_o`: branch/jump target address.
-- `branch_decision_o`: ALU comparison outcome.
-- `ex_valid_o`: the execution result is valid or final this cycle.
+The comparison result is: 29: E; 30: !E; 27, 28, 33, 34: G; 25, 26, 31, 32, 43, 44: !G; all other operators: E. When MD=1 the same rule applies, with E taken from the mul/div sum and G using that sum's bit 31 and the ALU operands and operator.
 
-## Behaviour
+### Shift amount n (5 bits)
+F = `alu_instr_first_cycle_i`. For funnel ops (47 FSL, 48 FSR), let h=b[5]; otherwise h=0. n = b[4:0] if F XOR h is 1, else (32−b[4:0]) mod 32. This applies to every shift-based operator, including single-bit and GREV/GORC. BFP is the exception.
 
-### Unit select
+### ALU results
+| op | result |
+|---|---|
+|0,1,22–24|adder|
+|2,3,4|a^b, a\|b, a&b|
+|5,6,7|a^~b, a\|~b, a&~b|
+|8,9,10|arithmetic right, logical right, left shift of a by n|
+|11,12|right, left shift of a by n, filling ones|
+|13 ROR, 14 ROL, 47, 48|multicycle, below|
+|15 GREV, 16 GORC|Apply stages k=0..4 in order (swap adjacent 2^k-bit groups) when c[k]=1. c[2:0] is n[0] replicated; c[4:3] is n[3] replicated. GREV replaces the value with the swapped value; GORC ORs the swapped value into it|
+|25–30,43,44|zero-extended comparison result|
+|31–34|comparison ? a : b|
+|35,36,37|{b[15:0],a[15:0]}; {b[31:16],a[31:16]}; {16'b0,b[7:0],a[7:0]}|
+|38,39|sign-extend a[7:0], a[15:0]|
+|40,41,42|leading zeros, trailing zeros (32 if a=0), population count of a|
+|45 CMOV, 46 CMIX|multicycle|
+|49,50,51|a with bit n set, cleared, inverted|
+|52|(a>>n)&1|
+|55 BFP|len=b[27:24] (0 means 16), off=b[20:16], m=2^len−1: (a & ~(m<<off)) \| ((b&m)<<off), 32 bits|
+|17–21, 53, 54, 56–127|0|
 
-An internal signal `multdiv_sel` equals `mult_sel_i OR div_sel_i` when `RV32M` is nonzero, and is constant 0 when `RV32M` is 0.
+### Multicycle ALU ops (MD=0)
+For these, `imd_val_we_o`=01 when F=1 and 00 when F=0. Let P = `imd_val_q_i`[65:34].
+- CMOV: result = (b==0) ? a : P; X=a.
+- CMIX: X=a&b; result = P \| (a&b).
+- ROL, ROR, FSL, FSR: S is a shifted by n with zero fill. ROL shifts left if F, else right. ROR is the opposite. FSL shifts left if F XOR h, else right. FSR is the opposite of FSL. X=S. If n=0, result = h ? a : P; otherwise result = P \| S.
 
-`mult_en_i` and `div_en_i` do **not** contribute to `multdiv_sel`. Every input combination is legal at this level, including both selects high, or enables high with selects low. The enables and selects are passed to the submodules exactly as received, with no gating or prioritisation here.
+## Multiply/divide (MD=1)
+`multdiv_operator_i`: 0 MULL, 1 MULH, 2 DIV, 3 REM. `multdiv_signed_mode_i`[0]/[1] mark operand a/b as signed. sa = op_a[31]&mode[0] and sb = op_b[31]&mode[1]. A={sa,op_a} and B={sb,op_b}, both 33 bits.
 
-### Outputs
+W = `imd_val_q_i`[66:34]. `imd_val_d_o` word 0 = {1'b0, W'}, where W'=W unless stated. Word 1 = 0. `imd_val_we_o` = {0, !stall}.
 
-All of these are combinational in the current inputs and the submodule state. This module adds no output registers.
+**Progress.** An operation advances one cycle at a rising edge only if MD=1, (`mult_en_i | div_en_i`)=1 and there is no stall. Otherwise its position and everything it has captured are unchanged. Deasserting select or enable pauses it; it does not abort. A stall occurs only in a completion cycle (a multiply's last cycle, or a divide's result cycle) with `multdiv_ready_id_i`=0. The current operator and operand inputs are used in every cycle, so changing the operator mid-operation changes the rule applied from that cycle without restarting. The captured multiplicand and the quotient are one shared value (M/Q). The captured multiplier and divisor are likewise shared (Y). All captures happen only on advancing edges.
 
-| Output | `multdiv_sel` = 1 | `multdiv_sel` = 0 |
-|---|---|---|
-| `result_ex_o` | multdiv result | ALU result |
-| `imd_val_we_o` | multdiv write enables (2 bits) | ALU write enables (2 bits) |
-| `imd_val_d_o[67:34]` | multdiv write data bits [67:34] | two zero bits, then ALU write data bits [63:32] |
-| `imd_val_d_o[33:0]` | multdiv write data bits [33:0] | two zero bits, then ALU write data bits [31:0] |
-| `ex_valid_o` | multdiv `valid_o` | 1 only if both ALU write-enable bits are 0 |
+**Sum.** T is the 34-bit sum of two 33-bit terms, and `alu_adder_result_ex_o` = T[32:1].
+- Multiply operators: T = W + {~(M[32]&Y[0]), M[31:0] & {32{Y[0]}}}. For MULH in a last-iteration cycle, the second term is instead its complement: {M[32]&Y[0], ~(M[31:0]&{32{Y[0]}})}.
+- DIV/REM: the adder output is a difference x−y modulo 2^32. In the first cycle it is 0−op_b; in the second, 0−op_a; in the third, 0−op_b; in the sign-correction cycle, 0−W[31:0]; in iteration, last-iteration and result cycles, W[31:0]−Y[31:0].
 
-These outputs do not depend on this selection:
+**Result.** `result_ex_o` = `div_en_i` ? W[31:0] : T[31:0].
 
-- `alu_adder_result_ex_o` is always the ALU's `adder_result_o`. When `multdiv_sel` is 1, the ALU itself switches its adder inputs to the multdiv-supplied operands.
-- `branch_decision_o` is always the ALU's `comparison_result_o`.
-- `branch_target_o`, with `BranchTargetALU` = 1, is (`bt_a_operand_i` + `bt_b_operand_i`) modulo 2^32. The carry is discarded. It is purely combinational and independent of all other inputs, including reset. With `BranchTargetALU` = 0, it equals `alu_adder_result_ex_o`, and the `bt_*` inputs are unused.
+**First cycle** (idle). The iteration number i is set to 31.
+- MULL: W'={~(A[32]&op_b[0]), A[31:0]&op_b[0] replicated}; M=A<<1; Y=B>>1 (logical). Next is the last iteration if `data_ind_timing_i`=0 and B>>1 is 0; otherwise iteration.
+- MULH: W'={1, ~(A[32]&op_b[0]), A[31:1]&op_b[0] replicated}; M=A; Y=B>>1. Next is iteration.
+- DIV: W'=all ones; record z = (adder output == 0). REM: W'=A, and z is unchanged. For both, if z-condition "adder output is 0" holds and `data_ind_timing_i`=0, next is the result cycle; otherwise the second cycle.
 
-### Intermediate-value read path to the ALU
+**Second cycle.** Q becomes 0. The dividend magnitude N is captured as sa ? adder output : op_a. **Third cycle.** Y = sb ? adder output : op_b (zero-extended). W'={32'b0, N[31]}. Then iteration.
 
-The ALU takes a 64-bit read value, made of two 32-bit entries:
+**Iteration** (i decrements on each advance).
+- MULL: W'=T[32:0]; M<<=1; Y>>=1. Go to the last iteration if i=1, or if `data_ind_timing_i`=0 and the shifted Y is 0.
+- MULH: W'=T[33:1]; Y>>=1. Go to the last iteration if i=1.
+- DIV/REM: ge = (W[31]==Y[31]) ? !adder[31] : W[31]. The remainder r = ge ? adder output : W[31:0]. W'={r, N[i−1]}. Q gains bit i if ge. Go to the last iteration if i=1.
 
-- ALU read bits [63:32] = `imd_val_q_i[65:34]` (low 32 bits of entry 0).
-- ALU read bits [31:0] = `imd_val_q_i[31:0]` (low 32 bits of entry 1).
+**Last iteration.**
+- Multiply: W'=T[32:0]; this is the completion cycle, and the next advance returns to idle.
+- DIV: W' = Q with bit i ORed in if ge (i is 0 in a full run). REM: W'={0,r}. Both go to sign correction.
 
-Bits [67:66] and [33:32] are dropped for the ALU. The multiplier/divider receives the full 68-bit `imd_val_q_i` unchanged. The ALU sees the read value regardless of `multdiv_sel`.
+**Sign correction.** DIV: if (sa^sb) and not z, W'={0,adder output}. REM: if sa, the same. Otherwise W'=W. Then the result cycle.
 
-## Timing
+**Result cycle.** This is the completion cycle; the next advance returns to idle.
 
-- Single-cycle ALU operations assert no intermediate write enable, so `ex_valid_o` is 1 in the same cycle.
-- Multi-cycle ALU operations assert a write enable in a non-final cycle, so `ex_valid_o` is 0 in that cycle. The external register captures the data at the clock edge, and `alu_instr_first_cycle_i` tells the ALU which phase it is in.
-- Multiply/divide latency and the handshake with `multdiv_ready_id_i` are determined entirely by the multdiv submodule. `ex_valid_o` follows its `valid_o` combinationally while `multdiv_sel` is 1.
-- The submodule keeps its own FSM and counter state, driven by its enables and selects, even in cycles where its outputs are not selected. It must therefore be connected directly and unconditionally.
+**`ex_valid_o`** is 1 in every result cycle, and in a last-iteration cycle when the current operator is a multiply. Otherwise it is 0. It does not depend on enables or ready.
+
+**Reset** returns to idle and clears i, M/Q, Y, N and z. Outputs remain the combinational functions above.
 
 ## Corner cases
-
-- With `multdiv_sel` = 0, `ex_valid_o` ignores the multdiv `valid_o`. With `multdiv_sel` = 1, it ignores the ALU write enables.
-- With `multdiv_sel` = 0, bits [67:66] and [33:32] of `imd_val_d_o` are always 0.
-- Reset does not force any of this module's multiplexers or adders. During reset, outputs still follow the inputs and the (reset) submodule state.
-- Illegal or unused ALU operator codes need no special handling here. Whatever `ibex_alu` produces is passed through.
-- The ALU and multdiv exchange signals combinationally in both directions (operands to the ALU, adder results back). Connect them directly, with no added registers.
-
-## Submodules
-
-Reuse both from the read-only design. Do not reimplement them. For the formal equivalence check, it is advisable to keep the original instance naming: `alu_i` for the ALU, and `multdiv_i` inside a generate block named `gen_multdiv_slow` for the slow multdiv. Select the multdiv variant by generate on `RV32M`.
-
-Internal nets needed:
-
-| Net | Width |
-|---|---|
-| multdiv-to-ALU operands (two) | 33 each |
-| extended adder result | 34 |
-| ALU result, multdiv result | 32 each |
-| comparison, is-equal, multdiv valid | 1 each |
-| ALU imd read and write data | 64 each |
-| ALU imd write enables | 2 |
-| multdiv imd write data | 68 |
-| multdiv imd write enables | 2 |
-
-### `ibex_alu` (parameter `RV32B` = this module's `RV32B`)
-
-| ALU port | Connect to |
-|---|---|
-| `operator_i` | `alu_operator_i` |
-| `operand_a_i`, `operand_b_i` | `alu_operand_a_i`, `alu_operand_b_i` |
-| `instr_first_cycle_i` | `alu_instr_first_cycle_i` |
-| `imd_val_q_i` | 64-bit read value described above |
-| `imd_val_we_o`, `imd_val_d_o` | ALU write enables and 64-bit write data |
-| `multdiv_operand_a_i`, `multdiv_operand_b_i` | multdiv's `alu_operand_a_o`, `alu_operand_b_o` |
-| `multdiv_sel_i` | `multdiv_sel` |
-| `adder_result_o` | `alu_adder_result_ex_o` |
-| `adder_result_ext_o` | 34-bit extended adder net |
-| `result_o` | ALU result |
-| `comparison_result_o` | drives `branch_decision_o` |
-| `is_equal_result_o` | is-equal net |
-
-### `ibex_multdiv_slow` (used when `RV32M` = 1; no parameter override)
-
-`ibex_multdiv_fast`, used when `RV32M` is 2 or 3 with parameter `RV32M` passed through, has the same connections.
-
-| Multdiv port | Connect to |
-|---|---|
-| `clk_i`, `rst_ni` | `clk_i`, `rst_ni` |
-| `mult_en_i`, `div_en_i`, `mult_sel_i`, `div_sel_i` | the same-named inputs |
-| `operator_i` | `multdiv_operator_i` |
-| `signed_mode_i` | `multdiv_signed_mode_i` |
-| `op_a_i`, `op_b_i` | `multdiv_operand_a_i`, `multdiv_operand_b_i` |
-| `alu_adder_ext_i` | ALU `adder_result_ext_o` |
-| `alu_adder_i` | `alu_adder_result_ex_o` |
-| `equal_to_zero_i` | ALU `is_equal_result_o` |
-| `data_ind_timing_i` | `data_ind_timing_i` |
-| `multdiv_ready_id_i` | `multdiv_ready_id_i` |
-| `imd_val_q_i` | `imd_val_q_i` (all 68 bits) |
-| `imd_val_d_o`, `imd_val_we_o` | multdiv write data and enables |
-| `alu_operand_a_o`, `alu_operand_b_o` | ALU multdiv operand inputs |
-| `valid_o` | multdiv valid |
-| `multdiv_result_o` | multdiv result |
+- A full MULH takes 33 cycles from the first cycle to completion inclusive. MULL takes at most that, and at least 2.
+- A full divide takes 37 cycles. Early divide-by-zero takes 2. The quotient is then all ones and the remainder A.
+- Back-to-back operations can start in the cycle after an accepted completion.
+- With MD=1 and enables low, `imd_val_we_o`[0] is still 1 unless stalled.
 
 ## Where it is used
+`design/ibex_core.v` (module `ibex_core`) instantiates it. The ID stage drives operators, operands, selects, enables, first-cycle and ready, and holds the intermediate words. `data_ind_timing` comes from control/status configuration. The adder result also goes to the load/store unit.
 
-`design/ibex_core.v`, module `ibex_core`, instantiates it as `ex_block_i`, passing `RV32M`, `RV32B` and `BranchTargetALU` through.
-
-| Ports | Connected to in `ibex_core` |
-|---|---|
-| `clk_i`, `rst_ni` | core `clk_i`, `rst_ni` |
-| `alu_operator_i`, `alu_operand_a_i`, `alu_operand_b_i` | `alu_operator_ex`, `alu_operand_a_ex`, `alu_operand_b_ex` |
-| `alu_instr_first_cycle_i` | `instr_first_cycle_id` |
-| `bt_a_operand_i`, `bt_b_operand_i` | `bt_a_operand`, `bt_b_operand` |
-| `multdiv_operator_i`, `multdiv_signed_mode_i` | `multdiv_operator_ex`, `multdiv_signed_mode_ex` |
-| `multdiv_operand_a_i`, `multdiv_operand_b_i` | `multdiv_operand_a_ex`, `multdiv_operand_b_ex` |
-| `mult_en_i`, `div_en_i`, `mult_sel_i`, `div_sel_i` | `mult_en_ex`, `div_en_ex`, `mult_sel_ex`, `div_sel_ex` |
-| `multdiv_ready_id_i`, `data_ind_timing_i` | `multdiv_ready_id`, `data_ind_timing` |
-| `imd_val_we_o`, `imd_val_d_o`, `imd_val_q_i` | `imd_val_we_ex`, `imd_val_d_ex`, `imd_val_q_ex` |
-| `alu_adder_result_ex_o` | `alu_adder_result_ex` (also feeds the load/store unit's `adder_result_ex_i`) |
-| `result_ex_o`, `branch_target_o` | `result_ex`, `branch_target_ex` |
-| `branch_decision_o`, `ex_valid_o` | `branch_decision`, `ex_valid` |
+*Verification note: only this module's source was supplied, so the ALU and multiply/divide details rely on knowledge of upstream Ibex. Check them against the original by simulation.*
 
 ---
 

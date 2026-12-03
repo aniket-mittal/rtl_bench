@@ -1,8 +1,8 @@
 # Implement `ibex_compressed_decoder` in ibex
 
-This folder holds a large design, lowRISC/ibex (https://github.com/lowRISC/ibex), with the body of one module, `ibex_compressed_decoder`, removed. `ibex_compressed_decoder.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, lowRISC/ibex (https://github.com/lowRISC/ibex), with the body of one module, `ibex_compressed_decoder`, removed. `ibex_compressed_decoder.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `ibex_compressed_decoder` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `ibex_compressed_decoder` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/ibex_if_stage.v` (module `ibex_if_stage`).
 
@@ -12,265 +12,144 @@ The original is SystemVerilog; every file here was converted to Verilog-2005 wit
 
 ## Purpose
 
-`ibex_compressed_decoder` sits in the instruction fetch stage. It turns a fetched word into a 32-bit RISC-V instruction:
-
-- It expands 16-bit RVC (Zca) and Zcb instructions into their 32-bit equivalents.
-- It passes uncompressed instructions through unchanged.
-- It sequences the multi-instruction Zcmp operations (`cm.push`, `cm.pop`, `cm.popretz`, `cm.popret`, `cm.mvsa01`, `cm.mva01s`), emitting one 32-bit instruction per step.
-- It flags illegal compressed encodings.
-
-All outputs are combinational functions of the inputs and three internal registers.
+`ibex_compressed_decoder` sits in the instruction fetch stage. It converts 16-bit RISC-V compressed instructions (Zca, Zcb, Zcmp) into 32-bit equivalents, passes 32-bit instructions through, and flags illegal compressed encodings. Zcmp instructions are expanded into a sequence of 32-bit instructions, one at a time, while the same compressed instruction is held at the input.
 
 ## Parameters
 
-| Name | Meaning | Graded value |
-|---|---|---|
-| `RV32ZC` | Which compressed extensions are enabled. 0 = Zca only; 1 = Zca+Zcb; 2 = Zca+Zcmp; 3 = Zca+Zcb+Zcmp. Zcb decoding is enabled for 1 or 3, Zcmp for 2 or 3. | 3 (everything enabled) |
-| `ResetAll` | If 1, the Zcmp helper registers (register-list counter and SP offset) are also asynchronously reset to 0. If 0, they have no reset. | 0 |
-
-If Zcmp is disabled, `gets_expanded_o` is always 0 and `valid_i` and `id_in_ready_i` are unused. If a disabled extension's encoding is seen, it is illegal and `instr_o = instr_i`.
+| Parameter | Meaning |
+|---|---|
+| `RV32ZC` | Compressed extension set. Graded value 3 enables Zca, Zcb and Zcmp. |
+| `ResetAll` | Whether all storage is reset. Graded value 0. It makes no difference to the behaviour below. |
 
 ## Ports
 
-| Group | Port | Meaning |
-|---|---|---|
-| Clock/reset | `clk_i`, `rst_ni` | Clock (rising edge) and asynchronous active-low reset. |
-| Input instruction | `instr_i` | Fetched instruction word. A compressed instruction is in bits [15:0]. |
-| | `valid_i` | `instr_i` is valid. |
-| Handshake/control | `id_in_ready_i` | The next stage consumes `instr_o` this cycle. |
-| | `flush_expanded_i` | Abort any Zcmp sequence (synchronous). |
-| Outputs | `instr_o` | Decompressed or passed-through instruction. |
-| | `is_compressed_o` | The input is a 16-bit instruction. |
-| | `gets_expanded_o` | Expansion status: 0 = not expanded; 1 = expanded (intermediate step); 2 = expanded, commit (this step must be atomic with the following ones); 3 = expanded, last step. |
-| | `illegal_instr_o` | Illegal compressed instruction. |
+- **Clock and reset:** `clk_i` (rising edge), `rst_ni` (asynchronous, active low).
+- **Input side:** `instr_i` is the fetched word. `valid_i` means it is valid. `id_in_ready_i` means the consumer takes `instr_o` this cycle. `flush_expanded_i` abandons any unfinished expansion.
+- **Output side:** `instr_o` is the 32-bit instruction. `is_compressed_o` marks a 16-bit input. `gets_expanded_o` is the expansion status. `illegal_instr_o` marks an illegal compressed encoding.
 
-## Behaviour
+## Behaviour and timing contract, at the ports
 
-### General rules
+- All outputs respond in the same cycle (zero latency). The only history dependence is progress through a Zcmp sequence, which changes at rising edges or on reset.
+- `is_compressed_o` = (`instr_i[1:0]` ≠ 3), independent of everything else.
+- `instr_o` and `illegal_instr_o` do not depend on `valid_i`, `id_in_ready_i` or `flush_expanded_i` in the current cycle.
+- `gets_expanded_o` is 0 whenever `valid_i` = 0. Otherwise it is 0 except for legal or reserved-list Zcmp cases described below.
+- When `instr_i[1:0]` = 3, `instr_o` = `instr_i` and `illegal_instr_o` = 0.
+- "Passthrough" below means `instr_o` = `instr_i` (all 32 bits).
+- Low `rst_ni` immediately discards any unfinished sequence. Outputs remain combinational during reset and behave as with no sequence pending.
+- A rising edge with `flush_expanded_i` = 1 leaves no sequence pending. This overrides any start or advance in that cycle but does not alter that cycle's outputs.
+- Non-Zcmp inputs, including illegal ones and 32-bit words, never disturb a pending sequence (absent flush or reset).
 
-- `is_compressed_o` is 1 exactly when `instr_i[1:0]` is not 3. It does not depend on anything else.
-- Defaults, used wherever nothing below overrides them: `instr_o = instr_i` (all 32 bits), `illegal_instr_o = 0`, internal expansion status = 0, and all three registers keep their values (next = current).
-- `gets_expanded_o` equals the internal expansion status when `valid_i = 1`, and 0 otherwise.
-- `instr_o` and `illegal_instr_o` are **not** gated by `valid_i`.
-- When `instr_i[1:0] = 3`, all defaults apply.
-- Decoding depends only on `instr_i[15:0]` when compressed. `instr_i[31:16]` appears only in the pass-through `instr_o`.
+## Port encodings
 
-### Notation
+`gets_expanded_o`: 0 = not expanded; 1 = expanding; 2 = expanding, and this and the following instruction must commit atomically; 3 = last instruction of the expansion.
 
-- c[…] means bits of `instr_i`.
-- r1' = 5-bit register {01, c[9:7]} (x8–x15). r2' = {01, c[4:2]}.
-- RD = c[11:7]. RS2 = c[6:2].
-- simm6 = {c[12], c[6:2]}, sign-extended to the stated width.
-- Instruction formats, MSB first:
-  - I(imm12, rs1, f3, rd, op)
-  - R(f7, rs2, rs1, f3, rd, op)
-  - S(imm12, rs2, rs1, f3) = {imm[11:5], rs2, rs1, f3, imm[4:0], 0x23}
-- Opcodes: LOAD 0x03, STORE 0x23, OP-IMM 0x13, OP 0x33, LUI 0x37, BRANCH 0x63, JAL 0x6F, JALR 0x67.
+Notation: `i[...]` = `instr_i` bits; rd = `i[11:7]`; rs2 = `i[6:2]`; rs1' = {01,`i[9:7]`}; rd'/rs2' = {01,`i[4:2]`}; s6 = sign-extended {`i[12]`,`i[6:2]`}. Outputs are standard RV32 encodings (LOAD 0x03, STORE 0x23, OP-IMM 0x13, OP 0x33, LUI 0x37, BRANCH 0x63, JALR 0x67, JAL 0x6F). Any case not marked illegal has `illegal_instr_o` = 0.
 
-"Illegal" with no expansion listed means `illegal_instr_o = 1` and `instr_o = instr_i`. Where an expansion **and** an illegal condition are both listed, `instr_o` still carries the expansion and only the flag is set.
+### Quadrant `i[1:0]` = 0
 
-### Quadrant 0 (c[1:0] = 0), selected by c[15:13]
+| `i[15:13]` | Result |
+|---|---|
+| 0 | addi rd', x2, uimm; uimm[9:6]=`i[10:7]`, [5:4]=`i[12:11]`, [3]=`i[5]`, [2]=`i[6]`, others 0. Illegal if `i[12:5]`=0 (`instr_o` is still this addi). |
+| 2 | lw rd', uimm(rs1'); uimm[6]=`i[5]`, [5:3]=`i[12:10]`, [2]=`i[6]` |
+| 6 | sw rs2', same uimm (rs1') |
+| 4 | by `i[12:10]`: 0 = lbu rd', uimm(rs1'), uimm={`i[5]`,`i[6]`}. 1 = lhu (`i[6]`=0) or lh (`i[6]`=1), uimm={`i[5]`,0}. 2 = sb rs2', {`i[5]`,`i[6]`}(rs1'). 3 with `i[6]`=0 = sh rs2', {`i[5]`,0}(rs1'). 3 with `i[6]`=1, and 4–7: illegal, passthrough. |
+| 1,3,5,7 | illegal, passthrough |
 
-| c[15:13] | Operation | `instr_o` / flag |
-|---|---|---|
-| 0 | c.addi4spn | I({00, c[10:7], c[12:11], c[5], c[6], 00}, 2, 0, r2', OP-IMM). Also illegal if c[12:5] = 0. |
-| 2 | c.lw | I({00000, c[5], c[12:10], c[6], 00}, r1', 2, r2', LOAD) |
-| 6 | c.sw | S({00000, c[5], c[12:10], c[6], 00}, r2', r1', 2) |
-| 4 | Zcb loads/stores | see next table |
-| 1, 3, 5, 7 | | illegal |
+### Quadrant `i[1:0]` = 1
 
-For c[15:13] = 4:
+| `i[15:13]` | Result |
+|---|---|
+| 0 | addi rd, rd, s6 |
+| 1 / 5 | jal x1 / jal x0, offset sign-extended from: [11]=`i[12]`, [10]=`i[8]`, [9:8]=`i[10:9]`, [7]=`i[6]`, [6]=`i[7]`, [5]=`i[2]`, [4]=`i[11]`, [3:1]=`i[5:3]`, [0]=0 |
+| 2 | addi rd, x0, s6 |
+| 3 | If rd≠2: lui rd, with 20-bit immediate s6. If rd=2: addi x2, x2, imm sign-extended from [9]=`i[12]`, [8:7]=`i[4:3]`, [6]=`i[5]`, [5]=`i[2]`, [4]=`i[6]`, [3:0]=0. Illegal if {`i[12]`,`i[6:2]`}=0 (`instr_o` still as above). |
+| 6 / 7 | beq / bne rs1', x0, offset sign-extended from [8]=`i[12]`, [7:6]=`i[6:5]`, [5]=`i[2]`, [4:3]=`i[11:10]`, [2:1]=`i[4:3]`, [0]=0 |
 
-| c[12:10] | c[6] | Operation | `instr_o` |
-|---|---|---|---|
-| 0 | any | c.lbu | I({10 zeros, c[5], c[6]}, r1', 4, r2', LOAD) |
-| 1 | 0 | c.lhu | I({10 zeros, c[5], 0}, r1', 5, r2', LOAD) |
-| 1 | 1 | c.lh | I({10 zeros, c[5], 0}, r1', 1, r2', LOAD) |
-| 2 | any | c.sb | S({10 zeros, c[5], c[6]}, r2', r1', 0) |
-| 3 | 0 | c.sh | S({10 zeros, c[5], 0}, r2', r1', 1) |
-| 3 | 1 | | illegal |
-| 4–7 | any | | illegal |
+For `i[15:13]` = 4 (destination and first source are both rs1'):
 
-### Quadrant 1 (c[1:0] = 1)
+- `i[11:10]` = 0 / 1: srli / srai with shamt `i[6:2]`. If `i[12]`=1 it is illegal, and `instr_o` is still that shift with instruction bit 25 = 0.
+- `i[11:10]` = 2: andi with s6.
+- `i[11:10]` = 3, {`i[12]`,`i[6:5]`} = 0,1,2,3: sub, xor, or, and, with second source rs2'. Values 4,5: illegal, passthrough. Value 6: mul with rs2'.
+- Value 7, by `i[4:2]`: 0 = andi 255; 1 = sext.b (OP-IMM, imm 0x604, funct3 1); 2 = zext.h (OP, funct7 0x04, rs2 0, funct3 4); 3 = sext.h (OP-IMM, imm 0x605, funct3 1); 5 = xori −1; 4,6,7 = illegal, passthrough.
 
-| c[15:13] | Operation | `instr_o` / flag |
-|---|---|---|
-| 0 | c.addi / c.nop | I(simm6 to 12 bits, RD, 0, RD, OP-IMM). Never illegal. |
-| 1, 5 | c.jal, c.j | Bit 31 = c[12]; bits 30:21 = {c[8], c[10:9], c[6], c[7], c[2], c[11], c[5:3]}; bits 20:12 = nine copies of c[12]; bits 11:7 = {0000, NOT c[15]} (x1 for code 1, x0 for code 5); opcode JAL. |
-| 2 | c.li | I(simm6 to 12 bits, 0, 0, RD, OP-IMM) |
-| 3 | c.lui (RD ≠ 2) | {simm6 sign-extended to 20 bits, RD, LUI} |
-| 3 | c.addi16sp (RD = 2) | I({c[12], c[12], c[12], c[4:3], c[5], c[2], c[6], 0000}, 2, 0, 2, OP-IMM) |
-| 3 | both of the above | Also illegal if {c[12], c[6:2]} = 0 (the expansion is still output). |
-| 4 | ALU group | see below |
-| 6, 7 | c.beqz, c.bnez | Bit 31 = c[12]; bits 30:25 = {c[12], c[12], c[12], c[6], c[5], c[2]}; rs2 (24:20) = 0; rs1 (19:15) = r1'; f3 (14:12) = {00, c[13]}; bits 11:8 = {c[11:10], c[4:3]}; bit 7 = c[12]; opcode BRANCH. |
+### Quadrant `i[1:0]` = 2
 
-ALU group (c[15:13] = 4), selected by c[11:10]:
+| `i[15:13]` | Result |
+|---|---|
+| 0 | slli rd, rd, `i[6:2]`. Illegal if `i[12]`=1 (`instr_o` still this slli, bit 25 = 0). |
+| 2 | lw rd, uimm(x2); uimm[7:6]=`i[3:2]`, [5]=`i[12]`, [4:2]=`i[6:4]`. Illegal if rd=0 (same `instr_o`). |
+| 4, `i[12]`=0 | rs2≠0: add rd, x0, rs2. rs2=0: jalr x0, 0(rd); illegal if rd=0 (same `instr_o`). |
+| 4, `i[12]`=1 | rs2≠0: add rd, rd, rs2. Else rd=0: ebreak (0x00100073). Else jalr x1, 0(rd). |
+| 6 | sw rs2, uimm(x2); uimm[7:6]=`i[8:7]`, [5]=`i[12]`, [4:2]=`i[11:9]` |
+| 5 | Zcmp, below |
+| 1,3,7 | illegal, passthrough |
 
-- **0 or 1 (c.srli / c.srai):** I({0, c[10], 00000, c[6:2]}, r1', 5, r1', OP-IMM). Also illegal if c[12] = 1 (expansion still output).
-- **2 (c.andi):** I(simm6 to 12 bits, r1', 7, r1', OP-IMM).
-- **3:** selected by {c[12], c[6:5]}, with rd = rs1 = r1':
+### Zcmp (`i[1:0]`=2, `i[15:13]`=5)
 
-| {c[12], c[6:5]} | Operation | `instr_o` |
-|---|---|---|
-| 000 | c.sub | R(0x20, r2', r1', 0, r1', OP) |
-| 001 | c.xor | R(0, r2', r1', 4, r1', OP) |
-| 010 | c.or | R(0, r2', r1', 6, r1', OP) |
-| 011 | c.and | R(0, r2', r1', 7, r1', OP) |
-| 100, 101 | | illegal |
-| 110 | c.mul | R(0x01, r2', r1', 0, r1', OP) |
-| 111 | unary group | by c[4:2], below |
+| Family | Match |
+|---|---|
+| push | `i[12:8]` = 11000 |
+| pop family | `i[12:8]` = 11010 (pop), 11100 (popretz), 11110 (popret) |
+| move pair | `i[12:10]` = 011 and `i[6:5]` = 01 (mvsa01) or 11 (mva01s) |
 
-| c[4:2] | Operation | `instr_o` |
-|---|---|---|
-| 0 | c.zext.b | I(0x0FF, r1', 7, r1', OP-IMM) |
-| 1 | c.sext.b | I(0x604, r1', 1, r1', OP-IMM) |
-| 2 | c.zext.h | I(0x080, r1', 4, r1', **OP**) |
-| 3 | c.sext.h | I(0x605, r1', 1, r1', OP-IMM) |
-| 5 | c.not | I(0xFFF, r1', 4, r1', OP-IMM) |
-| 4, 6, 7 | | illegal |
+All other Zcmp-space encodings are illegal, passthrough, `gets_expanded_o`=0, and leave any pending sequence untouched.
 
-### Quadrant 2 (c[1:0] = 2)
+**Stack fields:** rlist=`i[7:4]`, spimm=`i[3:2]`. adj = base + 16·spimm, where base is 16 for rlist 4–7, 32 for 8–11, 48 for 12–14, 64 for 15, and 0 for 0–3. Register count N = rlist−3 for rlist 4–14, and 13 for rlist 15. The register set is the last N entries of the ordered list x27, x26, …, x18, x9, x8, x1, transferred in that order (highest first, x1 last).
 
-| c[15:13] | Operation | `instr_o` / flag |
-|---|---|---|
-| 0 | c.slli | I({0000000, c[6:2]}, RD, 1, RD, OP-IMM). Also illegal if c[12] = 1. |
-| 2 | c.lwsp | I({0000, c[3:2], c[12], c[6:4], 00}, 2, 2, RD, LOAD). Also illegal if RD = 0. |
-| 4, c[12]=0, RS2≠0 | c.mv | R(0, RS2, 0, 0, RD, OP) |
-| 4, c[12]=0, RS2=0 | c.jr | I(0, RD, 0, 0, JALR). Also illegal if RD = 0. |
-| 4, c[12]=1, RS2≠0 | c.add | R(0, RS2, RD, 0, RD, OP) |
-| 4, c[12]=1, RS2=0, RD=0 | c.ebreak | 0x00100073 |
-| 4, c[12]=1, RS2=0, RD≠0 | c.jalr | I(0, RD, 0, 1, JALR) |
-| 5 | Zcmp | see below |
-| 6 | c.swsp | S({0000, c[8:7], c[12:9], 00}, RS2, 2, 2) |
-| 1, 3, 7 | | illegal |
+**Sequences:**
 
-For c.swsp, the 12-bit immediate is {0000, c[8:7], c[12], c[11:9], 00}.
+- **push:** for k=1..N, sw (k-th register), −4k(x2); then addi x2, x2, −adj.
+- **pop:** for k=1..N, lw (k-th register), (adj−4k)(x2); then addi x2, x2, +adj.
+- **popretz:** pop, then addi x10, x0, 0, then jalr x0, 0(x1).
+- **popret:** pop, then jalr x0, 0(x1).
+- **move pair:** with r(f) mapping a 3-bit field f: 0→x8, 1→x9, 2..7→x18..x23.
+  - mvsa01: addi r(`i[9:7]`), x10, 0; then addi r(`i[4:2]`), x11, 0.
+  - mva01s: addi x10, r(`i[9:7]`), 0; then addi x11, r(`i[4:2]`), 0.
 
-## Zcmp expansion (quadrant 2, c[15:13] = 5)
+**Progress:**
 
-### Selection by c[12:8]
+- With nothing pending, a Zcmp input shows the first instruction of its sequence. The sequence starts (the second instruction becomes pending) only at an edge with `valid_i` and `id_in_ready_i` both 1. Otherwise nothing is pending afterwards.
+- Once pending, an instruction is consumed at any edge where `id_in_ready_i`=1 and a matching-family input is present, **regardless of `valid_i`**. With `id_in_ready_i`=0 it stays pending. After the last one is consumed, nothing is pending.
 
-| c[12:8] | c[6:5] | Operation (group) |
-|---|---|---|
-| 11000 | any | cm.push (PUSH) |
-| 11010 | any | cm.pop (POP) |
-| 11100 | any | cm.popretz (POP) |
-| 11110 | any | cm.popret (POP) |
-| 011xx | 01 | cm.mvsa01 (MOVE) |
-| 011xx | 11 | cm.mva01s (MOVE) |
-| 011xx | 00 or 10 | illegal; status 0; state holds |
-| anything else | any | illegal; status 0; state holds |
+**`gets_expanded_o` (before the `valid_i` gating):**
 
-For PUSH and POP: rlist field = c[7:4] and spimm = c[3:2].
-
-### Helper values
-
-- **Initial list value R** (5 bits): equals c[7:4], except that 15 becomes 16.
-- **reg(n)**, for a 5-bit list value n: n = 4 → x1; n = 5 or 6 → n+3 (x8, x9); n = 7…16 → n+11 (x18…x27); every other n (0–3, 17–31) → x0.
-- **stack_adj** (7 bits, from the raw field c[7:4], not from R) = base + 16·spimm. Base is 16 for 4–7, 32 for 8–11, 48 for 12–14, 64 for 15, and 0 for 0–3.
-- **W** = stack_adj / 4 (5 bits).
-- **STORE(n, k)** = S(−4·k as 12-bit two's complement, reg(n), 2, 2), where k is an unsigned 5-bit value. This is `sw reg(n), -4k(sp)`.
-- **LOAD(n, k)** = I(4·k zero-extended, 2, 2, reg(n), LOAD). This is `lw reg(n), 4k(sp)`.
-- **SPADJ** = I(stack_adj zero-extended, 2, 0, 2, OP-IMM).
-  - **Important:** the immediate is always **positive, for cm.push as well as for the pops**. The graded reference never negates it, even though push would architecturally decrement sp (and the original SystemVerilog source suggests a negation). Reproduce the positive value.
-- **MV(dst, src)** = I(0, src, 0, dst, OP-IMM).
-- **sreg(f)**, for a 3-bit field f: the 5-bit number {f[2:1] ≠ 0, f[2:1] = 0, f[2:0]}. So f = 0, 1 → x8, x9 and f = 2…7 → x18…x23.
-
-### State
-
-| Register | Width | Reset (`ResetAll`=0) | Update |
-|---|---|---|---|
-| FSM state `cm_state_q` | 3 bits (8 states) | asynchronously to IDLE | each rising clock edge: IDLE if `flush_expanded_i`, otherwise the next state |
-| list counter `cm_rlist_q` | 5 | none | each rising clock edge loads its next value, regardless of `rst_ni` and `flush_expanded_i` |
-| SP word offset `cm_sp_offset_q` | 5 | none | same as the list counter |
-
-States, in order: IDLE, PUSH_STORE, PUSH_SP, POP_LOAD, POP_SP, POP_ZERO, POP_RET, MV_SECOND. The encoding is not visible at any output.
-
-There is one state register shared by all groups. The behaviour in a cycle is chosen by the **current** `instr_i` group together with the current state. The instruction is not latched, so rlist, spimm, register fields and pop variant are all read live.
-
-In the tables below:
-
-- "status" is the internal expansion status.
-- "go" means `valid_i` AND `id_in_ready_i`.
-- "rdy" means `id_in_ready_i` alone.
-- `illegal_instr_o` is 0 unless stated.
-- Anything not listed holds its value.
-- All counter arithmetic wraps modulo 32.
-
-### PUSH group (status 1 unless stated)
-
-| State | `instr_o` | Next values |
-|---|---|---|
-| IDLE, R ≤ 3 | STORE(R, 1), `illegal_instr_o`=1 | list ← R; state stays IDLE |
-| IDLE, R = 4 | STORE(4, 1) | list ← 4; offset holds; if go → PUSH_SP |
-| IDLE, R > 4 | STORE(R, 1) | list ← R−1; offset ← 2; if go → PUSH_STORE |
-| PUSH_STORE | STORE(list, offset) | if rdy: list ← list−1, offset ← offset+1, and if the current list = 4 → PUSH_SP |
-| PUSH_SP | SPADJ | if rdy: status 3, → IDLE |
-| any other state | `instr_i` (default) | → IDLE unconditionally |
-
-### POP group (all three variants; status 1 unless stated)
-
-| State | `instr_o` | status | Next values |
-|---|---|---|---|
-| IDLE, R ≤ 3 | LOAD(R, W−1), `illegal_instr_o`=1 | 1 | list ← R; offset ← W−1; stays IDLE |
-| IDLE, R = 4 | LOAD(4, W−1) | 1 | list ← 4; offset ← W−1; if go → POP_SP |
-| IDLE, R > 4 | LOAD(R, W−1) | 1 | list ← R−1; offset ← W−2; if go → POP_LOAD |
-| POP_LOAD | LOAD(list, offset) | 1 | if rdy: list ← list−1, offset ← offset−1, and if the current list = 4 → POP_SP |
-| POP_SP | SPADJ | 2; but 3 if rdy and the instruction is cm.pop | if rdy: cm.popretz → POP_ZERO; cm.popret → POP_RET; cm.pop → IDLE |
-| POP_ZERO | 0x00000513 (`addi a0, x0, 0`) | 2 | if rdy → POP_RET |
-| POP_RET | 0x00008067 (`jalr x0, 0(ra)`) | 1; 3 if rdy | if rdy → IDLE |
-| any other state | `instr_i` (default) | 1 | → IDLE unconditionally |
-
-POP_ZERO and POP_RET behave as listed for whichever POP-group instruction is currently present, including cm.pop.
-
-### MOVE group
-
-| State | cm.mvsa01 `instr_o` | cm.mva01s `instr_o` | status | Next |
-|---|---|---|---|---|
-| IDLE | MV(sreg(c[9:7]), x10) | MV(x10, sreg(c[9:7])) | 2 | if go → MV_SECOND |
-| MV_SECOND | MV(sreg(c[4:2]), x11) | MV(x11, sreg(c[4:2])) | 1; 3 if rdy | if rdy → IDLE |
-| any other state | `instr_i` | `instr_i` | 1 | → IDLE unconditionally |
-
-The MOVE group never changes the list counter or offset. There is no check for equal source fields.
-
-## Timing
-
-- Decoding has zero latency; every output is combinational.
-- The first step of a sequence is output in the same cycle the cm instruction appears with the state in IDLE. The state advances at the next edge only if go.
-- Later steps advance on `id_in_ready_i` alone. `valid_i` = 0 does not stop the FSM; it only forces `gets_expanded_o` to 0.
-- While not ready, the same step is repeated.
-- After the last step is accepted (status 3), the state is IDLE in the next cycle.
-- `flush_expanded_i` does not affect the current cycle's outputs. It forces IDLE at the next edge, overriding any transition. The counter and offset still take their next values.
+| Instruction shown | Value |
+|---|---|
+| Register stores and loads, including the first | 1 |
+| push's final addi | 1, or 3 if `id_in_ready_i` |
+| pop-family addi to x2 | 2; but 3 if `id_in_ready_i` and current `i[12:8]`=11010 |
+| addi x10, x0, 0 | 2 |
+| return jalr | 1, or 3 if `id_in_ready_i` |
+| first move | 2 |
+| second move | 1, or 3 if `id_in_ready_i` |
 
 ## Corner cases
 
-- A non-Zcmp instruction (including uncompressed ones, illegal c[12:8] values, and MOVE encodings with c[6:5] = 00 or 10) arriving mid-sequence leaves all state unchanged. The sequence can resume later.
-- Switching Zcmp group mid-sequence returns the state to IDLE even with `valid_i` = 0 and `id_in_ready_i` = 0. That cycle outputs `instr_i` with `illegal_instr_o` = 0.
-- In IDLE, PUSH and POP update the counter and offset next values even without go, and even for reserved rlist values.
-- The reserved-rlist illegal flag is raised only in IDLE, not in continuation states.
-- During reset the state is IDLE, and outputs still decode `instr_i` combinationally.
-
-## Submodules
-
-None. The module is self-contained.
+- **Reserved rlist 0–3 with nothing pending:** `illegal_instr_o`=1, `gets_expanded_o`=1 (if valid), and nothing starts. For push, `instr_o` = sw x0, −4(x2). For pop-family, it is lw x0, off(x2), with off = 4·((4·spimm−1) mod 32), so spimm=0 gives 124.
+- **Input changing mid-sequence, same family:**
+  - Register stores and loads keep the register list, order and offsets of the instruction present in the starting cycle. The current rlist and spimm are ignored.
+  - The addi to x2 uses the **current** rlist and spimm (reserved rlist gives base 0).
+  - What follows a pop-family addi is chosen by the current `i[12:8]` in the cycle it is consumed: pop ends, popretz goes to the x10 clear then return, popret goes to return.
+  - A pending x10 clear or return proceeds under any pop-family encoding.
+  - A pending second move takes its form (`i[6:5]`) and register field from the current input.
+  - No pending continuation is ever illegal, even with a reserved current rlist.
+- **Different Zcmp family while a sequence is pending:** that cycle gives passthrough, `illegal_instr_o`=0 and `gets_expanded_o`=1 (if valid). At the next edge the pending sequence is dropped, regardless of `valid_i` and `id_in_ready_i`. Nothing new starts until the following cycle.
+- **Back-to-back:** a new sequence can start in the cycle right after the previous last instruction is consumed.
+- A single-register push or pop goes straight from its first transfer to the addi.
 
 ## Where it is used
 
-`design/ibex_if_stage.v`, module `ibex_if_stage`, instance `compressed_decoder_i`, passing through `RV32ZC` and `ResetAll`.
+It is instantiated once, in `design/ibex_if_stage.v` (module `ibex_if_stage`):
 
-| Port | Connection |
+| Port | Driven by |
 |---|---|
-| `clk_i`, `rst_ni` | stage clock and reset |
 | `valid_i` | `fetch_valid & ~fetch_err` |
 | `id_in_ready_i` | `id_in_ready_i & ~pc_set_i` |
 | `instr_i` | `if_instr_rdata` |
 | `flush_expanded_i` | `flush_expanded` |
-| `instr_o` | `instr_decompressed` |
-| `is_compressed_o` | `instr_is_compressed` |
-| `gets_expanded_o` | `instr_gets_expanded` |
-| `illegal_instr_o` | `illegal_c_insn` |
+| `clk_i`, `rst_ni` | stage clock and reset |
 
-Downstream, these outputs feed the IF/ID pipeline signals. When dummy instruction insertion is enabled and active, they are overridden there.
+Its outputs feed the stage's instruction output path, where dummy-instruction insertion, if enabled, can override them.
 
 ---
 

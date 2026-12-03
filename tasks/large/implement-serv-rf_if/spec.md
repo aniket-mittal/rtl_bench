@@ -1,203 +1,137 @@
 # Implement `serv_rf_if` in serv
 
-This folder holds a large design, olofk/serv (https://github.com/olofk/serv), with the body of one module, `serv_rf_if`, removed. `serv_rf_if.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, olofk/serv (https://github.com/olofk/serv), with the body of one module, `serv_rf_if`, removed. `serv_rf_if.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `serv_rf_if` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `serv_rf_if` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/serv_top.v` (module `serv_top`).
 
 Graded at parameter values: `WITH_CSR = 1`, `W = 1`, `B = 0` (the defaults in the header). The module only has to be correct at these values.
 
-## `serv_rf_if` specification
-
 ## Purpose
 
-`serv_rf_if` is the glue logic between the SERV core and its register file (RF), which has two write ports and two read ports. It:
+`serv_rf_if` is the adapter between the SERV core and its register file, which has two read ports and two write ports. The register file holds the 32 general-purpose registers and four CSRs in one address space. The block:
 
-- selects the data, address and enable for both RF write ports (normal rd and CSR writes, or `mtval`/`mepc` writes on a trap);
-- selects the addresses of both RF read ports (rs1, and rs2, a CSR, `mtvec` or `mepc`);
-- routes RF read data back to the core.
+- selects the register file addresses for reads and writes;
+- selects and gates the write data and write enables, including the two CSR writes made on a trap;
+- returns read data to the rest of the core.
 
-The module is **purely combinational**. It has no clock, reset, registers or state machine. Every output is a function of the current-cycle inputs only, with zero latency and no handshake.
+**The block is purely combinational.** It has no clock, no reset and no stored state. Every output is a function of the current inputs only, with zero cycles of latency. There are no handshakes, stalls or history dependence.
 
 ## Parameters
 
-| Name | Meaning | Graded value |
+| Parameter | Meaning | Graded value |
 |---|---|---|
-| `WITH_CSR` | Nonzero: CSRs are stored in the RF above the 32 GPRs, and register addresses are 6 bits (`4+WITH_CSR` is the MSB index). Zero: no CSR support, 5-bit addresses. | 1 |
-| `W` | Datapath width in bits processed per cycle | 1 |
-| `B` | MSB index of data buses, equal to `W-1` | 0 |
+| `WITH_CSR` | Nonzero enables CSR and trap support. It also makes register file addresses 6 bits wide. | 1 |
+| `W` | Data path width in bits per cycle | 1 |
+| `B` | Data MSB index, `W-1` | 0 |
 
-Choose between the two variants below at elaboration time (generate on `WITH_CSR` being nonzero). Data operations are bitwise across `W` bits, and every one-bit enable that gates data applies to all `W` bits (replicate it).
+Everything below describes `WITH_CSR = 1`, `W = 1`.
 
 ## Ports
 
-**RF interface**
-- `i_cnt_en`: the core's bit counter is active. It qualifies both write enables.
-- `o_wreg0`, `o_wreg1`: write addresses for ports 0 and 1.
-- `o_wen0`, `o_wen1`: write enables.
-- `o_wdata0`, `o_wdata1`: write data.
-- `o_rreg0`, `o_rreg1`: read addresses.
-- `i_rdata0`, `i_rdata1`: read data from ports 0 and 1.
+- **Register file side:**
+  - `i_cnt_en` qualifies both write enables.
+  - `o_wreg0`, `o_wdata0`, `o_wen0` form write port 0.
+  - `o_wreg1`, `o_wdata1`, `o_wen1` form write port 1.
+  - `o_rreg0` / `i_rdata0` form read port 0.
+  - `o_rreg1` / `i_rdata1` form read port 1.
+- **Trap:**
+  - `i_trap`: trap entry.
+  - `i_mret`: return from trap.
+  - `i_mepc`: exception PC data to save on a trap.
+  - `i_mtval_pc`: selects the source of the trap value saved on a trap.
+  - `i_bufreg_q`, `i_bad_pc`: the two trap value sources.
+  - `o_csr_pc`: CSR read data used as a PC target.
+- **CSR:**
+  - `i_csr_en`: CSR access active.
+  - `i_csr_addr`: selects the CSR.
+  - `i_csr`: CSR write data.
+  - `o_csr`: CSR read data.
+- **Destination register write:**
+  - `i_rd_wen`: write request.
+  - `i_rd_waddr`: register number.
+  - `i_ctrl_rd`, `i_alu_rd`, `i_csr_rd`, `i_mem_rd`: data sources.
+  - `i_rd_alu_en`, `i_rd_csr_en`, `i_rd_mem_en`: source enables.
+- **Source operands:** `i_rs1_raddr` and `i_rs2_raddr` are register numbers. `o_rs1` and `o_rs2` are their read data.
 
-**Trap interface**
-- `i_trap`: a trap is being taken.
-- `i_mret`: an MRET instruction is executing.
-- `i_mepc`: PC value to save into `mepc`.
-- `i_mtval_pc`: selects the source of the `mtval` value.
-- `i_bufreg_q`: `mtval` source when `i_mtval_pc` = 0.
-- `i_bad_pc`: `mtval` source when `i_mtval_pc` = 1.
-- `o_csr_pc`: PC value read from the RF (`mtvec` or `mepc`).
+## Port encodings
 
-**CSR interface**
-- `i_csr_en`: an RF-resident CSR is being accessed.
-- `i_csr_addr`: which of the four RF CSRs.
-- `i_csr`: new CSR value to write.
-- `o_csr`: old CSR value read from the RF.
+Register file addresses are 6 bits, unsigned:
 
-**Rd write port**
-- `i_rd_wen`: rd write requested.
-- `i_rd_waddr`: rd index.
-- `i_ctrl_rd`: rd data from the control unit (not gated by any enable).
-- `i_alu_rd`, `i_rd_alu_en`: ALU result and its select.
-- `i_csr_rd`, `i_rd_csr_en`: CSR result and its select.
-- `i_mem_rd`, `i_rd_mem_en`: memory load result and its select.
+| Address (decimal) | Contents |
+|---|---|
+| 0–31 | General-purpose registers x0–x31 |
+| 32 | CSR: machine scratch (`i_csr_addr` = 0) |
+| 33 | CSR: trap vector (`i_csr_addr` = 1) |
+| 34 | CSR: exception PC (`i_csr_addr` = 2) |
+| 35 | CSR: trap value (`i_csr_addr` = 3) |
 
-**Read ports**
-- `i_rs1_raddr`, `o_rs1`: rs1 index and data.
-- `i_rs2_raddr`, `o_rs2`: rs2 index and data.
+## Behaviour and timing contract
 
-## RF address map (WITH_CSR nonzero)
-
-| Address | Binary | Contents |
-|---|---|---|
-| 0–31 | `0xxxxx` | GPRs x0–x31 |
-| 32 | `100000` | mscratch |
-| 33 | `100001` | mtvec |
-| 34 | `100010` | mepc |
-| 35 | `100011` | mtval |
-
-## Behaviour with WITH_CSR nonzero (graded configuration)
-
-### Write side
-
-Define an internal "effective rd write" as `i_rd_wen` AND (`i_rd_waddr` ≠ 0). Writes to x0 are suppressed.
-
-Define the "rd value" as the bitwise OR of:
-- `i_ctrl_rd` (always included);
-- `i_alu_rd` if `i_rd_alu_en`;
-- `i_csr_rd` if `i_rd_csr_en`;
-- `i_mem_rd` if `i_rd_mem_en`.
-
-There is no priority among these. Multiple enabled sources are ORed together.
-
-Define the "mtval value" as `i_bad_pc` if `i_mtval_pc` = 1, else `i_bufreg_q`.
+### Write port 0
 
 | Output | `i_trap` = 1 | `i_trap` = 0 |
 |---|---|---|
-| `o_wdata0` | mtval value | rd value |
+| `o_wreg0` | 35 | `i_rd_waddr`, zero-extended |
+| `o_wdata0` | `i_bad_pc` if `i_mtval_pc` = 1, else `i_bufreg_q` | `i_ctrl_rd` OR (`i_alu_rd` AND `i_rd_alu_en`) OR (`i_csr_rd` AND `i_rd_csr_en`) OR (`i_mem_rd` AND `i_rd_mem_en`) |
+
+`o_wen0` = `i_cnt_en` AND (`i_trap` OR (`i_rd_wen` AND `i_rd_waddr` ≠ 0)).
+
+### Write port 1
+
+| Output | `i_trap` = 1 | `i_trap` = 0 |
+|---|---|---|
+| `o_wreg1` | 34 | 32 + `i_csr_addr` |
 | `o_wdata1` | `i_mepc` | `i_csr` |
-| `o_wreg0` | 35 | `i_rd_waddr`, zero-extended to 6 bits |
-| `o_wreg1` | 34 | 32 + `i_csr_addr` (upper four bits `1000`, lower two bits `i_csr_addr`) |
 
-Write enables:
-- `o_wen0` = `i_cnt_en` AND (`i_trap` OR effective rd write)
-- `o_wen1` = `i_cnt_en` AND (`i_trap` OR `i_csr_en`)
+`o_wen1` = `i_cnt_en` AND (`i_trap` OR `i_csr_en`).
 
-Data and address outputs are not gated by `i_cnt_en` or by the write enables. `i_mret` has no effect on the write side.
+### Read addresses
 
-### Read side
+- `o_rreg0` is always `i_rs1_raddr`, zero-extended.
+- When `i_trap`, `i_mret` and `i_csr_en` are all 0, `o_rreg1` is `i_rs2_raddr`, zero-extended.
+- When any of those three is 1, `o_rreg1` = 32 + K, and `i_rs2_raddr` has no effect. K is a 2-bit value formed as the **bitwise OR** of every active contribution:
+  - `i_trap` contributes 1;
+  - `i_mret` contributes 2;
+  - `i_csr_en` contributes `i_csr_addr`.
 
-`o_rreg0` = `i_rs1_raddr`, zero-extended to 6 bits. It is unconditional.
+### Read data
 
-For `o_rreg1`, define "rs2 selected" as true only when `i_trap`, `i_mret` and `i_csr_en` are all 0.
+- `o_rs1` = `i_rdata0`.
+- `o_rs2` = `i_rdata1`, always, including during trap, return or CSR access.
+- `o_csr` = `i_rdata1` AND `i_csr_en`, so it is 0 when `i_csr_en` = 0.
+- `o_csr_pc` = `i_rdata1`, ungated.
 
-| Bits of `o_rreg1` | Value |
-|---|---|
-| [5] | NOT (rs2 selected) |
-| [4:2] | `i_rs2_raddr[4:2]` if rs2 selected, else 0 |
-| [1:0] | bitwise OR of the four contributions below |
+## Corner cases
 
-Contributions to bits [1:0]:
-- `01` if `i_trap`;
-- `10` if `i_mret`;
-- `i_csr_addr` if `i_csr_en`;
-- `i_rs2_raddr[1:0]` if rs2 selected.
-
-The result for normal cases:
-
-| Condition (only this one active) | `o_rreg1` |
-|---|---|
-| none | `i_rs2_raddr` (0–31) |
-| `i_trap` | 33 (mtvec) |
-| `i_mret` | 34 (mepc) |
-| `i_csr_en` | 32 + `i_csr_addr` |
-
-When several of `i_trap`, `i_mret` and `i_csr_en` are active together, there is **no priority**: the low two bits are ORed. For example:
-- trap and mret give 35;
-- trap and csr_en give 32 + (`i_csr_addr` OR 1);
-- mret and csr_en give 32 + (`i_csr_addr` OR 2);
-- all three give 35.
-
-### Read data outputs
-
-| Output | Value |
-|---|---|
-| `o_rs1` | `i_rdata0` |
-| `o_rs2` | `i_rdata1` |
-| `o_csr` | `i_rdata1` if `i_csr_en`, else all zeros. It is not affected by `i_trap` or `i_mret`. |
-| `o_csr_pc` | `i_rdata1`, unconditionally |
-
-## Behaviour with WITH_CSR = 0 (not graded, include for completeness)
-
-| Output | Value |
-|---|---|
-| `o_wdata0` | `i_ctrl_rd` OR (`i_alu_rd` if `i_rd_alu_en`) OR (`i_mem_rd` if `i_rd_mem_en`). The CSR source is excluded. |
-| `o_wdata1` | 0 |
-| `o_wreg0` | `i_rd_waddr` |
-| `o_wreg1` | 0 |
-| `o_wen0` | `i_cnt_en` AND `i_rd_wen` AND (`i_rd_waddr` ≠ 0) |
-| `o_wen1` | 0 |
-| `o_rreg0` | `i_rs1_raddr` |
-| `o_rreg1` | `i_rs2_raddr` |
-| `o_rs1` | `i_rdata0` |
-| `o_rs2` | `i_rdata1` |
-| `o_csr` | 0 |
-| `o_csr_pc` | 0 |
-
-## Timing and corner cases
-
-- All outputs respond in the same cycle as their inputs. Nothing carries over to the next cycle, and reset has no relevance.
-- A trap forces both write enables high whenever `i_cnt_en` = 1, regardless of `i_rd_wen`, `i_rd_waddr` and `i_csr_en`.
-- With `i_rd_waddr` = 0 and no trap, `o_wen0` = 0, but `o_wreg0` and `o_wdata0` still follow their normal functions.
-- `o_wreg1` and `o_wdata1` take their non-trap values even when `i_csr_en` = 0.
-- With no rd source enabled and no trap, `o_wdata0` = `i_ctrl_rd`.
-
-## Submodules
-
-None.
+- There is no priority among `i_trap`, `i_mret` and `i_csr_en` on `o_rreg1`; they combine by OR. For example, trap with return gives 35. Trap with CSR access at `i_csr_addr` = 2 gives 35. Return with CSR access at address 1 gives 35.
+- `i_trap` overrides the normal address and data on both write ports. It enables both writes (subject to `i_cnt_en`) regardless of `i_rd_wen`, `i_rd_waddr` and `i_csr_en`.
+- `i_mret` has no effect on any write output.
+- Multiple destination source enables may be active together; their data are ORed. `i_ctrl_rd` has no enable and always contributes when `i_trap` = 0.
+- Writes to x0 are suppressed only through `o_wen0`. `o_wreg0` and `o_wdata0` still follow the table.
+- Addresses and write data are not gated by `i_cnt_en` or by the write enables. When idle, they still reflect the current inputs.
+- `i_csr_en` affects `o_wen1`, `o_rreg1` and `o_csr`. It does not gate `o_wdata1` or `o_wreg1`. It is also independent of `i_rd_csr_en`.
+- Reset elsewhere in the design has no direct effect, and back-to-back operations do not interact.
 
 ## Where it is used
 
-It is instantiated once, as `rf_if`, in `design/serv_top.v` (module `serv_top`), with `WITH_CSR` and `W` passed down from the parent and `B` left at its default.
+It is instantiated once, as `rf_if`, in `design/serv_top.v` (module `serv_top`), with `WITH_CSR` and `W` passed through. The drivers there are:
 
-| Ports | Connected in `serv_top` to |
+| Port(s) | Top-level signal(s) |
 |---|---|
 | `i_cnt_en` | `cnt_en` |
-| RF interface ports (`o_wreg*`, `o_wen*`, `o_wdata*`, `o_rreg*`, `i_rdata*`) | identically named `serv_top` signals |
 | `i_trap`, `i_mret` | `trap`, `mret` |
 | `i_mepc` | `wb_ibus_adr[B:0]` |
 | `i_mtval_pc`, `i_bufreg_q`, `i_bad_pc` | `mtval_pc`, `bufreg_q`, `bad_pc` |
-| `o_csr_pc` | `csr_pc` |
 | `i_csr_en`, `i_csr_addr`, `i_csr` | `csr_en`, `csr_addr`, `csr_in` |
-| `o_csr` | `rf_csr_out` |
 | `i_rd_wen`, `i_rd_waddr` | `rd_en`, `rd_addr` |
-| `i_ctrl_rd` | `ctrl_rd` |
-| `i_alu_rd`, `i_rd_alu_en` | `alu_rd`, `rd_alu_en` |
-| `i_csr_rd`, `i_rd_csr_en` | `csr_rd`, `rd_csr_en` |
-| `i_mem_rd`, `i_rd_mem_en` | `mem_rd`, `rd_mem_en` |
-| `i_rs1_raddr`, `o_rs1` | `rs1_addr`, `rs1` |
-| `i_rs2_raddr`, `o_rs2` | `rs2_addr`, `rs2` |
+| `i_ctrl_rd`, `i_alu_rd`, `i_csr_rd`, `i_mem_rd` | `ctrl_rd`, `alu_rd`, `csr_rd`, `mem_rd` |
+| `i_rd_alu_en`, `i_rd_csr_en`, `i_rd_mem_en` | `rd_alu_en`, `rd_csr_en`, `rd_mem_en` |
+| `i_rs1_raddr`, `i_rs2_raddr` | `rs1_addr`, `rs2_addr` |
+| `i_rdata0`, `i_rdata1` | the top-level ports of the same names |
+
+The register file address, data and enable outputs connect to the top-level ports of the same names. `o_rs1`, `o_rs2`, `o_csr` and `o_csr_pc` drive `rs1`, `rs2`, `rf_csr_out` and `csr_pc`.
 
 ---
 

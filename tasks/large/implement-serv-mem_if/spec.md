@@ -1,157 +1,137 @@
 # Implement `serv_mem_if` in serv
 
-This folder holds a large design, olofk/serv (https://github.com/olofk/serv), with the body of one module, `serv_mem_if`, removed. `serv_mem_if.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, olofk/serv (https://github.com/olofk/serv), with the body of one module, `serv_mem_if`, removed. `serv_mem_if.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `serv_mem_if` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `serv_mem_if` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/serv_top.v` (module `serv_top`).
 
 Graded at parameter values: `WITH_CSR = 1'b1`, `W = 1`, `B = 0` (the defaults in the header). The module only has to be correct at these values.
 
-## `serv_mem_if` specification
+## Purpose
 
-### Purpose
+`serv_mem_if` is the data-memory interface helper of the bit-serial SERV core. It:
 
-`serv_mem_if` is the load/store helper of the bit-serial SERV RISC-V core. It has three jobs:
+- produces the Wishbone byte-select mask for a load or store,
+- flags misaligned halfword and word accesses,
+- passes serial load data towards the register file, replacing positions beyond the access size with sign or zero extension. It also passes data straight through for multiply/divide (MDU) results.
 
-1. **Load data extension.** It forwards the serial load data stream to the register file write path. Once the stream is past the width of the access (byte or halfword), it substitutes sign or zero extension bits.
-2. **Byte lane selection.** It generates the Wishbone data bus byte select from the two address LSBs and the access size.
-3. **Misalignment detection.** It flags misaligned halfword and word accesses.
+## Parameters
 
-### Parameters
+| Parameter | Meaning |
+|---|---|
+| `WITH_CSR` | When 1, misalignment detection is active. When 0, `o_misalign` is constant 0. |
+| `W` | Width of the serial data path. |
+| `B` | `W-1`, the index of the most significant data bit. |
 
-| Parameter | Meaning | Graded value |
+Grading uses `WITH_CSR` = 1, `W` = 1, `B` = 0.
+
+## Ports
+
+| Group | Port | Dir | Meaning |
+|---|---|---|---|
+| Clock | `i_clk` | in | Clock; rising edge active. |
+| State | `i_bytecnt` | in | Index (0–3) of the byte of the 32-bit word currently being streamed. |
+| State | `i_lsb` | in | Two least significant bits of the memory address. |
+| State | `o_misalign` | out | The access is misaligned for its size. |
+| Control | `i_signed` | in | 1 selects sign extension; 0 selects zero extension. |
+| Control | `i_word` | in | Word access. |
+| Control | `i_half` | in | Halfword access. |
+| MDU | `i_mdu_op` | in | MDU operation: data passes through at all byte positions. |
+| Data | `i_bufreg2_q` | in | Incoming serial data. |
+| Data | `o_rd` | out | Serial result data. |
+| Bus | `o_wb_sel` | out | Wishbone byte selects; bit n selects byte lane n. |
+
+There is no reset port and no enable, valid or handshake port.
+
+## Behaviour and timing contract
+
+### Data-valid condition
+
+A cycle is a **data cycle** when at least one of these holds, based on the current inputs:
+
+- `i_mdu_op` = 1
+- `i_word` = 1
+- `i_bytecnt` = 0
+- `i_half` = 1 and `i_bytecnt` is 0 or 1
+
+### `o_rd`
+
+- **In a data cycle:** `o_rd` equals the current `i_bufreg2_q`, combinationally with zero latency. `i_signed` has no effect.
+- **In any other cycle:** every bit of `o_rd` equals `i_signed` AND *S*.
+  - *S* is the value that `i_bufreg2_q[B]` had at the most recent earlier rising edge of `i_clk` at which the data-cycle condition was true.
+  - `i_signed` is used with its current value, not its value at that edge.
+  - The current `i_bufreg2_q` has no effect.
+
+Rules for *S*:
+
+- Every rising edge in a data cycle updates *S*, including edges in MDU cycles, and regardless of `i_signed`.
+- Edges outside data cycles leave *S* unchanged, however many there are.
+- A new value of *S* is visible to non-data cycles after that edge, so the latency is one clock. Back-to-back data cycles simply leave the last one's bit in effect.
+- Nothing else clears or initialises *S*. A system reset does not affect it, and it carries across instructions and accesses. Before the first data-cycle edge its value is unspecified; no particular initial value is required.
+
+### `o_wb_sel` and `o_misalign`
+
+Both are purely combinational functions of the current inputs, with zero latency and no history.
+
+- `o_wb_sel` depends only on `i_lsb`, `i_word` and `i_half`.
+- `o_misalign` depends only on `i_lsb`, `i_word`, `i_half` and `WITH_CSR`.
+- Neither depends on `i_bytecnt`, `i_signed`, `i_mdu_op` or the data.
+
+Both are driven at all times, whether or not a memory operation is in progress.
+
+## Port encodings
+
+### Access size
+
+`i_word` = 1 means word. Otherwise, `i_half` = 1 means halfword. With both 0, the access is a byte.
+
+If both are 1, all outputs behave exactly as for a word.
+
+### `o_wb_sel` (written as bits 3..0)
+
+| `i_lsb` | Byte | Halfword | Word (or both flags) |
+|---|---|---|---|
+| 00 | 0001 | 0011 | 1111 |
+| 01 | 0010 | 0010 | 1110 |
+| 10 | 0100 | 1100 | 1110 |
+| 11 | 1000 | 1000 | 1110 |
+
+The values for misaligned combinations are part of the contract and must match exactly.
+
+### `o_misalign` (with `WITH_CSR` = 1)
+
+| `i_lsb` | Byte | Halfword | Word (or both flags) |
+|---|---|---|---|
+| 00 | 0 | 0 | 0 |
+| 01 | 0 | 1 | 1 |
+| 10 | 0 | 0 | 1 |
+| 11 | 0 | 1 | 1 |
+
+In the core, `o_misalign` is only consulted at one point in an instruction (after the initial pass, to choose between a bus access and a trap). The module must still follow this table in every cycle.
+
+## Corner cases
+
+- **Byte access:** only `i_bytecnt` = 0 is a data cycle, unless `i_mdu_op` = 1. Bytes 1–3 show the extension value.
+- **Halfword access:** bytes 0 and 1 are data cycles; bytes 2 and 3 show the extension value.
+- **Arbitrary input changes:** `i_bytecnt` need not advance in order, and size, signedness and MDU inputs may change every cycle. Each cycle is evaluated by the rules above.
+- **Capture bit:** *S* is always taken from the most significant bit, `i_bufreg2_q[B]`.
+- **Unsigned access:** with `i_signed` = 0, `o_rd` is all zeros in non-data cycles, but *S* is still updated by data cycles.
+
+## Where it is used
+
+It is instantiated once, as `mem_if`, in `design/serv_top.v` (module `serv_top`), with `WITH_CSR` and `W` passed down.
+
+| Port | Connected net in `serv_top` | Role / source |
 |---|---|---|
-| `WITH_CSR` | Enables misalignment reporting. When 0, `o_misalign` is constantly 0. | 1 |
-| `W` | Datapath width in bits per cycle. | 1 |
-| `B` | Datapath MSB index, defaulting to `W-1`. | 0 |
-
-With the graded values, `i_bufreg2_q` and `o_rd` are single bits.
-
-### Ports
-
-| Group | Port | Meaning |
-|---|---|---|
-| Clock | `i_clk` | Clock. State updates on the rising edge. The module has **no reset input**. |
-| State | `i_bytecnt` | Index (0–3) of the byte of the 32-bit word currently being streamed. |
-| State | `i_lsb` | The two least significant bits of the memory address. |
-| State | `o_misalign` | The access is misaligned for its size. |
-| Control | `i_signed` | Sign-extend the load data (otherwise zero-extend). |
-| Control | `i_word` | Word-sized access. |
-| Control | `i_half` | Halfword-sized access. |
-| MDU | `i_mdu_op` | Multiply/divide operation. The data stream passes through for all bytes. |
-| Data | `i_bufreg2_q` | Incoming serial data from the second buffer register. |
-| Data | `o_rd` | Outgoing serial result, after extension. |
-| External | `o_wb_sel` | Wishbone byte select, where bit n enables byte lane n. |
-
-### Behaviour
-
-#### Internal "data valid" condition (combinational)
-
-Call this `dat_valid`. It is true if **any** of the following holds:
-
-- `i_mdu_op` is 1.
-- `i_word` is 1.
-- `i_bytecnt` is 0.
-- `i_half` is 1 and `i_bytecnt` is 0 or 1 (bit 1 of `i_bytecnt` is 0).
-
-Equivalently:
-
-| Condition | `i_bytecnt`=0 | 1 | 2 | 3 |
-|---|---|---|---|---|
-| `i_mdu_op` or `i_word` set | 1 | 1 | 1 | 1 |
-| Neither set, `i_half`=1 | 1 | 1 | 0 | 0 |
-| Neither set, `i_half`=0 (byte) | 1 | 0 | 0 | 0 |
-
-#### Sequential state
-
-There is exactly one register, a single bit holding the most recently seen sign bit. Naming it `signbit` is recommended, as it helps the equivalence check match state.
-
-- **Update:** on each rising edge of `i_clk` where `dat_valid` is true, it loads `i_bufreg2_q[B]` (the MSB of the current data chunk).
-- **Hold:** when `dat_valid` is false, it keeps its value.
-- **Reset:** none, and no specified initial value. Do not add a reset or initializer.
-- **Gating:** the update depends only on `dat_valid`. It is not qualified by `i_signed`, any counter enable, or any other signal.
-
-#### `o_rd` (combinational)
-
-- If `dat_valid` is true, `o_rd` equals `i_bufreg2_q`.
-- Otherwise, every bit of `o_rd` (W bits) equals `i_signed` AND the **current registered** sign bit.
-
-`i_signed` acts combinationally in the same cycle.
-
-#### `o_wb_sel` (combinational)
-
-Each bit is an OR of the listed terms:
-
-| Bit | Set when |
-|---|---|
-| 3 | `i_lsb`=3, OR `i_word`, OR (`i_half` AND `i_lsb[1]`) |
-| 2 | `i_lsb`=2, OR `i_word` |
-| 1 | `i_lsb`=1, OR `i_word`, OR (`i_half` AND NOT `i_lsb[1]`) |
-| 0 | `i_lsb`=0 |
-
-The resulting values, written as bits [3:0]:
-
-| Size inputs | `i_lsb`=0 | 1 | 2 | 3 |
-|---|---|---|---|---|
-| `i_word`=0, `i_half`=0 | 0001 | 0010 | 0100 | 1000 |
-| `i_word`=0, `i_half`=1 | 0011 | 0010 | 1100 | 1000 |
-| `i_word`=1, `i_half`=either | 1111 | 1110 | 1110 | 1110 |
-
-`o_wb_sel` does not depend on `i_bytecnt`, `i_mdu_op`, `i_signed` or the register.
-
-#### `o_misalign` (combinational)
-
-`o_misalign` is `WITH_CSR` AND [ (`i_lsb[0]` AND (`i_word` OR `i_half`)) OR (`i_lsb[1]` AND `i_word`) ].
-
-With `WITH_CSR`=1:
-
-| Size inputs | `o_misalign`=1 when `i_lsb` is |
-|---|---|
-| Word (with or without `i_half`) | 1, 2 or 3 |
-| Halfword only | 1 or 3 |
-| Neither | never |
-
-`o_misalign` does not depend on `i_mdu_op`, `i_bytecnt` or the register.
-
-### Timing
-
-- All three outputs are combinational, with zero latency from the inputs. None is registered.
-- The only delayed effect is through the sign bit. A value captured at a rising edge can appear on `o_rd` from the following cycle, in any cycle where `dat_valid` is false and `i_signed` is 1.
-- In a normal byte load, the last capture happens while `i_bytecnt`=0, so the final bit of byte 0 is replicated through bytes 1–3. In a halfword load, the last capture is the final bit of byte 1, replicated through bytes 2–3.
-- The module has no handshakes and no state machine.
-- In the core, `o_misalign` is only meaningful when sampled after the init stage, to choose between a bus transaction and a trap. The module itself drives it continuously, with no qualification.
-
-### Corner cases
-
-- `i_word` and `i_half` both set: this behaves as a word access for `dat_valid`, `o_wb_sel` and `o_misalign`.
-- Misaligned accesses do not suppress or alter `o_wb_sel`. It still follows the table above.
-- `o_wb_sel` bit 0 is set only by `i_lsb`=0, even for word accesses.
-- `i_mdu_op` affects only `dat_valid`, and therefore `o_rd` and the register update.
-- Inputs may change arbitrarily every cycle. The register simply tracks the data bit from the latest edge at which `dat_valid` was true.
-- Any reset applied elsewhere in the design has no effect on this module.
-
-### Submodules
-
-None. The module is self-contained.
-
-### Where it is used
-
-It is instantiated once, as `mem_if`, in `design/serv_top.v` (module `serv_top`), passing `WITH_CSR` (bit 0 of the top-level parameter) and `W`. `B` is left at its default.
-
-| Port | Connected to in `serv_top` |
-|---|---|
-| `i_clk` | `clk` |
-| `i_bytecnt` | `mem_bytecnt` |
-| `i_lsb` | `lsb` |
-| `o_misalign` | `mem_misalign` |
-| `i_mdu_op` | `mdu_op` |
-| `i_signed` | `mem_signed` |
-| `i_word` | `mem_word` |
-| `i_half` | `mem_half` |
-| `i_bufreg2_q` | `bufreg2_q` |
-| `o_rd` | `mem_rd` |
-| `o_wb_sel` | `o_dbus_sel` (the top-level data bus byte select) |
+| `i_clk` | `clk` | Core clock |
+| `i_bytecnt` | `mem_bytecnt` | Byte position from the core's sequencing logic |
+| `i_lsb` | `lsb` | Low address bits from the address buffer |
+| `i_mdu_op`, `i_signed`, `i_word`, `i_half` | `mdu_op`, `mem_signed`, `mem_word`, `mem_half` | Instruction decode |
+| `i_bufreg2_q` | `bufreg2_q` | Serial output of the second buffer register (load or MDU data) |
+| `o_rd` | `mem_rd` | Memory/MDU result towards register write-back |
+| `o_misalign` | `mem_misalign` | Misalignment indication for trap handling |
+| `o_wb_sel` | `o_dbus_sel` | Data bus byte selects |
 
 ---
 

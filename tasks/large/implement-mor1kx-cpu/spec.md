@@ -1,8 +1,8 @@
 # Implement `mor1kx_cpu` in mor1kx
 
-This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_cpu`, removed. `mor1kx_cpu.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_cpu`, removed. `mor1kx_cpu.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_cpu` is used and which submodules you can instantiate (`mor1kx_cpu_cappuccino`, `mor1kx_cpu_espresso`, `mor1kx_cpu_prontoespresso`).
+The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_cpu` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/mor1kx.v` (module `mor1kx`).
 
@@ -10,152 +10,76 @@ Graded at parameter values: `OPTION_OPERAND_WIDTH = 32`, `OPTION_CPU = "CAPPUCCI
 
 ## Purpose
 
-`mor1kx_cpu` is the CPU-core selection wrapper of the mor1kx OpenRISC processor. It sits between the bus-level top module `mor1kx` and one of several pipeline implementations. `OPTION_CPU` selects the implementation at elaboration time, and the wrapper passes parameters and ports through to it.
+`mor1kx_cpu` is the processor core of the mor1kx OpenRISC (OR1K) design, as seen by the enclosing `mor1kx` module. It presents one fixed port list for whichever CPU variant `OPTION_CPU` selects. It executes instructions from the instruction bus, performs loads and stores on the data bus, takes interrupts, and gives access to special-purpose registers (SPRs) through the debug and external SPR interfaces.
 
-The wrapper **adds no logic of its own**: no registers, state machines, gating, muxing, tie-offs or reset handling. Every output is driven directly by the same-named output of the selected core. All cycle-by-cycle behaviour, latencies, handshakes and reset values therefore come from that core, which already exists in the read-only design and must be reused, not re-implemented.
+Only `OPTION_CPU = "CAPPUCCINO"` is graded. **The cycle-exact contract is conformance:** every driven output must match, in every cycle, the port behaviour of the Cappuccino-variant OR1K CPU core supplied read-only in the design sources, configured and connected as described below. This module adds no latency, buffering, gating, inversion or reset behaviour at its boundary.
 
 ## Parameters
 
-### Graded configuration
-
-| Parameter | Graded value | Meaning |
-|---|---|---|
-| `OPTION_OPERAND_WIDTH` | 32 | Data and address width |
-| `OPTION_CPU` | "CAPPUCCINO" | Selects the core implementation |
-| `FEATURE_DATACACHE` | "NONE" | Data cache enable |
-| `OPTION_DCACHE_BLOCK_WIDTH` / `_SET_WIDTH` / `_WAYS` / `_LIMIT_WIDTH` | 5 / 9 / 2 / 32 | Data cache block size (log2), sets (log2), associativity, cacheable address limit width |
-| `OPTION_DCACHE_SNOOP` | "NONE" | Data cache bus snooping |
-| `FEATURE_DMMU`, `FEATURE_DMMU_HW_TLB_RELOAD` | "NONE", "NONE" | Data MMU and its hardware TLB reload |
-| `OPTION_DMMU_SET_WIDTH`, `OPTION_DMMU_WAYS` | 6, 1 | Data TLB geometry |
-| `FEATURE_INSTRUCTIONCACHE` | "NONE" | Instruction cache enable |
-| `OPTION_ICACHE_BLOCK_WIDTH` / `_SET_WIDTH` / `_WAYS` / `_LIMIT_WIDTH` | 5 / 9 / 2 / 32 | Instruction cache geometry and cacheable limit width |
-| `FEATURE_IMMU`, `FEATURE_IMMU_HW_TLB_RELOAD` | "NONE", "NONE" | Instruction MMU and its hardware TLB reload |
-| `OPTION_IMMU_SET_WIDTH`, `OPTION_IMMU_WAYS` | 6, 1 | Instruction TLB geometry |
-| `FEATURE_TIMER` | "ENABLED" | Tick timer |
-| `FEATURE_DEBUGUNIT` | "NONE" | Debug unit |
-| `FEATURE_PERFCOUNTERS`, `OPTION_PERFCOUNTERS_NUM` | "NONE", 0 | Performance counters and their number |
-| `FEATURE_MAC` | "NONE" | MAC unit |
-| `FEATURE_SYSCALL`, `FEATURE_TRAP`, `FEATURE_RANGE` | "ENABLED" each | Syscall, trap and range exceptions |
-| `FEATURE_PIC`, `OPTION_PIC_TRIGGER`, `OPTION_PIC_NMI_WIDTH` | "ENABLED", "LEVEL", 0 | Interrupt controller, its trigger mode, number of non-maskable interrupts |
-| `FEATURE_DSX` | "ENABLED" | Delay-slot exception status bit |
-| `FEATURE_OVERFLOW`, `FEATURE_CARRY_FLAG` | "ENABLED" each | Overflow and carry flags |
-| `FEATURE_FASTCONTEXTS` | "NONE" | Fast context switching |
-| `OPTION_RF_CLEAR_ON_INIT`, `OPTION_RF_NUM_SHADOW_GPR` | 0, 0 | Register file initial clear, shadow register sets |
-| `OPTION_RF_ADDR_WIDTH`, `OPTION_RF_WORDS` | 5, 32 | Register file address width and depth |
-| `OPTION_RESET_PC` | 256 | Reset program counter |
-| `OPTION_TCM_FETCHER` | "DISABLED" | Tightly coupled memory fetcher (used only by Pronto Espresso) |
-| `FEATURE_MULTIPLIER`, `FEATURE_DIVIDER` | "THREESTAGE", "SERIAL" | Multiplier and divider implementation |
-| `OPTION_SHIFTER` | "BARREL" | Shifter implementation |
-| `FEATURE_ADDC`, `FEATURE_SRA`, `FEATURE_ROR`, `FEATURE_EXT`, `FEATURE_CMOV`, `FEATURE_FFL1` | "ENABLED", "ENABLED", "NONE", "NONE", "ENABLED", "ENABLED" | Optional ALU instructions |
-| `FEATURE_MSYNC`, `FEATURE_PSYNC`, `FEATURE_CSYNC` | "ENABLED", "NONE", "NONE" | Synchronisation instructions |
-| `FEATURE_ATOMIC` | "ENABLED" | Atomic load-linked and store-conditional |
-| `FEATURE_FPU` | "NONE" | Floating point unit |
-| `FEATURE_CUST1` to `FEATURE_CUST8` | "NONE" | Custom instructions |
-| `FEATURE_STORE_BUFFER`, `OPTION_STORE_BUFFER_DEPTH_WIDTH` | "ENABLED", 8 | Store buffer and its depth (log2) |
-| `FEATURE_MULTICORE` | "NONE" | Multicore support |
-| `FEATURE_TRACEPORT_EXEC` | "NONE" | Execution trace port |
-| `FEATURE_BRANCH_PREDICTOR` | "SIMPLE" | Branch predictor type |
+- Each parameter configures the identically named property of the selected CPU variant. Its value must apply unchanged, including all values that differ from that variant's own defaults.
+- `OPTION_CPU` selects the variant: `"CAPPUCCINO"`, `"ESPRESSO"` or `"PRONTO_ESPRESSO"`. Only the first is graded. Any other string is a configuration error: simulation prints a message that `OPTION_CPU` is not valid and finishes.
+- `OPTION_TCM_FETCHER` has no effect for Cappuccino.
+- `OPTION_OPERAND_WIDTH` sets the data and address width (32).
+- `OPTION_RESET_PC` (256) is the reset program-counter value.
+- The `FEATURE_*` and remaining `OPTION_*` parameters enable or size caches, MMUs, timer, PIC, debug, exceptions, arithmetic and optional instructions, register file, store buffer, tracing and branch prediction, as their names indicate. Use the graded values supplied with the task.
 
 ## Ports
 
 | Group | Ports | Meaning |
 |---|---|---|
-| Clock and reset | `clk`, `rst` | Core clock and reset, passed straight to the core |
-| Instruction bus | inputs `ibus_err_i`, `ibus_ack_i`, `ibus_dat_i`; outputs `ibus_adr_o`, `ibus_req_o`, `ibus_burst_o` | Fetch error, acknowledge and instruction data; fetch address, request and burst indication |
-| Data bus | inputs `dbus_err_i`, `dbus_ack_i`, `dbus_dat_i`; outputs `dbus_adr_o`, `dbus_dat_o`, `dbus_req_o`, `dbus_bsel_o`, `dbus_we_o`, `dbus_burst_o` | Load/store error, acknowledge and read data; address, write data, request, byte selects, write enable and burst |
-| Interrupts | `irq_i` | 32 external interrupt lines |
-| Debug | inputs `du_addr_i`, `du_stb_i`, `du_dat_i`, `du_we_i`, `du_stall_i`; outputs `du_dat_o`, `du_ack_o`, `du_stall_o` | Debug SPR access (address, strobe, write data, write enable, read data, acknowledge), external stall request and core stall indication |
-| Trace | `traceport_exec_valid_o`, `_pc_o`, `_jb_o`, `_jal_o`, `_jr_o`, `_jbtarget_o`, `_insn_o`, `_wbdata_o`, `_wbreg_o`, `_wben_o` (all prefixed `traceport_exec`) | Executed-instruction trace: valid, PC, jump/branch, jump-and-link and jump-register indicators, target, instruction, writeback data, register and enable |
-| SPR bus | `spr_bus_addr_o`, `spr_bus_we_o`, `spr_bus_stb_o`, `spr_bus_dat_o` | SPR access issued to external units |
-| SPR bus returns | `spr_bus_dat_X_i`, `spr_bus_ack_X_i` for X in dmmu, immu, mac, pmu, pcu, fpu | Read data and acknowledge from external SPR units |
+| Clock/reset | `clk`, `rst` | Core clock and active-high reset |
+| Instruction bus | `ibus_req_o`, `ibus_adr_o`, `ibus_burst_o` | Fetch request, address, burst indication |
+| | `ibus_ack_i`, `ibus_err_i`, `ibus_dat_i` | Fetch completion, bus error, instruction word |
+| Data bus | `dbus_req_o`, `dbus_adr_o`, `dbus_dat_o`, `dbus_bsel_o`, `dbus_we_o`, `dbus_burst_o` | Access request, address, store data, byte lanes, write, burst |
+| | `dbus_ack_i`, `dbus_err_i`, `dbus_dat_i` | Completion, bus error, load data |
+| Interrupts | `irq_i` | 32 interrupt request lines |
+| Debug | `du_addr_i`, `du_stb_i`, `du_we_i`, `du_dat_i` | SPR access address, strobe, write, write data |
+| | `du_dat_o`, `du_ack_o` | Read data, acknowledge |
+| | `du_stall_i`, `du_stall_o` | Stall request into the core, stall indication out |
+| Trace | `traceport_exec_*_o` | Executed-instruction trace: valid, PC, branch/jump kind, target, instruction, writeback data, register and enable |
+| SPR bus | `spr_bus_addr_o`, `spr_bus_we_o`, `spr_bus_stb_o`, `spr_bus_dat_o` | SPR access to external units |
+| | `spr_bus_dat_{mac,pmu,pcu,fpu}_i`, `spr_bus_ack_{mac,pmu,pcu,fpu}_i` | Read data and acknowledge from those external units |
+| | `spr_bus_dat_{dmmu,immu}_i`, `spr_bus_ack_{dmmu,immu}_i` | External MMU responses (see below) |
 | Status | `spr_sr_o` | Low 16 bits of the supervision register |
-| Multicore | `multicore_coreid_i`, `multicore_numcores_i` | This core's ID and the number of cores |
-| Snoop | `snoop_adr_i`, `snoop_en_i` | Snooped bus write address and strobe |
+| Multicore | `multicore_coreid_i`, `multicore_numcores_i` | Core identifier and core count |
+| Snoop | `snoop_adr_i`, `snoop_en_i` | Snooped address and its qualifier |
 
-## Submodules and structure
+## Behaviour and timing contract
 
-The selection uses a `generate` construct with one conditional branch per core type. Keep the block and instance names below, since they give the same hierarchy as the original (which helps equivalence matching and hierarchical references).
+- **Connection:** all inputs and outputs correspond one-to-one, by name and full width, with the selected core's ports.
+- **Ignored inputs:** in the Cappuccino configuration, `spr_bus_dat_dmmu_i`, `spr_bus_ack_dmmu_i`, `spr_bus_dat_immu_i` and `spr_bus_ack_immu_i` have **no effect on any output**. MMU SPR behaviour comes from the core itself. Do not merge these inputs into any response.
+- **Other inputs:** `multicore_numcores_i`, `snoop_adr_i` and `snoop_en_i` are passed to the core, as are all MAC, PMU, PCU and FPU responses. Whether they affect an output is determined by the core under the given parameters.
+- **Timing:** combinational paths, registered outputs, latencies, handshakes, stalls, flushes, exception priority and back-to-back behaviour are exactly those of the core.
+- **Reset:** `rst` goes directly to the core. Reset values and the effect of mid-operation reset are the core's. Do not add synchronisation or output masking.
+- **Random or illegal stimulus:** unsolicited acknowledges, simultaneous acknowledge and error, illegal instructions, arbitrary debug addresses and changing interrupts receive no filtering here.
+- **Idle outputs:** whether they hold, clear or follow inputs is likewise unchanged from the core. This includes the trace outputs when tracing is disabled.
 
-| `OPTION_CPU` | Generate block name | Module | Instance name |
-|---|---|---|---|
-| "CAPPUCCINO" (graded) | `cappuccino` | `mor1kx_cpu_cappuccino` | `mor1kx_cpu` |
-| "ESPRESSO" | `espresso` | `mor1kx_cpu_espresso` | `mor1kx_cpu` |
-| "PRONTO_ESPRESSO" | `prontoespresso` | `mor1kx_cpu_prontoespresso` | `mor1kx_cpu` |
+## Port encodings
 
-For any other value, no core is instantiated. An `initial` block prints an error saying that `OPTION_CPU` (showing its value) is not valid, then calls `$finish`.
+This boundary defines no new encodings. Instructions, SPR addresses and exception behaviour follow the OR1K definitions in `mor1kx-defines.v`, as implemented by the core.
 
-### Cappuccino connection (the graded case)
+`spr_sr_o` bit positions are:
 
-**Parameters.** Pass every wrapper parameter to the same-named parameter of `mor1kx_cpu_cappuccino`, **except `OPTION_CPU` and `OPTION_TCM_FETCHER`**, which are not passed. All others must be passed explicitly. Do not rely on the submodule's defaults, which may differ from the wrapper's.
+| Bits | Fields, in ascending bit order |
+|---|---|
+| 0–3 | SM, TEE, IEE, DCE |
+| 4–7 | ICE, DME, IME, LEE |
+| 8–11 | CE, F, CY, OV |
+| 12–15 | OVE, DSX, EPH, FO |
 
-**Ports.** Connect each of the following to the same-named submodule port, at full width:
+SPR addresses on `du_addr_i` and `spr_bus_addr_o` are 16 bits: group in bits [15:11], index in bits [10:0].
 
-- `clk` and `rst`.
-- All instruction bus, data bus, interrupt and debug ports.
-- All ten `traceport_exec_*` outputs.
-- All four SPR bus outputs and `spr_sr_o`.
-- The data and acknowledge inputs for **mac, pmu, pcu and fpu**.
-- `multicore_coreid_i`, `multicore_numcores_i`, `snoop_adr_i` and `snoop_en_i`.
+## Corner cases
 
-**Not connected:** `spr_bus_dat_dmmu_i`, `spr_bus_ack_dmmu_i`, `spr_bus_dat_immu_i` and `spr_bus_ack_immu_i`. The Cappuccino core handles its MMUs internally, so these four wrapper inputs have no effect on any output.
-
-### Other cores (not graded)
-
-These follow the same name-for-name scheme, with these differences:
-
-| Aspect | Espresso | Pronto Espresso |
-|---|---|---|
-| Parameters passed | The subset of wrapper parameters that the module declares and the original wrapper forwards (see the list below) | Same as Espresso, plus `OPTION_TCM_FETCHER` |
-| SPR return inputs | All six units, including dmmu and immu | All six units |
-| Trace outputs and snoop inputs | Not connected | Not connected |
-| `multicore_coreid_i` | Connected | Connected |
-| `multicore_numcores_i` | Not connected | Not connected |
-
-The forwarded subset for these two cores is:
-
-- `OPTION_OPERAND_WIDTH`
-- `FEATURE_DATACACHE` and the D-cache block width, set width and ways
-- `FEATURE_DMMU`
-- `FEATURE_INSTRUCTIONCACHE` and the I-cache block width, set width and ways
-- `FEATURE_IMMU`
-- `FEATURE_PIC`, `FEATURE_TIMER`, `FEATURE_DEBUGUNIT`, `FEATURE_PERFCOUNTERS`, `FEATURE_MAC`, `FEATURE_MULTICORE`
-- `FEATURE_SYSCALL`, `FEATURE_TRAP`, `FEATURE_RANGE`
-- `OPTION_PIC_TRIGGER`, `OPTION_PIC_NMI_WIDTH`
-- `FEATURE_DSX`, `FEATURE_FASTCONTEXTS`, `FEATURE_OVERFLOW`, `FEATURE_CARRY_FLAG`
-- `OPTION_RF_ADDR_WIDTH`, `OPTION_RF_WORDS`, `OPTION_RESET_PC`
-- `FEATURE_MULTIPLIER`, `FEATURE_DIVIDER`
-- `FEATURE_ADDC`, `FEATURE_SRA`, `FEATURE_ROR`, `FEATURE_EXT`, `FEATURE_CMOV`, `FEATURE_FFL1`
-- `FEATURE_MSYNC`, `FEATURE_PSYNC`, `FEATURE_CSYNC`
-- `FEATURE_CUST1` to `FEATURE_CUST8`
-- `OPTION_SHIFTER`
-
-Outputs left unconnected for these cores, such as the trace port, are undriven by the wrapper.
-
-## Behaviour, timing and corner cases
-
-- Every output equals the corresponding core output in the same cycle. The wrapper adds zero latency.
-- `rst`, including single-cycle random assertions, goes unmodified to the core. All reset behaviour is the core's.
-- Unused or illegal input combinations, such as simultaneous bus acknowledge and error, need no wrapper handling.
-- Disabled features (debug unit, trace port and so on) must not be tied off in the wrapper. Whatever the core drives is the required value.
-
-## Simulation-only monitor hooks (optional, no effect on grading)
-
-The original also provides Verilator-public debug aids that affect no output:
-
-- `monitor_*` wires: clock, execute instruction, advance and PC, flag set, clear, stored and effective values, SR, ESR, EPCR, EEAR, register file write data and branch mispredict. These are driven by hierarchical references into the core.
-- A `monitor` generate block exposing `get_gpr` and `set_gpr`, which forward to the core's routines of the same names.
-
-All hierarchical references, tasks and functions are excluded from synthesis (`translate_off` / `ifndef SYNTHESIS`). You may omit them. If you add them, keep them under the same guards so they cannot disturb synthesis or equivalence checking.
+- Parameters left at this module's header defaults must still be applied to the core explicitly where relevant. The core's own defaults must not be assumed to match.
+- `OPTION_CPU` is a selector only, and variant selection happens at elaboration. It cannot change at run time.
+- Simulation-only debugging or register-inspection hooks are not part of the port contract and are not graded by output comparison.
 
 ## Where it is used
 
-`design/mor1kx.v` (module `mor1kx`) instantiates `mor1kx_cpu`.
+`design/mor1kx.v` (module `mor1kx`) instantiates this module, passing its configuration parameters through, with `OPTION_CPU` set from `OPTION_CPU0`.
 
-- Its `OPTION_CPU` is set from the top-level parameter `OPTION_CPU0`. The other configuration parameters shown in the instantiation are forwarded from same-named parameters of `mor1kx`.
-- The instantiation template leaves all the `spr_bus_dat_*_i` and `spr_bus_ack_*_i` inputs (dmmu, immu, mac, pmu, pcu, fpu) explicitly unconnected.
-- The remaining ports follow the Verilog auto-instantiation convention of connecting to same-named signals in `mor1kx`, where they link to the bus bridges and the top-level interrupt, debug, trace, multicore and snoop interfaces. Check that file for the exact nets.
-
-Grading drives all wrapper inputs randomly, whatever the top level does with them.
+In that context, the instruction and data bus signals connect to the top level's bus interface logic. Interrupt, debug, trace, multicore and snoop signals connect to the corresponding system-level signals. The instantiation template leaves all external SPR response inputs (DMMU, IMMU, MAC, PMU, PCU, FPU data and acknowledge) unconnected. Grading nevertheless randomizes them, so follow the connectivity rules above.
 
 ---
 

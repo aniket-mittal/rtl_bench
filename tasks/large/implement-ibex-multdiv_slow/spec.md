@@ -1,203 +1,157 @@
 # Implement `ibex_multdiv_slow` in ibex
 
-This folder holds a large design, lowRISC/ibex (https://github.com/lowRISC/ibex), with the body of one module, `ibex_multdiv_slow`, removed. `ibex_multdiv_slow.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, lowRISC/ibex (https://github.com/lowRISC/ibex), with the body of one module, `ibex_multdiv_slow`, removed. `ibex_multdiv_slow.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `ibex_multdiv_slow` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `ibex_multdiv_slow` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/ibex_ex_block.v` (module `ibex_ex_block`).
 
 The original is SystemVerilog; every file here was converted to Verilog-2005 with sv2v, so packages, enums and structs appear as plain parameters and bit vectors.
 
-## `ibex_multdiv_slow` specification
+## Purpose
 
-### Purpose
+`ibex_multdiv_slow` is the iterative RV32M multiply/divide unit of Ibex. It computes MUL, MULH*, DIV* and REM* over many cycles. It has no wide adder of its own: it drives operands to the main ALU adder and uses the returned sum in the same cycle. Working values are kept in external registers reached through `imd_val_*`.
 
-This is the iterative ("slow") RV32M multiply/divide unit of Ibex. It does shift-and-add multiplication (MULL, MULH) and restoring long division (DIV, REM), one bit per cycle. It has no wide adder of its own: it drives operands to the ALU adder and reads back the sum. Its 33-bit accumulator and 32-bit numerator are not stored locally. They live in an external intermediate-value register pair, reached through the `imd_val_*` ports.
-
-### Parameters
+## Parameters
 
 None.
 
-### Ports
+## Ports
 
-| Group | Port | Meaning |
+| Group | Ports | Meaning |
 |---|---|---|
-| Clock/reset | `clk_i`, `rst_ni` | Rising-edge clock; asynchronous active-low reset. |
-| Control | `mult_en_i`, `div_en_i` | Dynamic enables; gate state updates. `div_en_i` also selects the result mux. |
-| | `mult_sel_i`, `div_sel_i` | Static decoder selects; gate the next-state/next-value logic. |
-| | `operator_i` | 0 = MULL, 1 = MULH, 2 = DIV, 3 = REM. |
-| | `signed_mode_i` | Bit 0: operand A is signed. Bit 1: operand B is signed. |
-| | `data_ind_timing_i` | 1 disables all early-exit shortcuts. |
-| | `multdiv_ready_id_i` | The consumer accepts the result. |
-| Operands | `op_a_i`, `op_b_i` | Multiplicand/dividend and multiplier/divisor. |
-| ALU | `alu_adder_ext_i` | Extended adder result (34 bits). |
-| | `alu_adder_i` | 32-bit adder result. |
-| | `equal_to_zero_i` | ALU comparison flag, used as "divisor is zero". |
-| | `alu_operand_a_o`, `alu_operand_b_o` | Adder operands. |
-| Intermediate registers | `imd_val_q_i`, `imd_val_d_o`, `imd_val_we_o` | Two 34-bit external registers, flattened. Element 0 is the upper half, bits [67:34]. Element 1 is the lower half, bits [33:0]. |
-| Result | `multdiv_result_o`, `valid_o` | Result and result-valid flag. |
+| Clock/reset | `clk_i`, `rst_ni` | Rising-edge clock; asynchronous active-low reset |
+| Control | `mult_en_i`, `div_en_i` | Dynamic enables |
+| | `mult_sel_i`, `div_sel_i` | Static decoder selects |
+| | `operator_i`, `signed_mode_i`, `data_ind_timing_i` | Operation, operand signedness, constant-time mode |
+| Operands | `op_a_i`, `op_b_i` | Multiplicand/dividend, multiplier/divisor |
+| ALU | `alu_operand_a_o`, `alu_operand_b_o` | Adder operands |
+| | `alu_adder_ext_i`, `alu_adder_i`, `equal_to_zero_i` | 34-bit sum, 32-bit sum, ALU zero/equal flag |
+| External storage | `imd_val_q_i`, `imd_val_d_o`, `imd_val_we_o` | Two 34-bit words (word 0 in bits [33:0] of this description's *low* half is defined below), next values, write enables |
+| Completion | `valid_o`, `multdiv_ready_id_i`, `multdiv_result_o` | Result valid, consumer ready, result |
 
-All inputs are used live. Nothing is latched from `operator_i`, `signed_mode_i`, `op_a_i`, `op_b_i` or `data_ind_timing_i`, and any of them may change in any cycle. The module must not assume any relationship between the ALU inputs and its own ALU operands.
+In the 68-bit buses, the **accumulator word** is bits [67:34] and the **dividend word** is bits [33:0]. `imd_val_we_o[0]` is the accumulator word's enable. `imd_val_we_o[1]` is the dividend word's enable. Below, ACC means `imd_val_q_i[66:34]` (33 bits) and DVD means `imd_val_q_i[31:0]`. Bits 67, 33 and 32 of `imd_val_q_i` are ignored.
 
-### State
+## Port encodings
 
-Local registers, all asynchronously reset to 0. Keeping these names, widths and state encodings is recommended so that the formal equivalence check can match state.
-
-| Register | Width | Role |
-|---|---|---|
-| `md_state_q` | 3 | FSM state (encodings below). |
-| `multdiv_count_q` | 5 | Iteration counter. |
-| `op_a_shift_q` | 33 | Shifted multiplicand, or the quotient during division. |
-| `op_b_shift_q` | 33 | Shifted multiplier, or the absolute divisor. |
-| `div_by_zero_q` | 1 | Divide-by-zero flag. |
-
-States: 0 IDLE, 1 ABS_A, 2 ABS_B, 3 COMP, 4 LAST, 5 CHANGE_SIGN, 6 FINISH. Encoding 7 is unused.
-
-External values:
-- `accum_q` (33 bits) = `imd_val_q_i[66:34]`.
-- `num_q` (32 bits) = `imd_val_q_i[31:0]`.
-- Bits 67, 33 and 32 of `imd_val_q_i` are ignored.
-
-### Derived combinational values
-
-- `sign_a` = `op_a_i[31]` AND `signed_mode_i[0]`.
-- `sign_b` = `op_b_i[31]` AND `signed_mode_i[1]`.
-- `ext_a` = {`sign_a`, `op_a_i`} (33 bits). `ext_b` = {`sign_b`, `op_b_i`} (33 bits).
-- `res_l` = `alu_adder_ext_i[32:0]`. `res_h` = `alu_adder_ext_i[33:1]`.
-- `ge`: if `accum_q[31]` equals `op_b_shift_q[31]`, then `ge` = NOT `res_h[31]`. Otherwise `ge` = `accum_q[31]`.
-- `next_rem` (32 bits) = `ge` ? `res_h[31:0]` : `accum_q[31:0]`.
-- `next_quot` (33 bits) = `ge` ? (`op_a_shift_q` OR (33'd1 << `multdiv_count_q`)) : `op_a_shift_q`.
-
-### ALU operand outputs (combinational)
-
-These depend on `operator_i` and `md_state_q`. They do **not** depend on any enable or select signal.
-
-Let `p` = `op_b_shift_q[0]`. Define two 33-bit partial products:
-- `pp`: bit 32 = NOT(`op_a_shift_q[32]` AND `p`); bits [31:0] = `op_a_shift_q[31:0]` AND {32 copies of `p`}.
-- `pp_last`: the bitwise inverse of `pp`. That is, bit 32 = `op_a_shift_q[32]` AND `p`; bits [31:0] = NOT(`op_a_shift_q[31:0]` AND replicated `p`).
-
-| `operator_i` | state | `alu_operand_a_o` | `alu_operand_b_o` |
-|---|---|---|---|
-| 0 | any | `accum_q` | `pp` |
-| 1 | 4 | `accum_q` | `pp_last` |
-| 1 | others | `accum_q` | `pp` |
-| 2, 3 | 0 | 33'h1 | {~`op_b_i`, 1'b1} |
-| 2, 3 | 1 | 33'h1 | {~`op_a_i`, 1'b1} |
-| 2, 3 | 2 | 33'h1 | {~`op_b_i`, 1'b1} |
-| 2, 3 | 5 | 33'h1 | {~`accum_q[31:0]`, 1'b1} |
-| 2, 3 | 3, 4, 6, 7 | {`accum_q[31:0]`, 1'b1} | {~`op_b_shift_q[31:0]`, 1'b1} |
-
-### Next-value logic (combinational)
-
-The defaults are:
-- Every local register's next value equals its current value.
-- `accum_d` = `accum_q`.
-- `num_d` = `num_q`.
-- `hold` = 0.
-
-The table below applies **only when `mult_sel_i` OR `div_sel_i` is 1**. Otherwise the defaults stand. The behaviour is chosen by state and the current `operator_i`. The selects and enables do not have to agree with the operator.
-
-**State 0 (IDLE).** The next count is 31 for every operator.
-
-| op | Actions | Next state |
-|---|---|---|
-| 0 | `op_a_shift` ← `ext_a` << 1 (truncated to 33 bits). `accum_d` = {NOT(`sign_a` AND `op_b_i[0]`), `op_a_i` AND rep32(`op_b_i[0]`)}. `op_b_shift` ← `ext_b` >> 1 (logical, zero fill). | 4 if `data_ind_timing_i`=0 and (`ext_b` >> 1) = 0; else 3 |
-| 1 | `op_a_shift` ← `ext_a`. `accum_d` = {1'b1, NOT(`sign_a` AND `op_b_i[0]`), `op_a_i[31:1]` AND rep31(`op_b_i[0]`)}. `op_b_shift` ← `ext_b` >> 1. | 3 |
-| 2 | `accum_d` = all 33 bits ones. `div_by_zero` ← `equal_to_zero_i`. | 6 if `data_ind_timing_i`=0 and `equal_to_zero_i`=1; else 1 |
-| 3 | `accum_d` = `ext_a`. `div_by_zero` is unchanged. | same rule as op 2 |
-
-**State 1 (ABS_A), any operator.**
-- `op_a_shift` ← 0.
-- `num_d` = `sign_a` ? `alu_adder_i` : `op_a_i`.
-- Next state 2.
-
-**State 2 (ABS_B), any operator.**
-- `accum_d` = {32'b0, `num_q[31]`}.
-- `op_b_shift` ← {1'b0, `sign_b` ? `alu_adder_i` : `op_b_i`}.
-- Next state 3.
-
-**State 3 (COMP).** The next count is `multdiv_count_q` − 1, modulo 32, for every operator. "Count done" below means the *current* count equals 1. A current count of 0 wraps to 31 and does not count as done.
-
-| op | Actions | Next state |
-|---|---|---|
-| 0 | `accum_d` = `res_l`. `op_a_shift` ← `op_a_shift_q` << 1. `op_b_shift` ← `op_b_shift_q` >> 1. | 4 if count done, or if `data_ind_timing_i`=0 and the *new* shifted `op_b` value is 0; else 3 |
-| 1 | `accum_d` = `res_h`. `op_b_shift` ← `op_b_shift_q` >> 1. `op_a_shift` is held. | 4 if count done; else 3 |
-| 2, 3 | `accum_d` = {`next_rem`, `num_q[n]`}, where `n` is the *decremented* count. `op_a_shift` ← `next_quot` (which uses the current count). `op_b_shift` is held. | 4 if count done; else 3 |
-
-**State 4 (LAST).** The count and shift registers are held.
-
-| op | `accum_d` | Next state | `hold` |
-|---|---|---|---|
-| 0, 1 | `res_l` | 0 | NOT `multdiv_ready_id_i` |
-| 2 | `next_quot` | 5 | 0 |
-| 3 | {1'b0, `next_rem`} | 5 | 0 |
-
-**State 5 (CHANGE_SIGN).** The next state is 6.
-- op 2: if (`sign_a` XOR `sign_b`) AND NOT `div_by_zero_q`, then `accum_d` = {1'b0, `alu_adder_i`}; else it is `accum_q`.
-- op 3: if `sign_a`, then `accum_d` = {1'b0, `alu_adder_i`}; else it is `accum_q`.
-- op 0 and 1: `accum_d` = `accum_q`.
-
-**State 6 (FINISH), any operator.** The next state is 0 and `hold` = NOT `multdiv_ready_id_i`.
-
-**State 7.** The next state is 0 and everything else keeps its default.
-
-### Register update
-
-At the rising edge, all five local registers load their next values only if (`mult_en_i` OR `div_en_i`) AND NOT `hold`. Call this term `en`. Otherwise they all hold. Reset overrides this asynchronously.
-
-### Other outputs (all combinational)
-
-| Output | Value |
+| `operator_i` | Operation |
 |---|---|
-| `imd_val_d_o[67:34]` | {1'b0, `accum_d`} |
-| `imd_val_d_o[33:0]` | {2'b00, `num_d`} |
-| `imd_val_we_o[0]` | NOT `hold`. It is **not** gated by enables or selects, so it is 1 when idle. |
-| `imd_val_we_o[1]` | `en`. It is 1 in any state when an enable is high and `hold` is 0, even if no select is high. |
-| `valid_o` | 1 if state = 6, or if state = 4 and `operator_i` is 0 or 1. It is independent of enables, selects and ready. |
-| `multdiv_result_o` | `div_en_i` ? `accum_q[31:0]` : `alu_adder_ext_i[31:0]`. The choice depends only on `div_en_i`, not on `operator_i`. |
+| 0 | MULL (low product) |
+| 1 | MULH (high product) |
+| 2 | DIV (quotient) |
+| 3 | REM (remainder) |
 
-### Timing and handshake
+`signed_mode_i[0]` makes `op_a_i` signed, and `signed_mode_i[1]` makes `op_b_i` signed. Define sa = `op_a_i[31]` & `signed_mode_i[0]` and sb = `op_b_i[31]` & `signed_mode_i[1]`. The 33-bit extended operands are EA = {sa, `op_a_i`} and EB = {sb, `op_b_i`}.
 
-These latencies assume steady inputs, selects and enables high, and ready high. They count cycles from the IDLE cycle through the `valid_o` cycle, inclusive.
+## Behaviour and timing contract
 
-| Operation | Cycles |
-|---|---|
-| MULL with `data_ind_timing_i`=1 | 33 (0, then 31 cycles of 3, then 4) |
-| MULL with early exit | 2 to 33; it ends once the remaining multiplier bits are zero |
-| MULH | always 33 |
-| DIV/REM | 37 (0, 1, 2, 31 cycles of 3, then 4, 5, 6) |
-| DIV/REM by zero with `data_ind_timing_i`=0 | 2 (0, 6) |
+### Advancing and stalling
 
-- A multiply result is presented in state 4 directly from the adder. A divide result is read in state 6 from `accum_q`.
-- If ready is low in a completing cycle (state 4 for multiply, or state 6) while a select is high, then `hold`=1. Both write enables are 0, the state is retained and `valid_o` stays high. When ready rises, the FSM returns to IDLE on the next edge, provided an enable is high.
-- If both selects are low, `hold`=0 and the state does not change, because the next values equal the current ones. `valid_o` still reflects the state.
-- If the enables are low but a select is high, the local registers freeze. The combinational outputs, including `imd_val_d_o`, still show the computed next values, and `imd_val_we_o[0]` still follows NOT `hold`.
+"Selected" means `mult_sel_i | div_sel_i`. "Enabled" means `mult_en_i | div_en_i`. The two selects, and the two enables, are interchangeable except where `multdiv_result_o` uses `div_en_i`.
 
-### Corner cases
+A **stall** is a cycle that is selected, has `multdiv_ready_id_i`=0, and is either a Done cycle, or a Final cycle with `operator_i` 0 or 1.
 
-- Changing `operator_i` mid-operation immediately changes the operand muxes, the next-value behaviour and `valid_o`. For example, switching to a multiply operator in state 4 makes `valid_o` high. State 1 or 2 can be traversed with any operator.
-- `div_by_zero_q` is written only by a DIV (op 2) in IDLE with a select and `en` active. REM leaves the previous value.
-- With `data_ind_timing_i`=1, divide-by-zero runs the full sequence. The `div_by_zero_q` flag suppresses quotient negation.
+The operation **advances** at a rising edge only if it is selected, enabled and not stalled. Otherwise its position and all history below are retained. Dropping select or enable pauses the operation; it does not abort it. Only reset aborts.
 
-### Submodules
+### Operation timeline
 
-None.
+Each cycle has one position. All decisions use the inputs of the current cycle, including `operator_i`, which may differ from the value at the start. The position changes only on advancing edges. After reset it is Start.
 
-### Use in the design
+- **Start:**
+  - With operator 0, the next cycle is Final if `data_ind_timing_i`=0 and EB[32:1]=0. Otherwise it is an Iteration.
+  - With operator 1, the next cycle is an Iteration.
+  - With operator 2 or 3, the next cycle is Done if `data_ind_timing_i`=0 and `equal_to_zero_i`=1. Otherwise it is Prep-A.
+- **Prep-A**, then **Prep-B**, then Iteration, one advance each, for any operator.
+- **Iteration:** at most 31 per operation. The 31st is always followed by Final. With operator 0 and `data_ind_timing_i`=0, Final also follows as soon as the multiplier/divisor term (below), shifted right by one, is zero.
+- **Final:** with operator 0 or 1, the next cycle is Start. With operator 2 or 3, it is Sign.
+- **Sign**, then **Done**, for any operator.
+- **Done:** the next cycle is Start.
 
-`design/ibex_ex_block.v` (`ibex_ex_block`) instantiates this module as `multdiv_i`, in the generate branch for the slow multiplier option (the other branch uses `ibex_multdiv_fast`). The connections are:
+Unstalled full latency, counting the Start cycle as cycle 0:
+- A multiply reaches Final in cycle 32, or as early as cycle 1 for MULL early exit.
+- A divide has Final in cycle 34 and Done in cycle 36.
+- A zero divisor without constant timing reaches Done in cycle 1.
 
-| Module port | Connected to |
-|---|---|
-| `clk_i`, `rst_ni`, `mult_en_i`, `div_en_i`, `mult_sel_i`, `div_sel_i`, `data_ind_timing_i`, `imd_val_q_i`, `multdiv_ready_id_i` | the same-named ex-block signals |
-| `operator_i`, `signed_mode_i`, `op_a_i`, `op_b_i` | `multdiv_operator_i`, `multdiv_signed_mode_i`, `multdiv_operand_a_i`, `multdiv_operand_b_i` |
-| `alu_adder_ext_i` | `alu_adder_result_ext` |
-| `alu_adder_i` | `alu_adder_result_ex_o` |
-| `equal_to_zero_i` | `alu_is_equal_result` |
-| `alu_operand_a_o`, `alu_operand_b_o` | `multdiv_alu_operand_a`, `multdiv_alu_operand_b` (to the ALU) |
-| `imd_val_d_o`, `imd_val_we_o` | `multdiv_imd_val_d`, `multdiv_imd_val_we` |
-| `valid_o` | `multdiv_valid`, which becomes `ex_valid_o` when multdiv is selected |
-| `multdiv_result_o` | `multdiv_result` |
+A new operation can start in the cycle immediately after completion.
+
+### Values that depend on history
+
+Both are 33 bits, 0 after reset, persist across operations, and change only on advancing edges, as listed.
+
+**Multiplicand/quotient term (MQ):**
+- Start with operator 0 gives 2·EA mod 2^33. Start with operator 1 gives EA.
+- Prep-A gives 0.
+- Iteration with operator 0 doubles it mod 2^33.
+- Iteration with operator 2 or 3 ORs in GE·2^p.
+- All other advances leave it unchanged.
+
+**Multiplier/divisor term (MD):**
+- Start with operator 0 or 1 gives EB logically shifted right by 1.
+- Prep-B gives {0, sb ? `alu_adder_i` : `op_b_i`}.
+- Iteration with operator 0 or 1 shifts it logically right by 1.
+- All other advances leave it unchanged.
+
+p = 31 minus the number of Iteration advances since the latest Start advance.
+
+GE is the divide comparison. If `imd_val_q_i[65]` equals MD[31], GE = NOT `alu_adder_ext_i[32]`; otherwise GE = `imd_val_q_i[65]`. The new remainder NR is GE ? `alu_adder_ext_i[32:1]` : ACC[31:0].
+
+ZD is the value of `equal_to_zero_i` at the latest Start advance with operator 2 (REM starts do not affect it). It is 0 after reset.
+
+### ALU operands (combinational, independent of select, enable and ready)
+
+For operators 0 and 1, `alu_operand_a_o` = ACC. Let T = MQ[31:0] AND (MD[0] replicated 32 times), and t = MQ[32] & MD[0]. Then `alu_operand_b_o` = {~t, T}. The exception is operator 1 in a Final cycle, which gives {t, ~T}. This applies in every position, including Start (using retained terms).
+
+For operators 2 and 3:
+
+| Position | `alu_operand_a_o` | `alu_operand_b_o` |
+|---|---|---|
+| Start | 33'd1 | {~`op_b_i`, 1} |
+| Prep-A | 33'd1 | {~`op_a_i`, 1} |
+| Prep-B | 33'd1 | {~`op_b_i`, 1} |
+| Iteration, Final, Done | {ACC[31:0], 1} | {~MD[31:0], 1} |
+| Sign | 33'd1 | {~ACC[31:0], 1} |
+
+### `imd_val_d_o` (combinational)
+
+Bit 67 and bits [33:32] are always 0.
+
+Bits [31:0] equal DVD, except in a selected Prep-A cycle, where they are sa ? `alu_adder_i` : `op_a_i`.
+
+Bits [66:34] equal ACC when not selected. When selected:
+
+| Position | Operator 0 | Operator 1 | Operator 2 | Operator 3 |
+|---|---|---|---|---|
+| Start | {~(sa & `op_b_i[0]`), `op_a_i` AND `op_b_i[0]`} | {1, ~(sa & `op_b_i[0]`), `op_a_i[31:1]` AND `op_b_i[0]`} | all ones | EA |
+| Prep-A | ACC | ACC | ACC | ACC |
+| Prep-B | {32'b0, DVD[31]} | same | same | same |
+| Iteration | `alu_adder_ext_i[32:0]` | `alu_adder_ext_i[33:1]` | {NR, DVD[p−1]} | {NR, DVD[p−1]} |
+| Final | `alu_adder_ext_i[32:0]` | `alu_adder_ext_i[32:0]` | MQ OR GE·2^p | {0, NR} |
+| Sign | ACC | ACC | (sa≠sb and ZD=0) ? {0,`alu_adder_i`} : ACC | sa ? {0,`alu_adder_i`} : ACC |
+| Done | ACC | ACC | ACC | ACC |
+
+("AND `op_b_i[0]`" means every bit is ANDed with that bit.)
+
+### Other outputs (combinational)
+
+- `imd_val_we_o[0]` = NOT stall. It is therefore 1 even when idle, unselected or disabled.
+- `imd_val_we_o[1]` = enabled AND NOT stall. It does not require select.
+- `valid_o` = 1 in any Done cycle, and in a Final cycle with `operator_i` 0 or 1. It does not depend on select, enable or ready.
+- `multdiv_result_o` = `div_en_i` ? `imd_val_q_i[65:34]` : `alu_adder_ext_i[31:0]`.
+
+## Corner cases
+
+- Reset immediately forces Start and clears MQ, MD, ZD. So `valid_o`=0, while the other outputs remain the Start-position functions of the inputs. External storage is not cleared by this module.
+- `valid_o` with ready high but enable low does not advance, so the position persists.
+- Sign handling and ZD use the Sign-cycle operands and signedness, with ZD from the Start advance.
+- Operator changes mid-operation follow the tables above literally. For example, switching to operator 2 or 3 during a multiply's Iteration goes through Final to Sign.
+- The module relies on the supplied adder values. It never adds or checks them itself.
+
+## Where it is used
+
+`design/ibex_ex_block.v` (module `ibex_ex_block`) instantiates it when the slow multiplier option of `RV32M` is chosen.
+- Enables, selects, operator, signed mode, operands, `data_ind_timing_i`, `multdiv_ready_id_i` and `imd_val_q_i` come from the execute block's inputs (driven by the decode stage).
+- `alu_adder_ext_i`, `alu_adder_i` and `equal_to_zero_i` come from the ALU's extended adder result, adder result and equality result. The ALU adder takes this module's operands.
+- `valid_o` feeds the execute-valid logic.
 
 ---
 

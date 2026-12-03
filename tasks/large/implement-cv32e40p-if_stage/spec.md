@@ -1,8 +1,8 @@
 # Implement `cv32e40p_if_stage` in cv32e40p
 
-This folder holds a large design, openhwgroup/cv32e40p (https://github.com/openhwgroup/cv32e40p), with the body of one module, `cv32e40p_if_stage`, removed. `cv32e40p_if_stage.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openhwgroup/cv32e40p (https://github.com/openhwgroup/cv32e40p), with the body of one module, `cv32e40p_if_stage`, removed. `cv32e40p_if_stage.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `cv32e40p_if_stage` is used and which submodules you can instantiate (`cv32e40p_aligner`, `cv32e40p_compressed_decoder`, `cv32e40p_prefetch_buffer`).
+The rest of the design is in `design/` and is read-only: read it to see how `cv32e40p_if_stage` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/cv32e40p_core.v` (module `cv32e40p_core`).
 
@@ -12,215 +12,134 @@ The original is SystemVerilog; every file here was converted to Verilog-2005 wit
 
 ## Purpose
 
-`cv32e40p_if_stage` is the instruction fetch (IF) stage of the CV32E40P core. It:
-
-- selects the redirect (new PC) target, including trap, interrupt and debug vectors;
-- drives the instruction memory interface through a prefetch buffer;
-- extracts 16/32-bit instructions from the fetched words (aligner) and expands compressed ones (compressed decoder);
-- holds the IF/ID pipeline registers.
-
-The module is mostly structural. Its own logic is two target multiplexers, a few handshake equations and the IF/ID registers.
+This is the instruction fetch stage of the CV32E40P core. It fetches 32-bit words from instruction memory, redirects fetching on PC changes, extracts 16-bit or 32-bit instructions (at any halfword alignment) from the word stream, expands compressed instructions, and presents one instruction at a time, with its PC, to the decode stage.
 
 ## Parameters
 
-| Parameter | Meaning | Graded value | Use inside this module |
-|---|---|---|---|
-| `COREV_PULP` | PULP ISA extension (incl. hardware loops) | 1 | passed to the prefetch buffer |
-| `PULP_OBI` | legacy PULP OBI behaviour | 0 | passed to the prefetch buffer |
-| `PULP_SECURE` | secure/user-mode support | 0 | none |
-| `FPU` | FPU present | 0 | passed to the compressed decoder |
-| `ZFINX` | float in integer registers | 0 | passed to the compressed decoder |
-
-No parameter changes the multiplexers below. In particular, the URET and hardware-loop selections are always decoded, even with `PULP_SECURE` = 0.
+| Parameter | Meaning | Graded value |
+|---|---|---|
+| `COREV_PULP` | PULP extensions, including hardware-loop redirection of fetch | 1 |
+| `PULP_OBI` | Legacy PULP OBI bus behaviour | 0 |
+| `PULP_SECURE` | Secure/user-mode support; no direct effect on this block's port behaviour | 0 |
+| `FPU` | Affects which compressed floating-point encodings are legal | 0 |
+| `ZFINX` | Floating point in integer registers; also affects compressed decoding | 0 |
 
 ## Ports
 
-**Clock and reset:** `clk` (rising edge); `rst_n` (asynchronous, active low).
+- **Clock and reset:** `clk` (rising edge) and `rst_n` (asynchronous, active low).
+- **Target sources:** `boot_addr_i`, `dm_halt_addr_i`, `dm_exception_addr_i`, `m_trap_base_addr_i`, `u_trap_base_addr_i` (upper 24 bits of a trap base), `mepc_i`, `uepc_i`, `depc_i`, `jump_target_id_i`, `jump_target_ex_i`, `hwlp_target_i`.
+- **Redirect control:** `pc_set_i` (redirect now), `pc_mux_i`, `exc_pc_mux_i`, `trap_addr_mux_i`, `m_exc_vec_pc_mux_i` and `u_exc_vec_pc_mux_i` (vector index), and `hwlp_jump_i` (hardware-loop jump).
+- **Instruction memory (OBI-style):** `instr_req_o`, `instr_addr_o`, `instr_gnt_i`, `instr_rvalid_i`, `instr_rdata_i`. `instr_err_i` and `instr_err_pmp_i` are unsupported error inputs.
+- **To decode:** `instr_valid_id_o`, `instr_rdata_id_o` (expanded instruction), `is_compressed_id_o`, `illegal_c_insn_id_o`, `pc_id_o`, `is_fetch_failed_o`.
+- **Pipeline control:** `req_i` (fetch enable), `halt_if_i`, `id_ready_i`, `clear_instr_valid_i`.
+- **Other:** `pc_if_o` (PC of the instruction currently on offer), `csr_mtvec_init_o`, `if_busy_o`, `perf_imiss_o`.
 
-**Trap and vector inputs**
-- `m_trap_base_addr_i`, `u_trap_base_addr_i`: upper 24 bits of the machine and user trap vector base.
-- `trap_addr_mux_i`: selects the machine or user set.
-- `m_exc_vec_pc_mux_i`, `u_exc_vec_pc_mux_i`: 5-bit interrupt vector index.
-- `exc_pc_mux_i`: kind of exception target.
-- `dm_halt_addr_i`, `dm_exception_addr_i`: debug module entry addresses.
+## Behaviour and timing contract, at the ports
 
-**PC redirect inputs**
-- `pc_set_i`: redirect fetch this cycle.
-- `pc_mux_i`: target selector.
-- `boot_addr_i`, `jump_target_id_i`, `jump_target_ex_i`, `mepc_i`, `uepc_i`, `depc_i`: candidate targets.
-- `hwlp_jump_i`, `hwlp_target_i`: hardware-loop jump request and target.
+### Terms
 
-**Instruction memory interface:** `instr_req_o`, `instr_addr_o`, `instr_gnt_i`, `instr_rvalid_i`, `instr_rdata_i`, `instr_err_i` (bus error), `instr_err_pmp_i` (PMP error).
+In a given cycle, *word available* means a fetched, non-stale instruction word can be used. It may come from earlier buffered responses, or combinationally from `instr_rdata_i` in the cycle of `instr_rvalid_i` (zero-latency bypass). No word is available while `pc_set_i` = 1, or while responses belonging to requests made obsolete by a redirect are still being discarded.
 
-**Pipeline control:** `req_i` (fetching enabled), `halt_if_i` (stall IF), `id_ready_i` (ID can accept), `clear_instr_valid_i` (invalidate the IF/ID instruction).
+An *advance* is a cycle with word available, `id_ready_i` = 1 and `halt_if_i` = 0.
 
-**IF/ID outputs (registered)**
-- `instr_valid_id_o`: instruction valid.
-- `instr_rdata_id_o`: decompressed instruction.
-- `is_compressed_id_o`: the original instruction was 16-bit.
-- `illegal_c_insn_id_o`: illegal compressed encoding.
-- `pc_id_o`: PC of the instruction.
-- `is_fetch_failed_o`: fetch fault flag.
+### Combinational outputs
 
-**Other outputs:** `pc_if_o` (current IF PC), `csr_mtvec_init_o` (tells the CSR file to initialise mtvec), `if_busy_o` (prefetcher busy), `perf_imiss_o` (fetch-miss performance event).
+- `csr_mtvec_init_o` = `pc_set_i` AND (`pc_mux_i` = 0).
+- `perf_imiss_o` = 1 exactly when no word is available and `pc_set_i` = 0.
+- `instr_req_o` and `instr_addr_o` can respond in the same cycle to `req_i`, `pc_set_i` and the target inputs.
+- `if_busy_o` is 1 while a fetch request is being presented or accepted requests still await responses.
+- `is_fetch_failed_o` is registered, resets to 0 and is always 0.
 
-## Behaviour
+### Instruction memory side
 
-### Trap base and vector index selection (combinational)
+- Addresses are word aligned (`instr_addr_o[1:0]` = 0).
+- New fetching requires `req_i` = 1. Sequential requests step by 4, and prefetching is bounded by limited buffering that covers both stored words and outstanding requests.
+- A request is accepted when `instr_req_o` and `instr_gnt_i` are both 1. Responses arrive in order, flagged by `instr_rvalid_i`.
+- Once presented but not granted, a request stays asserted with a stable address until granted, even if a redirect arrives meanwhile. The redirect target is requested afterwards, and the obsolete response is discarded.
+- A redirect (`pc_set_i` = 1) discards all buffered words and the responses of older requests. Fetching restarts at the target's word address. Back-to-back redirects are allowed, and the latest wins.
+- `hwlp_jump_i` redirects subsequent fetching to `hwlp_target_i` without the full flush semantics of `pc_set_i`: the instruction stream up to the loop-end instruction is preserved.
+- The exact cycle-level request, buffering, discard and hardware-loop behaviour, including under protocol-violating random `instr_gnt_i`/`instr_rvalid_i`, must be identical to the CV32E40P instruction prefetch behaviour for these parameter values, as defined by the design sources.
+- `instr_err_i` and `instr_err_pmp_i` produce no error indication toward decode.
 
-`trap_addr_mux_i` = 1 selects `u_trap_base_addr_i` and `u_exc_vec_pc_mux_i`. Every other value (0, 2, 3) selects `m_trap_base_addr_i` and `m_exc_vec_pc_mux_i`. Call the results `base` (24 bits) and `vec` (5 bits).
+### `pc_if_o` and instruction extraction
 
-### Exception target `exc_pc` (combinational)
+- `pc_if_o` is registered and resets to 0.
+- The cycle after `pc_set_i` = 1, it equals the selected target with bit 0 cleared. This has priority over everything else and ignores `halt_if_i`, `id_ready_i` and `req_i`.
+- The instruction at `pc_if_o` is compressed if its lowest two bits are not `11`. Instructions are taken from the little-endian halfword stream, so a 32-bit instruction at a PC with bit 1 set spans two successive words.
+- On an advance that delivers an instruction, `pc_if_o` increases by 2 (compressed) or 4.
+- After a redirect to a halfword address (bit 1 = 1) holding the start of a 32-bit instruction, the first advance delivers nothing: it takes in the first word and leaves `pc_if_o` unchanged. A later advance delivers the assembled instruction.
+- Some advances deliver an instruction from already-received halfwords and do not use up the offered word. This still requires a word to be available.
+- A word is used up only if `req_i` = 1 during an advance and extraction needs it. With `req_i` = 0, delivery and PC update still follow the advance rule, but the word stays offered.
+- A `hwlp_jump_i` pulse makes the PC following the current (loop-end) instruction equal `hwlp_target_i` instead of the sequential value. If no advance occurs in the pulse cycle, this is remembered, with the target, until it takes effect. `pc_set_i` overrides it. Exact alignment interactions follow the design's CV32E40P instruction alignment behaviour.
 
-| `exc_pc_mux_i` | Meaning | `exc_pc` (MSB to LSB) |
-|---|---|---|
-| 0 | exception | `base`, 8 zero bits |
-| 1 | interrupt (vectored) | `base`, one 0 bit, `vec`[4:0], two 0 bits |
-| 2 | debug halt | `dm_halt_addr_i`[31:2], 00 |
-| 3 | debug exception | `dm_exception_addr_i`[31:2], 00 |
-| 4–7 | unused | same as 0 |
+### Decode-side registered outputs
 
-### Redirect target `target` (combinational)
+All reset to 0 and change only at a clock edge (or on reset).
 
-| `pc_mux_i` | Meaning | `target` |
-|---|---|---|
-| 0 | boot | `boot_addr_i`[31:2], 00 |
-| 1 | FENCE.I | `pc_id_o` + 4 (current register value, modulo 2^32) |
-| 2 | jump (ID) | `jump_target_id_i` |
-| 3 | branch (EX) | `jump_target_ex_i` |
-| 4 | exception | `exc_pc` |
-| 5 | MRET | `mepc_i` |
-| 6 | URET | `uepc_i` |
-| 7 | DRET | `depc_i` |
-| 8 | hardware loop | `hwlp_target_i` |
-| 9–15 | unused | same as boot |
+1. If an advance delivers an instruction, then after the edge:
+   - `instr_valid_id_o` = 1 and `is_fetch_failed_o` = 0.
+   - `pc_id_o` equals that cycle's `pc_if_o`.
+   - `instr_rdata_id_o`, `is_compressed_id_o` and `illegal_c_insn_id_o` describe that instruction.
+2. Otherwise, if `clear_instr_valid_i` = 1, `instr_valid_id_o` and `is_fetch_failed_o` become 0. All other decode outputs hold.
+3. Otherwise, all hold.
 
-Both submodules that take a redirect address receive `target` with **bit 0 forced to 0**; bit 1 is preserved.
+Delivery therefore has priority over clear. Latency from an advance to the decode outputs is one cycle. `req_i` does not gate this capture.
 
-### `csr_mtvec_init_o`
+## Port encodings
 
-It is 1 exactly when `pc_set_i` = 1 and `pc_mux_i` = 0. It is not asserted for the unused codes 9–15, even though they produce the boot target. It does not depend on `req_i`.
+### Redirect target by `pc_mux_i`
 
-### Handshake logic (combinational)
-
-Here `fetch_valid` comes from the prefetch buffer, and `aligner_ready` and `instr_valid` come from the aligner.
-
-| Signal | Value |
+| `pc_mux_i` | Target |
 |---|---|
-| `if_ready` | `fetch_valid` AND `id_ready_i` |
-| `if_valid` | `if_ready` AND NOT `halt_if_i` |
-| `branch_req` | equal to `pc_set_i`, regardless of `req_i`, stalls or `fetch_valid` |
-| `fetch_ready` | `aligner_ready` if (NOT `pc_set_i`) AND `fetch_valid` AND `req_i` AND `if_valid`; otherwise 0 |
-| `perf_imiss_o` | (NOT `fetch_valid`) AND (NOT `pc_set_i`) |
-| `if_busy_o` | the prefetch buffer's `busy_o` |
+| 0 (boot) | {`boot_addr_i[31:2]`, 00} |
+| 1 (fence.i) | `pc_id_o` + 4, modulo 2^32 |
+| 2 (jump) | `jump_target_id_i` |
+| 3 (branch) | `jump_target_ex_i` |
+| 4 (exception) | trap target below |
+| 5 (mret) | `mepc_i` |
+| 6 (uret) | `uepc_i` |
+| 7 (dret) | `depc_i` |
+| 8 (hardware loop) | `hwlp_target_i` |
+| 9–15 | same as boot |
 
-`req_i` and `pc_set_i` gate only `fetch_ready` as shown. They do not gate `if_valid`.
+Bit 0 of every target is cleared.
 
-### IF/ID registers
+### Trap target
 
-All six outputs are flip-flops with asynchronous active-low reset. All reset to 0 (`instr_rdata_id_o` and `pc_id_o` are all zeros).
+`trap_addr_mux_i` = 1 selects `u_trap_base_addr_i` and `u_exc_vec_pc_mux_i`. Values 0, 2 and 3 select the machine inputs.
 
-At each rising edge out of reset, in priority order:
+| `exc_pc_mux_i` | Trap target |
+|---|---|
+| 0 (exception) | {base[23:0], 8'h00} |
+| 1 (interrupt) | {base[23:0], 0, index[4:0], 00} |
+| 2 (debug halt) | {`dm_halt_addr_i[31:2]`, 00} |
+| 3 (debug exception) | {`dm_exception_addr_i[31:2]`, 00} |
+| 4–7 | same as 0 |
 
-1. **Load**, when `if_valid` AND `instr_valid`:
-   - `instr_valid_id_o` becomes 1;
-   - `instr_rdata_id_o` takes the compressed decoder's `instr_o`;
-   - `is_compressed_id_o` takes its `is_compressed_o`;
-   - `illegal_c_insn_id_o` takes its `illegal_instr_o`;
-   - `pc_id_o` takes the current `pc_if_o`;
-   - `is_fetch_failed_o` becomes 0.
-2. **Clear**, otherwise when `clear_instr_valid_i` = 1:
-   - `instr_valid_id_o` becomes 0;
-   - `is_fetch_failed_o` takes the internal `fetch_failed`, which is the constant 0 (PMP fetch faults are unsupported);
-   - all other registers hold.
-3. **Hold** otherwise.
+### Instruction expansion
 
-As a result, `is_fetch_failed_o` is always 0 in practice.
-
-## Timing
-
-- An instruction accepted by the load condition appears on the IF/ID outputs in the next cycle. It stays there until another load or a clear.
-- `branch_req`, `csr_mtvec_init_o` and `perf_imiss_o` react in the same cycle as `pc_set_i`. Redirect effects on `pc_if_o`, `instr_req_o` and `instr_addr_o` follow the submodules' own timing.
-- The memory request/grant/rvalid protocol is handled entirely inside the prefetch buffer.
+- For a 32-bit instruction: `instr_rdata_id_o` is the unchanged 32 bits, and both flags are 0.
+- For a compressed instruction: `is_compressed_id_o` = 1, and `instr_rdata_id_o` is its RV32C expansion to 32 bits. `illegal_c_insn_id_o` marks illegal or reserved encodings.
+- The mapping must be bit-exact with the design's CV32E40P RVC expansion definition for `FPU` = 0 and `ZFINX` = 0. This includes the data output for illegal encodings and any dependence on the upper 16 bits.
 
 ## Corner cases
 
-- A load wins over a simultaneous `clear_instr_valid_i`.
-- A load can occur while `pc_set_i` = 1 or `req_i` = 0, if `if_valid` and `instr_valid` are true. Do not add extra gating.
-- `halt_if_i` = 1 or `id_ready_i` = 0 prevents loads and forces `fetch_ready` to 0. Clear still works.
-- FENCE.I in a cycle that also loads uses the old `pc_id_o` for the target.
-- `hwlp_jump_i` and `hwlp_target_i` go to the submodules unmodified (bit 0 is not cleared), independently of `pc_set_i` and `pc_mux_i`.
-- Inputs are not constrained: unused selector codes and simultaneous controls must behave as described.
-
-## Submodules
-
-Instantiate these three existing modules. The instance names shown are recommended, as they help equivalence checking.
-
-**`cv32e40p_prefetch_buffer`** (instance `prefetch_buffer_i`), parameters `PULP_OBI` and `COREV_PULP` passed through:
-
-| Submodule port | Connected to |
-|---|---|
-| `clk`, `rst_n`, `req_i` | same-named ports |
-| `branch_i` | `branch_req` |
-| `branch_addr_i` | `target` with bit 0 = 0 |
-| `hwlp_jump_i`, `hwlp_target_i` | same-named ports |
-| `fetch_ready_i` | `fetch_ready` |
-| `fetch_valid_o` | `fetch_valid` |
-| `fetch_rdata_o` | `fetch_rdata` (32 bits) |
-| `instr_req_o`, `instr_addr_o`, `instr_gnt_i`, `instr_rvalid_i`, `instr_rdata_i`, `instr_err_i`, `instr_err_pmp_i` | same-named ports |
-| `busy_o` | `if_busy_o` |
-
-**`cv32e40p_aligner`** (instance `aligner_i`), no parameter overrides:
-
-| Submodule port | Connected to |
-|---|---|
-| `clk`, `rst_n` | same-named ports |
-| `fetch_valid_i` | `fetch_valid` |
-| `aligner_ready_o` | `aligner_ready` |
-| `if_valid_i` | `if_valid` |
-| `fetch_rdata_i` | `fetch_rdata` |
-| `instr_aligned_o` | `instr_aligned` (32 bits) |
-| `instr_valid_o` | `instr_valid` |
-| `branch_addr_i` | `target` with bit 0 = 0 |
-| `branch_i` | `branch_req` |
-| `hwlp_addr_i` | `hwlp_target_i` |
-| `hwlp_update_pc_i` | `hwlp_jump_i` |
-| `pc_o` | `pc_if_o` |
-
-**`cv32e40p_compressed_decoder`** (instance `compressed_decoder_i`), parameters `FPU` and `ZFINX` passed through:
-
-| Submodule port | Connected to |
-|---|---|
-| `instr_i` | `instr_aligned` |
-| `instr_o` | decompressed instruction, used for the load |
-| `is_compressed_o` | used for the load |
-| `illegal_instr_o` | used for the load |
+- With `pc_set_i` = 1, no instruction is delivered, `perf_imiss_o` = 0, and `clear_instr_valid_i` still acts.
+- Target selection inputs matter for redirection only when `pc_set_i` = 1. `hwlp_target_i` also matters with `hwlp_jump_i`.
+- A fence.i target uses the value of `pc_id_o` before that edge.
+- `halt_if_i` or `id_ready_i` = 0 blocks delivery and sequential PC change, but not memory responses or prefetching.
+- Reset clears all history, including pending redirects, buffered words and hardware-loop jumps.
 
 ## Where it is used
 
-`design/cv32e40p_core.v`, module `cv32e40p_core`, instantiates it as `if_stage_i` and passes all five parameters through.
+It is instantiated once, as `if_stage_i` in `design/cv32e40p_core.v` (module `cv32e40p_core`):
 
-| Port(s) | Driven by / connected to in the core |
-|---|---|
-| `rst_n` | `rst_ni` |
-| `boot_addr_i`, `dm_exception_addr_i`, `dm_halt_addr_i` | the core inputs of the same names |
-| `m_trap_base_addr_i`, `u_trap_base_addr_i` | `mtvec`, `utvec` |
-| `trap_addr_mux_i` | `trap_addr_mux` |
-| `req_i` | `instr_req_int` |
-| `instr_req_o`, `instr_addr_o` | `instr_req_pmp`, `instr_addr_pmp` |
-| `instr_gnt_i`, `instr_err_pmp_i` | `instr_gnt_pmp`, `instr_err_pmp` |
-| `instr_rvalid_i`, `instr_rdata_i` | core inputs |
-| `instr_err_i` | tied to 0 |
-| `pc_set_i`, `clear_instr_valid_i` | `pc_set`, `clear_instr_valid` |
-| `pc_mux_i`, `exc_pc_mux_i` | `pc_mux_id`, `exc_pc_mux_id` |
-| `m_exc_vec_pc_mux_i`, `u_exc_vec_pc_mux_i` | `m_exc_vec_pc_mux_id`, `u_exc_vec_pc_mux_id` |
-| `mepc_i`, `uepc_i`, `depc_i` | `mepc`, `uepc`, `depc` |
-| `jump_target_id_i`, `jump_target_ex_i` | `jump_target_id`, `jump_target_ex` |
-| `hwlp_jump_i`, `hwlp_target_i` | `hwlp_jump`, `hwlp_target` |
-| `halt_if_i`, `id_ready_i` | `halt_if`, `id_ready` |
-| `instr_valid_id_o`, `instr_rdata_id_o`, `is_compressed_id_o`, `illegal_c_insn_id_o` | `instr_valid_id`, `instr_rdata_id`, `is_compressed_id`, `illegal_c_insn_id` |
-| `pc_if_o`, `pc_id_o`, `is_fetch_failed_o` | `pc_if`, `pc_id`, `is_fetch_failed_id` |
-| `csr_mtvec_init_o`, `if_busy_o`, `perf_imiss_o` | `csr_mtvec_init`, `if_busy`, `perf_imiss` |
+- **Core inputs:** `clk`, `rst_ni` (to `rst_n`), the boot and debug addresses, `instr_rvalid_i` and `instr_rdata_i`.
+- **CSR file values:** `mtvec`, `utvec`, `mepc`, `uepc` and `depc`.
+- **Decode/controller signals:** `req_i` (`instr_req_int`), the PC and trap selectors, vector indices, `pc_set`, `clear_instr_valid`, `halt_if`, `id_ready` and the jump target. The EX stage supplies the branch target.
+- **Hardware-loop logic:** `hwlp_jump` and `hwlp_target`.
+- **PMP path:** `instr_gnt_i` and `instr_err_pmp_i` come from it, and the request and address outputs go to it.
+- **Constant:** `instr_err_i` is tied to 0.
 
 ---
 

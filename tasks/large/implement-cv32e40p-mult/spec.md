@@ -1,8 +1,8 @@
 # Implement `cv32e40p_mult` in cv32e40p
 
-This folder holds a large design, openhwgroup/cv32e40p (https://github.com/openhwgroup/cv32e40p), with the body of one module, `cv32e40p_mult`, removed. `cv32e40p_mult.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openhwgroup/cv32e40p (https://github.com/openhwgroup/cv32e40p), with the body of one module, `cv32e40p_mult`, removed. `cv32e40p_mult.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `cv32e40p_mult` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `cv32e40p_mult` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/cv32e40p_ex_stage.v` (module `cv32e40p_ex_stage`).
 
@@ -10,14 +10,12 @@ The original is SystemVerilog; every file here was converted to Verilog-2005 wit
 
 ## Purpose
 
-`cv32e40p_mult` is the multiplier unit of the CV32E40P execute stage. It provides:
+`cv32e40p_mult` is the multiply unit of the CV32E40P execute stage. It provides:
 
-- 32×32 multiply-accumulate and multiply-subtract (low 32 bits).
-- 16×16 sub-word multiply-accumulate with an optional rounding constant and right shift.
-- A multi-cycle "multiply high" (upper word of 32×32), sequenced by a small FSM that reuses the 16×16 datapath.
-- SIMD dot products on four bytes or two halfwords, including a complex-number (real or imaginary part) variant.
-
-All arithmetic outputs are combinational. The only state is the multiply-high FSM and a 1-bit carry register.
+- 32×32 multiply-accumulate and multiply-subtract (low 32 bits)
+- 16×16 halfword multiply/MAC with shift and optional rounding
+- a multi-cycle "multiply high" operation
+- 8-bit and 16-bit dot products, including a complex-number variant
 
 ## Parameters
 
@@ -25,200 +23,107 @@ None.
 
 ## Ports
 
-| Group | Port | Meaning |
+| Group | Ports | Meaning |
 |---|---|---|
-| Clock/reset | `clk` | Rising-edge clock. |
-| | `rst_n` | Asynchronous, active-low reset. |
-| Control | `enable_i` | Multiplier enable. It only matters for starting a multiply-high. |
-| | `operator_i` | Operation select (table below). |
-| Scalar datapath | `op_a_i`, `op_b_i` | Multiplicands. |
-| | `op_c_i` | Addend / accumulator. During multiply-high it carries the partial result from outside. |
-| | `short_subword_i` | Selects the high (1) or low (0) half of both operands in 16-bit operations. |
-| | `short_signed_i` | Bit 0: operand A is signed. Bit 1: operand B is signed. |
-| | `imm_i` | Right-shift amount for 16-bit operations; also sets the rounding constant. |
-| Dot product | `dot_op_a_i`, `dot_op_b_i` | Packed SIMD operands. |
-| | `dot_op_c_i` | Accumulator, or the pass-through half in complex mode. |
-| | `dot_signed_i` | **Bit 1: A elements are signed. Bit 0: B elements are signed.** This order is the reverse of `short_signed_i`. |
-| | `is_clpx_i` | Complex mode. It only affects the 16-bit dot product. |
-| | `clpx_shift_i` | Extra right shift (0–3) in complex mode. |
-| | `clpx_img_i` | 1: compute the imaginary part. 0: compute the real part. |
-| Outputs | `result_o` | Result (combinational). |
-| | `multicycle_o` | High in the middle steps of multiply-high. |
-| | `mulh_active_o` | High whenever the FSM is not idle. |
-| | `ready_o` | Unit ready (combinational). |
-| Handshake | `ex_ready_i` | The execute stage can advance. |
+| Clock/reset | `clk`, `rst_n` | Rising-edge clock; asynchronous, active-low reset |
+| Control | `enable_i`, `operator_i` | Request qualifier (matters only for starting multiply-high); operation select |
+| Scalar | `op_a_i`, `op_b_i`, `op_c_i`, `imm_i` | Operands, accumulator, shift amount |
+| Halfword control | `short_subword_i`, `short_signed_i` | Halfword select (both operands); `[0]` means A is signed, `[1]` means B is signed |
+| Dot product | `dot_op_a_i`, `dot_op_b_i`, `dot_op_c_i`, `dot_signed_i` | Vector operands and accumulator; `dot_signed_i[1]` means A elements are signed, `dot_signed_i[0]` means B elements are signed |
+| Complex | `is_clpx_i`, `clpx_shift_i`, `clpx_img_i` | Complex mode, extra shift, imaginary (1) or real (0) part |
+| Outputs | `result_o` | Result |
+| | `multicycle_o`, `mulh_active_o`, `ready_o` | Multiply-high progress and readiness |
+| Handshake | `ex_ready_i` | Execute stage accepts the completed result |
 
-## Behaviour
+## Behaviour and timing contract
 
-### Operator encodings and result selection
+`result_o` is combinational from the current inputs, with zero latency. It also depends on the position within a multiply-high sequence (below). No operands are captured: every cycle uses the values currently on the ports. `result_o` is **not** gated by `enable_i`.
 
-`result_o` is selected purely by `operator_i`. It does not depend on `enable_i`.
+### Multiply-high sequence
 
-| `operator_i` | Name | `result_o` |
+**Outside a sequence:** `mulh_active_o`=0 and `multicycle_o`=0. `ready_o` is 0 if `enable_i`=1 and `operator_i`=6 (combinationally), otherwise 1.
+
+A sequence starts at a rising edge (with `rst_n`=1) that ends an outside cycle having `enable_i`=1 and `operator_i`=6. That request cycle is itself still an "outside" cycle. The following cycles are:
+
+| Cycle | `mulh_active_o` | `multicycle_o` | `ready_o` | Duration |
+|---|---|---|---|---|
+| H1 | 1 | 1 | 0 | exactly one clock |
+| H2 | 1 | 1 | 0 | exactly one clock |
+| H3 | 1 | 1 | 0 | exactly one clock |
+| H4 | 1 | 0 | 1 | until a rising edge with `ex_ready_i`=1 |
+
+- H1→H2→H3→H4 advance on every clock, regardless of `enable_i`, `operator_i`, `ex_ready_i` or any other input. There is no abort or flush other than reset.
+- After the edge that leaves H4, there is always at least one outside cycle. If `enable_i`=1 and `operator_i`=6 in that cycle, `ready_o`=0 and a new sequence starts at its closing edge.
+
+### Reset
+
+`rst_n`=0 immediately (asynchronously) cancels any sequence and discards any carry history. While reset is held, no sequence starts, and all outputs behave as in an outside cycle. So `mulh_active_o`=0, `multicycle_o`=0, while `ready_o` and `result_o` remain the combinational functions described here.
+
+## Port encodings and functions
+
+`result_o` is selected by the **current** `operator_i`, even during a multiply-high sequence:
+
+| `operator_i` | Operation | `result_o` |
 |---|---|---|
-| 0 (000) | MAC32 | integer result |
-| 1 (001) | MSU32 | integer result |
-| 2 (010) | I | short result |
-| 3 (011) | IR | short result (with rounding) |
-| 4 (100) | DOT8 | byte dot product |
-| 5 (101) | DOT16 | halfword dot product / complex |
-| 6 (110) | H (multiply-high) | short result |
-| 7 (111) | unused | 0 |
+| 0 | MAC32 | (`op_c_i` + `op_a_i`·`op_b_i`) mod 2^32 |
+| 1 | MSU32 | (`op_c_i` − `op_a_i`·`op_b_i`) mod 2^32 |
+| 2 | MUL_I | halfword function |
+| 3 | MUL_IR | halfword function with rounding |
+| 4 | DOT8 | 8-bit dot product |
+| 5 | DOT16 | 16-bit dot product or complex |
+| 6 | MUL_H | halfword function |
+| 7 | unused | 0 |
 
-### Integer result (mod 2^32)
+### Halfword function (operators 2, 3, 6)
 
-- MAC32: `op_c_i + op_a_i * op_b_i`
-- MSU32: `op_c_i − op_a_i * op_b_i`
+Let A and B be the selected 16-bit halves of `op_a_i` and `op_b_i`, each sign- or zero-extended according to its signedness flag. Let R = 2^(`imm_i`−1) if `operator_i`=3 and `imm_i`>0, else R = 0. Let M = C + A·B + R, computed as a signed sum in 34 bits.
 
-### Short (16×16) datapath
+**Outside a sequence:**
+- Halves: both are the upper half if `short_subword_i`=1, else the lower half.
+- Signedness: A uses `short_signed_i[0]`, B uses `short_signed_i[1]`.
+- C is `op_c_i` sign-extended.
+- `result_o` is M[31:0] shifted right by `imm_i`. The shift is arithmetic (sign bit M[31]) if `short_signed_i[0]`=1, else logical.
 
-**Effective controls.** These depend on `mulh_active_o`, i.e. on the FSM state, and **not** on `operator_i`.
+**During a sequence**, `short_subword_i` is ignored and `imm_i` affects only R:
 
-| Control | FSM idle | FSM not idle |
-|---|---|---|
-| shift amount `sh` (5 bits) | `imm_i` | per state |
-| subword select `sub[1:0]` | both bits = `short_subword_i` | per state |
-| signedness `sg[1:0]` | `short_signed_i` | per state |
-| arithmetic-shift flag `ar` | `short_signed_i[0]` | per state |
+| Cycle | A half, signed? | B half, signed? | C | `result_o` |
+|---|---|---|---|---|
+| H1 | low, unsigned | low, unsigned | `op_c_i` zero-extended | M[31:16], zero-extended to 32 bits |
+| H2 | low, unsigned | high, `short_signed_i[1]` | `op_c_i` zero-extended | M[31:0] |
+| H3 | high, `short_signed_i[0]` | low, unsigned | see below | M[33:16], sign-extended from M[33] to 32 bits |
+| H4 | high, `short_signed_i[0]` | high, `short_signed_i[1]` | `op_c_i` zero-extended | M[31:0] |
 
-**Operands.**
+In H3, C is the 33-bit two's-complement number whose bits [31:0] are the current `op_c_i` and whose bit 32 (sign) equals bit 32 of M as evaluated during the immediately preceding H2 cycle. That H2 value uses H2's inputs, including R if `operator_i` was 3 then. `ex_ready_i` does not affect this.
 
-- A is `op_a_i[31:16]` if `sub[0]`, else `op_a_i[15:0]`. It is extended to 17 bits with bit 16 = `sg[0]` AND bit 15 of the selected half.
-- B is formed the same way from `op_b_i`, using `sub[1]` and `sg[1]`.
-- M is the signed 17×17 product, 34 bits.
+When operands are held, `operator_i`=6, and each cycle's `op_c_i` is the previous cycle's `result_o` (0 in H1), H4 yields bits [63:32] of the 64-bit product. `short_signed_i`=0 gives unsigned×unsigned, 1 gives signed A × unsigned B, and 3 gives signed×signed.
 
-**Addend C (34 bits).**
+### DOT8
 
-- FSM idle: `op_c_i` sign-extended from bit 31.
-- FSM not idle: the 33-bit value {carry register, `op_c_i`}, sign-extended to 34 bits, so bits 33 and 32 both equal the carry.
+`result_o` = (`dot_op_c_i` + Σ over the four byte lanes of a_i·b_i) mod 2^32. Each byte is extended according to `dot_signed_i`.
 
-**Rounding constant R.**
+### DOT16
 
-- When `operator_i` = 3: R = 2^(`imm_i` − 1) for `imm_i` ≥ 1, and R = 0 for `imm_i` = 0. For `imm_i` = 31, R = 0x40000000.
-- For every other operator, R = 0.
-- R depends only on `operator_i` and `imm_i`, even when the FSM is not idle (where the shift amount is not `imm_i`).
+a0/a1 and b0/b1 are the low/high halves of `dot_op_a_i`/`dot_op_b_i`, extended according to `dot_signed_i`.
 
-**Sum.** `mac` = (C + M + R) mod 2^34.
-
-**Shift.** Build a 34-bit value V:
-
-- V[31:0] = `mac[31:0]`.
-- FSM idle: V[33] = V[32] = `ar` AND `mac[31]`.
-- FSM not idle: V[33] = `ar` AND `mac[33]`, and V[32] = `ar` AND `mac[32]`.
-
-The short result is the low 32 bits of V arithmetically shifted right by `sh`, treating V as signed 34-bit.
-
-Note that when idle, only `short_signed_i[0]` controls sign filling. For example, `short_signed_i` = 2'b10 gives zero fill above bit 31.
-
-### Byte dot product (DOT8)
-
-For each of the four byte lanes k:
-
-- Take byte k of `dot_op_a_i`, signed if `dot_signed_i[1]`, otherwise unsigned.
-- Take byte k of `dot_op_b_i`, signed if `dot_signed_i[0]`, otherwise unsigned.
-- Multiply the two.
-
-The result is the sum of the four products plus `dot_op_c_i`, mod 2^32. `is_clpx_i` has no effect.
-
-### Halfword dot product (DOT16)
-
-**Operands.**
-
-- A0 and A1 are the low and high halves of `dot_op_a_i`, each extended to 17 bits using `dot_signed_i[1]`.
-- B0 and B1 are the low and high halves of `dot_op_b_i`, each extended to 17 bits using `dot_signed_i[0]`.
-
-**Pairing.**
-
-- If `is_clpx_i` AND `clpx_img_i`, the B halves are swapped: X = B1, Y = B0.
-- Otherwise X = B0, Y = B1.
-
-**Second A operand.** A1' is the bitwise inversion of all 17 bits of the extended A1 if `is_clpx_i` AND NOT `clpx_img_i`. As a signed 17-bit number this is −A1 − 1, including in the unsigned case. Otherwise A1' = A1.
-
-**Accumulator K (32 bits).**
-
-| `is_clpx_i` | `clpx_img_i` | K |
-|---|---|---|
-| 0 | any | `dot_op_c_i` |
-| 1 | 0 | Y sign-extended from its 17 bits to 32 (this completes the negation of A1·B1) |
-| 1 | 1 | 0 |
-
-**Sum.** S = (A0·X + A1'·Y + K) mod 2^32, with signed 17×17 products.
-
-**Output.**
-
-- `is_clpx_i` = 0: `result_o` = S.
-- `is_clpx_i` = 1: T is a 16-bit value. Take the 17-bit field `S[31:15]` as signed (sign bit `S[31]`), shift it arithmetically right by `clpx_shift_i`, and keep the low 16 bits. Thus shift 0 gives `S[30:15]`, and shift 1 gives `S[31:16]`.
-  - `clpx_img_i` = 1: `result_o` = {T, `dot_op_c_i[15:0]`}.
-  - `clpx_img_i` = 0: `result_o` = {`dot_op_c_i[31:16]`, T}.
-
-### Multiply-high FSM
-
-The states are IDLE, STEP0, STEP1, STEP2 and FINISH. Reset puts the FSM in IDLE. "save" and "clear" below control the carry register.
-
-| State | `mulh_active_o` | `multicycle_o` | `ready_o` | `sh` | `sub` | `sg` | `ar` | save / clear | Next state |
-|---|---|---|---|---|---|---|---|---|---|
-| IDLE | 0 | 0 | 0 if `enable_i` and `operator_i` = 6, else 1 | idle column above | | | | no / no | STEP0 if `enable_i` and `operator_i` = 6, else IDLE |
-| STEP0 (AL·BL) | 1 | 1 | 0 | 16 | 00 | 00 | 0 | no / no | STEP1 |
-| STEP1 (AL·BH) | 1 | 1 | 0 | 0 | 10 | {`short_signed_i[1]`, 0} | 1 | yes / no | STEP2 |
-| STEP2 (AH·BL) | 1 | 1 | 0 | 16 | 01 | {0, `short_signed_i[0]`} | 1 | yes / yes | FINISH |
-| FINISH (AH·BH) | 1 | 0 | 1 | 0 | 11 | `short_signed_i` | 0 | no / no | IDLE if `ex_ready_i`, else FINISH |
-
-Any spare state-register code, which is unreachable from reset, should behave as follows: hold its state, with `mulh_active_o` = 1, `multicycle_o` = 0, `ready_o` = 0, `sh` = 0, `sub` = 00, `sg` = 00, `ar` = 0, and no save or clear.
-
-Once started, the sequence ignores `enable_i` and `operator_i`. STEP0 to STEP2 also ignore `ex_ready_i`. All operand and `short_signed_i` values are used live in each cycle; nothing is latched.
-
-### Carry register (1 bit, reset value 0)
-
-At each rising clock edge, in priority order:
-
-1. If the current state has "save": load (NOT clear) AND `mac[32]`. So STEP1 loads `mac[32]`, and STEP2 loads 0. This happens regardless of `ex_ready_i`.
-2. Else if `ex_ready_i`: load 0.
-3. Else: hold.
-
-The register only affects the datapath while the FSM is not idle. This includes STEP0 and FINISH.
-
-## Timing
-
-- Every operation except multiply-high is zero-latency combinational, with `ready_o` = 1 while the FSM is idle.
-- Multiply-high:
-  - Cycle 0 (IDLE with the start condition): `ready_o` = 0.
-  - Cycles 1–3: STEP0 to STEP2.
-  - Cycle 4: FINISH, with `ready_o` = 1 and the final upper word on `result_o`, provided `operator_i` still selects the short result.
-- FINISH persists until a cycle with `ex_ready_i` = 1; the FSM is IDLE in the following cycle. If the start condition still holds there, a new sequence begins immediately.
-- The module holds no partial product. The surrounding pipeline must return each step's `result_o` on `op_c_i` in the next cycle.
+- `is_clpx_i`=0: `result_o` = (`dot_op_c_i` + a0·b0 + a1·b1) mod 2^32. `clpx_img_i` and `clpx_shift_i` are ignored.
+- `is_clpx_i`=1: S is taken mod 2^32, and `dot_op_c_i` is not added into it.
+  - `clpx_img_i`=0: S = a0·b0 − a1·b1.
+  - `clpx_img_i`=1: S = a0·b1 + a1·b0.
+  - X is the low 16 bits of (signed 17-bit value S[31:15], arithmetically shifted right by `clpx_shift_i`, 0–3).
+  - Real (`clpx_img_i`=0): `result_o` = {`dot_op_c_i[31:16]`, X}.
+  - Imaginary (`clpx_img_i`=1): `result_o` = {X, `dot_op_c_i[15:0]`}.
 
 ## Corner cases
 
-- While `rst_n` is low, the FSM is IDLE and the carry is 0, asynchronously. The combinational outputs still follow the inputs, so `ready_o` = 0 if `enable_i` and `operator_i` = 6.
-- If `operator_i` changes mid-sequence, `result_o` follows the new operator. For operators 2, 3 and 6 it uses the FSM-overridden short controls, and operator 3 also adds R. The integer and dot results are unaffected by the FSM.
-- In IDLE with `operator_i` = 6, `result_o` is the ordinary short result using the input controls.
-- Unsigned DOT16 products can exceed the signed 32-bit range. They simply wrap mod 2^32 before the complex-mode field extraction.
-
-## Submodules
-
-None. All logic, including the multipliers, is internal.
+- `is_clpx_i` affects only operator 5.
+- `enable_i`=0 never starts a sequence, but results are still driven.
+- `ex_ready_i` has no effect on outputs outside H4's exit. A request cycle starts a sequence even if `ex_ready_i`=0.
+- During H1–H4, operators 0, 1, 4, 5 and 7 give their normal results. Operator 2 uses the sequence table with R = 0.
+- All additions wrap; there is no saturation or overflow flag.
 
 ## Where it is used
 
-It is instantiated once, as `mult_i`, in `design/cv32e40p_ex_stage.v` (module `cv32e40p_ex_stage`).
-
-| Port | Connection |
-|---|---|
-| `clk`, `rst_n` | stage clock and reset |
-| `enable_i` | `mult_en_i` |
-| `operator_i` | `mult_operator_i` |
-| `short_subword_i` | `mult_sel_subword_i` |
-| `short_signed_i` | `mult_signed_mode_i` |
-| `op_a_i`, `op_b_i`, `op_c_i` | `mult_operand_a_i`, `mult_operand_b_i`, `mult_operand_c_i` |
-| `imm_i` | `mult_imm_i` |
-| `dot_op_a_i`, `dot_op_b_i`, `dot_op_c_i` | `mult_dot_op_a_i`, `mult_dot_op_b_i`, `mult_dot_op_c_i` |
-| `dot_signed_i` | `mult_dot_signed_i` |
-| `is_clpx_i`, `clpx_shift_i`, `clpx_img_i` | `mult_is_clpx_i`, `mult_clpx_shift_i`, `mult_clpx_img_i` |
-| `ex_ready_i` | the stage's own `ex_ready_o` |
-| `result_o` | `mult_result` |
-| `multicycle_o` | stage output `mult_multicycle_o` |
-| `mulh_active_o` | `mulh_active` |
-| `ready_o` | `mult_ready` |
+It is instantiated as `mult_i` in `design/cv32e40p_ex_stage.v` (module `cv32e40p_ex_stage`). `enable_i`, `operator_i`, the operands and the mode inputs come from the stage's corresponding `mult_*_i` ports, which are driven by the decode stage. `ex_ready_i` is the stage's own `ex_ready_o`. `result_o`, `ready_o`, `multicycle_o` and `mulh_active_o` connect to the stage's internal result and readiness logic and its outputs. In the core, `multicycle_o` lets intermediate results be fed back as `op_c_i`.
 
 ---
 

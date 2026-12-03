@@ -1,205 +1,117 @@
 # Implement `i2c_master_wbs_16` in verilog_i2c
 
-This folder holds a large design, alexforencich/verilog-i2c (https://github.com/alexforencich/verilog-i2c), with the body of one module, `i2c_master_wbs_16`, removed. `i2c_master_wbs_16.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, alexforencich/verilog-i2c (https://github.com/alexforencich/verilog-i2c), with the body of one module, `i2c_master_wbs_16`, removed. `i2c_master_wbs_16.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `i2c_master_wbs_16` is used and which submodules you can instantiate (`axis_fifo`, `i2c_master`).
+The rest of the design is in `design/` and is read-only: read it to see how `i2c_master_wbs_16` is used. You may instantiate modules from `design/`.
 
-It is the top module of this design configuration; its submodules are in `design/`.
+It is the top module of this design configuration.
 
 Graded at parameter values: `DEFAULT_PRESCALE = 1`, `FIXED_PRESCALE = 0`, `CMD_FIFO = 1`, `CMD_FIFO_DEPTH = 32`, `WRITE_FIFO = 1`, `WRITE_FIFO_DEPTH = 32`, `READ_FIFO = 1`, `READ_FIFO_DEPTH = 32` (the defaults in the header). The module only has to be correct at these values.
 
 ## Purpose
 
-`i2c_master_wbs_16` is a 16-bit Wishbone slave wrapper around the I2C master core `i2c_master`. A host uses four registers (status, command, data, prescale) to queue I2C commands and write data, read received data, check status and set the clock prescaler. Commands, write data and read data are each buffered in an `axis_fifo`. The wrapper holds only the bus-interface logic, a few holding registers and the sticky flags. All I2C protocol behaviour comes from `i2c_master`.
+`i2c_master_wbs_16` is an I2C bus master controlled through a 16-bit Wishbone slave port. The host queues commands and write bytes, reads received bytes, polls status and sets the bit-rate prescale.
 
 ## Parameters
 
-| Parameter | Meaning | Graded value |
-|---|---|---|
-| DEFAULT_PRESCALE | Initial and reset value of the 16-bit prescale register | 1 |
-| FIXED_PRESCALE | If nonzero, bus writes to the prescale register are ignored | 0 |
-| CMD_FIFO | If nonzero, instantiate the command FIFO | 1 |
-| CMD_FIFO_DEPTH | DEPTH of the command FIFO | 32 |
-| WRITE_FIFO | If nonzero, instantiate the write-data FIFO | 1 |
-| WRITE_FIFO_DEPTH | DEPTH of the write-data FIFO | 32 |
-| READ_FIFO | If nonzero, instantiate the read-data FIFO | 1 |
-| READ_FIFO_DEPTH | DEPTH of the read-data FIFO | 32 |
-
-When a FIFO enable is 0, the intended behaviour is a direct wire-through of that stream (data, last, valid forward and ready backward) between the holding registers or host side and `i2c_master`. These configurations are not graded.
+| Name | Meaning (graded value) |
+|---|---|
+| DEFAULT_PRESCALE | Prescale value after reset (1) |
+| FIXED_PRESCALE | If nonzero, host writes cannot change prescale (0) |
+| CMD_FIFO, CMD_FIFO_DEPTH | Enable and depth of the command queue (1, 32) |
+| WRITE_FIFO, WRITE_FIFO_DEPTH | Enable and depth of the transmit byte queue (1, 32) |
+| READ_FIFO, READ_FIFO_DEPTH | Enable and depth of the receive byte queue (1, 32) |
 
 ## Ports
 
-- **Clock and reset:** `clk` (all logic is rising-edge) and `rst` (synchronous, active high).
-- **Wishbone slave:**
-  - `wbs_adr_i`: register address.
-  - `wbs_dat_i` / `wbs_dat_o`: write and read data.
-  - `wbs_we_i`: 1 for write, 0 for read.
-  - `wbs_sel_i`: byte lane selects. Bit 0 is bits 7:0, bit 1 is bits 15:8.
-  - `wbs_stb_i`, `wbs_cyc_i`: a bus access is active only when both are 1.
-  - `wbs_ack_o`: acknowledge.
-- **I2C:** `i2c_scl_i`, `i2c_sda_i` are line inputs. `i2c_scl_o`, `i2c_sda_o` are line outputs. `i2c_scl_t`, `i2c_sda_t` are tristate controls. All six connect directly to `i2c_master`.
+- **Clock and reset:** `clk` (rising edge); `rst` (synchronous, active high).
+- **Wishbone:** `wbs_adr_i`, `wbs_dat_i`, `wbs_dat_o`, `wbs_we_i`, `wbs_sel_i` (bit 0 is the low byte, bit 1 the high byte), `wbs_stb_i`, `wbs_cyc_i`, `wbs_ack_o`.
+- **I2C (open drain):** `i2c_scl_i` and `i2c_sda_i` are the sensed lines. `i2c_scl_o` and `i2c_sda_o` drive them (0 pulls low, 1 releases). `i2c_scl_t` and `i2c_sda_t` are the matching tristate controls.
 
-## Submodules and connections
+## Behaviour and timing contract
 
-Reuse the design's `i2c_master` and `axis_fifo`. To help the formal equivalence check, use the instance names and the register and net names given below.
+### Normative library behaviour
 
-### `i2c_master`, instance `i2c_master_inst` (default parameters)
+Cycle-exact I2C behaviour (all four I2C outputs, command interpretation, byte handshakes, busy, bus-control, bus-active and missed-acknowledge indications) is that of the library's AXI-stream I2C master, with stop-on-idle disabled and its prescale equal to the current prescale register value. It takes commands from the command queue, transmit bytes (with last flag) from the write queue, and delivers received bytes (with last flag) to the read queue.
 
-| `i2c_master` port | Connect to |
-|---|---|
-| clk, rst | `clk`, `rst` |
-| s_axis_cmd_address, _start, _read, _write, _write_multiple, _stop, _valid | command stream output: `cmd_address_int`, `cmd_start_int`, `cmd_read_int`, `cmd_write_int`, `cmd_write_multiple_int`, `cmd_stop_int`, `cmd_valid_int` |
-| s_axis_cmd_ready | `cmd_ready_int` |
-| s_axis_data_tdata, _tvalid, _tlast | write stream output: `data_in_int`, `data_in_valid_int`, `data_in_last_int` |
-| s_axis_data_tready | `data_in_ready_int` |
-| m_axis_data_tdata, _tvalid, _tlast | read stream into the read FIFO: `data_out_int`, `data_out_valid_int`, `data_out_last_int` |
-| m_axis_data_tready | `data_out_ready_int` |
-| scl_i, scl_o, scl_t, sda_i, sda_o, sda_t | the matching `i2c_*` ports |
-| busy, bus_control, bus_active, missed_ack | `busy_int`, `bus_control_int`, `bus_active_int`, `missed_ack_int` |
-| prescale | `prescale_reg` |
-| stop_on_idle | constant 0 |
+Each queue has the cycle-level latency, capacity, ready/valid, reset and idle-output behaviour of the library's AXI-stream FIFO at the given depth, with default output pipelining, no frame mode, and a last flag on the two byte queues. The command queue carries the 7-bit address and five command flags. All blocks share `clk` and `rst`.
 
-### FIFOs (`axis_fifo`)
+### Wishbone handshake
 
-All three use `clk` and `rst`, with KEEP_ENABLE=0, ID_ENABLE=0, DEST_ENABLE=0, USER_ENABLE=0 and FRAME_FIFO=0. All other parameters stay at their defaults. The inputs s_axis_tkeep, tid, tdest and tuser are tied to 0. Unused outputs, including m_axis_tkeep, tid, tdest, tuser and any status outputs, are left unconnected.
+An *access* is a cycle with `wbs_cyc_i` and `wbs_stb_i` both 1.
 
-Each FIFO sits in its own unlabelled generate-if on its enable parameter, in the order command, write, read.
+- `wbs_ack_o` is registered. After each edge it is 1 only if that cycle was an access, `wbs_ack_o` was 0 during it, and `rst` was 0. A held access therefore gives ack 0,1,0,1…
+- A *first cycle* below means an access cycle with `wbs_ack_o` = 0. An *ack cycle* means an access cycle with `wbs_ack_o` = 1.
+- `wbs_dat_o` is registered. After each edge it holds the read value (table below) if that cycle was a read access, using values present during that cycle. Otherwise it is 0. This applies in ack cycles too, and **`rst` does not clear it**.
 
-| Instance | DEPTH | DATA_WIDTH | LAST_ENABLE | Input side (s_axis tdata / tvalid / tready / tlast) | Output side (m_axis tdata / tvalid / tready / tlast) |
-|---|---|---|---|---|---|
-| `cmd_fifo_inst` | CMD_FIFO_DEPTH | 12 | 0 | command word / `cmd_valid_reg` / `cmd_ready` / constant 0 | command word / `cmd_valid_int` / `cmd_ready_int` / unconnected |
-| `write_fifo_inst` | WRITE_FIFO_DEPTH | 8 | 1 | `data_in_reg` / `data_in_valid_reg` / `data_in_ready` / `data_in_last_reg` | `data_in_int` / `data_in_valid_int` / `data_in_ready_int` / `data_in_last_int` |
-| `read_fifo_inst` | READ_FIFO_DEPTH | 8 | 1 | `data_out_int` / `data_out_valid_int` / `data_out_ready_int` / `data_out_last_int` | `data_out` / `data_out_valid` / `data_out_ready_reg` / `data_out_last` |
+### Command submission
 
-The 12-bit command word, from MSB to LSB, is: address[6:0] (bits 11:5), start (4), read (3), write (2), write_multiple (1), stop (0). The input side is built from the `cmd_*_reg` registers, and the output side splits into the `cmd_*_int` nets in the same order.
+A write access to address 2 updates the stored command fields in every such cycle, first or ack: the address if `wbs_sel_i[0]`, the five flags if `wbs_sel_i[1]`. The stored fields are **not reset**, and update even while `rst` = 1.
 
-## Behaviour
+The block holds at most one pending command submission, offered to the command queue from the following cycle. Its content is always the current stored fields, so later writes alter a still-pending command.
 
-### Outputs
+- A command write with `wbs_sel_i[1]` in a first cycle makes a submission pending if any of the new flags `wbs_dat_i[12:8]` is 1. If all are 0, it cancels any pending one.
+- The same write in an ack cycle cancels any pending submission, even an unaccepted one.
+- Otherwise (including a write with only `wbs_sel_i[0]`), a pending submission persists until an edge where the queue is ready, which accepts it.
+- Reset clears it.
 
-- `wbs_dat_o` is the 16-bit register `wbs_dat_o_reg`.
-- `wbs_ack_o` is the register `wbs_ack_o_reg`.
-- The I2C outputs come straight from `i2c_master`.
+### Transmit data submission
 
-### Registers
+Only writes to address 4 with `wbs_sel_i[0]` act. They store byte = `wbs_dat_i[7:0]` and last = `wbs_sel_i[1]` AND `wbs_dat_i[9]`. There is likewise one pending submission toward the write queue. Such a write makes it pending in a first cycle and cancels it in an ack cycle. Otherwise it persists until accepted. Reset clears it. A write with only `wbs_sel_i[1]` does nothing except get acknowledged.
 
-| Register | Initial value | Reset by `rst`? |
+### Receive data
+
+A read of address 4 with `wbs_sel_i[0]`, in a first cycle in which the read queue presents a valid byte, consumes that byte. The consume request is presented to the queue during exactly the following cycle (taking effect at its ending edge), regardless of the bus inputs then. The first `wbs_dat_o` sample, and the one taken at the consuming edge if the read is still held, both show the old head. Other reads consume nothing. Reset cancels a pending consume.
+
+### Sticky flags
+
+All reset to 0.
+
+- **Missed acknowledge:** set by any cycle with the missed-ACK indication. Cleared by a write to address 0 with `wbs_sel_i[0]` and `wbs_dat_i[3]`. A simultaneous indication wins (stays 1).
+- **Command overflow:** set at a first-cycle command write with `wbs_sel_i[1]` and a nonzero flag while the command queue is not ready. Cleared by a write to address 0 with `wbs_sel_i[1]` and `wbs_dat_i[10]`.
+- **Write overflow:** set in **every** cycle (first or ack) of a write to address 4 with `wbs_sel_i[0]` while the write queue is not ready. Cleared by a write to address 0 with `wbs_sel_i[1]` and `wbs_dat_i[13]`.
+
+Clears act in both first and ack cycles.
+
+### Prescale
+
+16 bits; reset to DEFAULT_PRESCALE (reset overrides writes). When FIXED_PRESCALE = 0, a write to address 6 with `wbs_sel_i[1]` loads all of `wbs_dat_i[15:0]`, whatever `wbs_sel_i[0]` is. With only `wbs_sel_i[0]`, it loads just bits [7:0]. This happens in every such cycle.
+
+## Port encodings
+
+| `wbs_adr_i` | Read value | Write |
 |---|---|---|
-| `wbs_dat_o_reg` [15:0] | 0 | **no** |
-| `wbs_ack_o_reg` | 0 | yes, to 0 |
-| `cmd_address_reg` [6:0] | 0 | **no** |
-| `cmd_start_reg`, `cmd_read_reg`, `cmd_write_reg`, `cmd_write_multiple_reg`, `cmd_stop_reg` | 0 | **no** |
-| `cmd_valid_reg` | 0 | yes, to 0 |
-| `data_in_reg` [7:0], `data_in_last_reg` | 0 | **no** |
-| `data_in_valid_reg` | 0 | yes, to 0 |
-| `data_out_ready_reg` | 0 | yes, to 0 |
-| `prescale_reg` [15:0] | DEFAULT_PRESCALE | yes, to DEFAULT_PRESCALE |
-| `missed_ack_reg` | 0 | yes, to 0 |
-| `cmd_fifo_overflow_reg` | 0 | yes, to 0 |
-| `write_fifo_overflow_reg` | 0 | yes, to 0 |
+| 0 | Status | Clear sticky flags |
+| 2 | [6:0] address; [8] start, [9] read, [10] write, [11] write-multiple, [12] stop; others 0 | Same layout |
+| 4 | [7:0] read-queue head byte; [8] head valid; [9] head last; others 0 | [7:0] byte; [9] last |
+| 6 | prescale | prescale |
+| 1, 3, 5, 7 | 0 | ignored (still acknowledged) |
 
-Reset overrides all other updates, but only for the registers marked "yes". The registers marked "no" keep following the rules below while `rst` is high. For example, a bus write during reset still updates the command fields and data holding registers, and a read during reset still loads `wbs_dat_o_reg`.
-
-### Default next values (every cycle unless overridden below)
-
-- `wbs_dat_o_reg`: 0.
-- `wbs_ack_o_reg`: 0.
-- `data_out_ready_reg`: 0.
-- `cmd_valid_reg`: `cmd_valid_reg AND NOT cmd_ready`.
-- `data_in_valid_reg`: `data_in_valid_reg AND NOT data_in_ready`.
-- `missed_ack_reg`: `missed_ack_reg OR missed_ack_int`.
-- All other registers hold.
-
-### Bus access (`wbs_cyc_i AND wbs_stb_i`)
-
-For every address, read or write, the next `wbs_ack_o_reg` is `NOT wbs_ack_o_reg`. Below, "ack" means the current value of `wbs_ack_o_reg`. All 3 address bits are decoded, and only values 0, 2, 4 and 6 have effects. Addresses 1, 3, 5 and 7 only acknowledge, and reads of them return 0.
-
-Unless stated otherwise, the write actions below happen in **every** cycle in which the write is presented, whether ack is 0 or 1.
-
-#### Write, address 0 (status)
-
-- If `sel[0]` and `dat[3]`: next `missed_ack_reg` = `missed_ack_int`. This clears the flag, but a simultaneous new pulse keeps it set.
-- If `sel[1]` and `dat[10]`: clear `cmd_fifo_overflow_reg`.
-- If `sel[1]` and `dat[13]`: clear `write_fifo_overflow_reg`.
-
-#### Write, address 2 (command)
-
-- If `sel[0]`: `cmd_address_reg` loads `dat[6:0]`.
-- If `sel[1]`:
-  - `cmd_start_reg`, `cmd_read_reg`, `cmd_write_reg`, `cmd_write_multiple_reg` and `cmd_stop_reg` load `dat[8]`, `dat[9]`, `dat[10]`, `dat[11]` and `dat[12]` respectively.
-  - Next `cmd_valid_reg` = `NOT ack AND (dat[8] | dat[9] | dat[10] | dat[11] | dat[12])`. This **replaces** the default. So with ack=1, or with all five bits 0, a still-pending valid is cleared.
-  - `cmd_fifo_overflow_reg` is set if that new valid value is 1 and `cmd_ready` is currently 0. Otherwise it holds.
-- Without `sel[1]`, the command flags hold and `cmd_valid_reg` follows the default.
-- No combination of command bits is filtered here (for example, read together with write is passed through).
-
-#### Write, address 4 (data)
-
-Only if `sel[0]`:
-
-- `data_in_reg` loads `dat[7:0]`.
-- `data_in_last_reg` loads `dat[9]` if `sel[1]`, else 0.
-- Next `data_in_valid_reg` = `NOT ack`. This replaces the default, so ack=1 clears a pending valid.
-- `write_fifo_overflow_reg` is set if `data_in_ready` is 0. This is **not** qualified by ack.
-
-`dat[8]` and `dat[15:10]` are ignored. A write with `sel` = 2'b10 or 2'b00 changes no data state.
-
-#### Write, address 6 (prescale), only if FIXED_PRESCALE = 0
-
-| `sel` | Next `prescale_reg` |
+| Status bit | Meaning |
 |---|---|
-| 00 | hold |
-| 01 | bits 15:8 hold, bits 7:0 = `dat[7:0]` |
-| 10 or 11 | all 16 bits = `dat[15:0]` (`sel[1]` writes the whole word) |
-
-#### Reads
-
-Next `wbs_dat_o_reg` depends on the address, using current-cycle values. It does not depend on `sel` or ack.
-
-**Address 0 (status):**
-
-| Bit | Value |
-|---|---|
-| 0 | `busy_int` |
-| 1 | `bus_control_int` |
-| 2 | `bus_active_int` |
-| 3 | `missed_ack_reg` |
+| 0, 1, 2 | busy, bus control, bus active |
+| 3 | missed-acknowledge sticky |
 | 7:4 | 0 |
-| 8 | command FIFO empty = NOT `cmd_valid_int` |
-| 9 | command FIFO full = NOT `cmd_ready` |
-| 10 | `cmd_fifo_overflow_reg` |
-| 11 | write FIFO empty = NOT `data_in_valid_int` |
-| 12 | write FIFO full = NOT `data_in_ready` |
-| 13 | `write_fifo_overflow_reg` |
-| 14 | read FIFO empty = NOT `data_out_valid` |
-| 15 | read FIFO full = NOT `data_out_ready_int` |
-
-**Address 2 (command):** bits 6:0 = `cmd_address_reg`, bit 7 = 0, bits 8..12 = start, read, write, write_multiple, stop registers, bits 15:13 = 0.
-
-**Address 4 (data):** bits 7:0 = `data_out`, bit 8 = `data_out_valid`, bit 9 = `data_out_last`, bits 15:10 = 0. `data_out` and `data_out_last` are passed through even when not valid. In addition, if `sel[0]`, next `data_out_ready_reg` = `NOT ack AND data_out_valid`.
-
-**Address 6:** `prescale_reg`.
-
-Reads have no other side effects; in particular, they clear no flags. Reads of any address follow the default rules for the valid, flag and holding registers. Write cycles and idle cycles load 0 into `wbs_dat_o_reg`.
-
-## Timing and handshakes
-
-- An access presented in cycle N with ack=0 produces `wbs_ack_o`=1 and, for reads, valid `wbs_dat_o` in cycle N+1.
-- If `cyc` and `stb` stay high, ack alternates 0, 1, 0, 1. If either drops, ack is 0 in the next cycle. A new access that starts while ack happens to be 1 gets next ack = 0.
-- **Command or data push:** the valid register goes high in cycle N+1 and the FIFO accepts it in any cycle where its ready is high. If not ready, valid stays high until accepted, unless a later command write with `sel[1]` (or data write with `sel[0]`) overrides it as described above. A new write with ack=0 overwrites the holding registers and re-asserts valid.
-- If the master still presents the write in the ack cycle N+1, the FIFO sees the values registered at the end of cycle N in that cycle. The valid register then goes low in N+2 whether or not the item was accepted.
-- **Read pop:** a data read in cycle N (ack=0, `sel[0]`, valid data) captures the head word into `wbs_dat_o`. `data_out_ready_reg` is high during N+1, and the read FIFO consumes the word at the end of that cycle. It is high for one cycle per such event.
-- **Missed ACK:** a `missed_ack_int` pulse in cycle N makes `missed_ack_reg` 1 from N+1 until it is cleared by a status write or by reset.
+| 8 | command queue output not valid (empty) |
+| 9 | command queue input not ready (full) |
+| 10 | command overflow |
+| 11 | write queue output not valid |
+| 12 | write queue input not ready |
+| 13 | write overflow |
+| 14 | read queue output not valid |
+| 15 | read queue input not ready |
 
 ## Corner cases
 
-- Overflow flags are sticky. Clearing happens only through status writes (address 0) or reset. The set and clear conditions are on different addresses, so they never coincide.
-- A data write in the ack cycle with a full write FIFO still sets the write overflow flag. A command write in the ack cycle never sets the command overflow flag.
-- `cmd_ready` and `data_in_ready` are the FIFO input-side readys. The "full" status bits and the overflow logic use these. The "empty" bits for the command and write FIFOs use the FIFO output-side valids.
-- `stb` without `cyc`, or `cyc` without `stb`, is idle.
+- Read data bits [7:0] and [9] are passed through from the queue output even when bit 8 is 0. They are not forced to zero.
+- Reads never clear sticky flags. `wbs_sel_i` does not mask read data.
+- Status reads show flag values from before the sampling edge.
+- Conflicting command flags (such as read with write) are queued unchanged, and the I2C master's rules decide the effect.
+- Dropping `wbs_cyc_i` or `wbs_stb_i` does not cancel pending submissions.
 
 ## Where it is used
 
-`i2c_master_wbs_16` is the top module of this design configuration, and no other module instantiates it. All its inputs, including `rst`, the Wishbone signals and the I2C line inputs, are driven externally. In grading they are randomized every cycle, so no Wishbone protocol compliance or I2C bus behaviour may be assumed.
+It is the top module of this design configuration.
 
 ---
 

@@ -1,8 +1,8 @@
 # Implement `mor1kx_rf_cappuccino` in mor1kx
 
-This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_rf_cappuccino`, removed. `mor1kx_rf_cappuccino.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_rf_cappuccino`, removed. `mor1kx_rf_cappuccino.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_rf_cappuccino` is used and which submodules you can instantiate (`mor1kx_simple_dpram_sclk`).
+The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_rf_cappuccino` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/mor1kx_cpu_cappuccino.v` (module `mor1kx_cpu_cappuccino`).
 
@@ -10,209 +10,113 @@ Graded at parameter values: `FEATURE_FASTCONTEXTS = "NONE"`, `OPTION_RF_CLEAR_ON
 
 ## Purpose
 
-`mor1kx_rf_cappuccino` is the general-purpose register file of the Cappuccino pipeline. It holds the GPRs in two identical synchronous RAMs (one per read port, A and B) and supplies operands to two stages:
-
-- **Decode operands** (`decode_rfa_o`, `decode_rfb_o`): combinational. They are RAM read data, overridden by forwarding from the ctrl stage and from write-back.
-- **Execute operands** (`execute_rfa_o`, `execute_rfb_o`): the decode operands registered on decode advance, overridden by hazard forwarding.
-
-Register 0 has no special treatment anywhere in this module. It is written, read and forwarded like any other address.
+`mor1kx_rf_cappuccino` is the general-purpose register file of the Cappuccino pipeline. It stores the GPRs, supplies two source operands (A and B) to the decode and execute stages, and forwards in-flight results so that those operands reflect newer destination writes according to the rules below.
 
 ## Parameters
 
 | Parameter | Meaning | Graded value |
 |---|---|---|
-| `OPTION_OPERAND_WIDTH` | Data width | 32 |
-| `OPTION_RF_ADDR_WIDTH` | GPR address width | 5 |
-| `OPTION_RF_WORDS` | Number of GPRs (not used by the logic) | 32 |
-| `OPTION_RF_NUM_SHADOW_GPR` | Number of shadow register sets | 0 |
-| `OPTION_RF_CLEAR_ON_INIT` | Passed to the RAMs as `CLEAR_ON_INIT` | 0 |
-| `FEATURE_FASTCONTEXTS` | Fast context switching | "NONE" |
-| `FEATURE_DEBUGUNIT` | Debug unit present | "NONE" |
-
-The internal RAM address width, `RF_ADDR_WIDTH`, comes from the function `calc_rf_addr_width(OPTION_RF_ADDR_WIDTH, OPTION_RF_NUM_SHADOW_GPR)` in `mor1kx_utils.vh` (include it inside the module body). It is 5 at the graded values.
-
-SPR access to the GPRs exists only if `FEATURE_DEBUGUNIT != "NONE"`, `FEATURE_FASTCONTEXTS != "NONE"` or `OPTION_RF_NUM_SHADOW_GPR > 0`. **None of these holds in the graded configuration.** See "SPR outputs".
+| OPTION_OPERAND_WIDTH | Data width | 32 |
+| OPTION_RF_ADDR_WIDTH | GPR address width | 5 |
+| OPTION_RF_WORDS | Number of GPRs (need not affect behaviour) | 32 |
+| OPTION_RF_CLEAR_ON_INIT | Nonzero requests zero-initialised storage | 0 |
+| OPTION_RF_NUM_SHADOW_GPR | Number of shadow register sets | 0 |
+| FEATURE_FASTCONTEXTS | Fast context switching | "NONE" |
+| FEATURE_DEBUGUNIT | Debug unit; with the two above, enables SPR access to GPRs | "NONE" |
 
 ## Ports
 
-**Clock and reset**
-- `clk`: rising-edge clock.
-- `rst`: active-high reset. It affects only the two write-back hazard flags.
-
-**Pipeline control**
+- `clk`, `rst`: clock (rising edge) and active-high reset.
 - `padv_decode_i`: the pipeline advances from decode to execute.
-- `padv_ctrl_i`: advance into the ctrl stage. Used only by the SPR logic, so unused when graded.
-- `decode_valid_i`: qualifies capture of the held forwarding values.
-- `fetch_rf_adr_valid_i`: the fetch-stage register addresses are valid. This is the RAM read enable.
-- `pipeline_flush_i`: pipeline flush (exception, rfe and similar).
-
-**Register addresses**
-- `fetch_rfa_adr_i`, `fetch_rfb_adr_i`: RAM read addresses from fetch.
+- `padv_ctrl_i`: control-stage advance. It has no effect in the graded configuration.
+- `decode_valid_i`: qualifies live forwarding data for the execute outputs.
+- `pipeline_flush_i`: pipeline flush.
+- `fetch_rf_adr_valid_i`, `fetch_rfa_adr_i`, `fetch_rfb_adr_i`: register read request.
 - `decode_rfa_adr_i`, `decode_rfb_adr_i`: source registers of the instruction in decode.
-- `execute_rfd_adr_i`, `ctrl_rfd_adr_i`, `wb_rfd_adr_i`: destination registers in execute, ctrl and write-back.
+- `execute_rfd_adr_i`/`execute_rf_wb_i`, `ctrl_rfd_adr_i`/`ctrl_rf_wb_i`, `wb_rfd_adr_i`/`wb_rf_wb_i`: destination register and "will write / writes" flag per stage.
+- `ctrl_alu_result_i`, `result_i`: result data from the control stage and the writeback result.
+- `spr_bus_*_i`, `spr_gpr_ack_o`, `spr_gpr_dat_o`: SPR bus access.
+- `decode_rfa_o`, `decode_rfb_o`, `execute_rfa_o`, `execute_rfb_o`: operands.
 
-**Write-back indications and data**
-- `execute_rf_wb_i`, `ctrl_rf_wb_i`, `wb_rf_wb_i`: the instruction in that stage writes its destination register.
-- `result_i`: write-back stage result, which is the RAM write data.
-- `ctrl_alu_result_i`: ALU result at the ctrl stage.
+## Behaviour and timing contract
 
-**SPR bus**
-- `spr_bus_addr_i`, `spr_bus_stb_i`, `spr_bus_we_i`, `spr_bus_dat_i`: SPR request.
-- `spr_gpr_ack_o`, `spr_gpr_dat_o`: SPR acknowledge and read data.
-
-**Operand outputs**
-- `decode_rfa_o`, `decode_rfb_o`, `execute_rfa_o`, `execute_rfb_o`.
-
-## Behaviour
-
-All state updates on the rising edge of `clk`. All address matches are full-width equality. "Hold" means the register keeps its value. Ports A and B are fully independent and symmetric. Below, `x` stands for `a` or `b`.
-
-### Register RAMs
-
-There are two RAMs, A and B, with the same write port:
-- write enable = `wb_rf_wb_i`
-- write address = `wb_rfd_adr_i`
-- write data = `result_i`
-
-Writes are not gated by `rst`, `pipeline_flush_i` or any `padv` signal.
-
-Each RAM has its own read port:
-- read address = `fetch_rfx_adr_i`
-- read enable = `fetch_rf_adr_valid_i`
-
-The read data (call it `rfx_ram_o`) is registered, appears the cycle after an enabled read, and holds while the enable is low. The RAM's internal bypass is **disabled**, so a read and a write to the same address on the same edge return the old contents. The forwarding below covers that case.
-
-### Decode-stage write-back tracking (per port)
-
-There are three registers, none with a reset: `wb_to_decode_result_x` (data), `wb_to_decode_bypass_x` (1 bit) and `use_last_wb_x` (1 bit). Their update, in priority order:
-
-| Condition | `wb_to_decode_result_x` | `wb_to_decode_bypass_x` | `use_last_wb_x` |
-|---|---|---|---|
-| `fetch_rf_adr_valid_i` | `result_i` (unconditionally) | `wb_rf_wb_i` AND (`wb_rfd_adr_i` == `fetch_rfx_adr_i`) | 0 |
-| else, `wb_rf_wb_i` AND (`decode_rfx_adr_i` == `wb_rfd_adr_i`) | `result_i` | hold | 1 |
-| otherwise | hold | hold | hold |
-
-Note that the first row compares against the **fetch** address and the second against the **decode** address.
-
-### Decode outputs (combinational)
-
-`decode_rfx_o` is the first matching entry:
-
-1. If `ctrl_rf_wb_i` AND (`ctrl_rfd_adr_i` == `decode_rfx_adr_i`): `ctrl_alu_result_i`.
-2. Else if `use_last_wb_x` is 1: `wb_to_decode_result_x`. This applies even if a matching write-back is also happening in the current cycle, so the stored (older) value wins in that cycle. It also applies regardless of the current decode address.
-3. Else if `wb_rf_wb_i` AND (`wb_rfd_adr_i` == `decode_rfx_adr_i`): `result_i`.
-4. Else if `wb_to_decode_bypass_x` is 1: `wb_to_decode_result_x`.
-5. Else: `rfx_ram_o`.
-
-### Flush tracking
-
-`flushing` is a 1-bit register with no `rst` reset:
-- If `pipeline_flush_i`, it becomes 1.
-- Else if `padv_decode_i`, it becomes 0.
-- Else it holds.
-
-### Hazard flags
-
-| Flag | Reset or clear | Load condition (otherwise hold) | Loaded value |
-|---|---|---|---|
-| `execute_hazard_x` | Synchronously cleared to 0 when `pipeline_flush_i` (highest priority). `rst` has no effect. | `padv_decode_i` AND NOT `flushing` (the value of `flushing` before the edge) | `execute_rf_wb_i` AND (`execute_rfd_adr_i` == `decode_rfx_adr_i`) |
-| `ctrl_hazard_x` | None. Neither `rst` nor flush affects it. | `padv_decode_i` | `ctrl_rf_wb_i` AND (`ctrl_rfd_adr_i` == `decode_rfx_adr_i`) |
-| `wb_hazard_x` | Reset to 0 by `rst`, which has priority. The block's sensitivity is `posedge clk` followed by the `` `OR_ASYNC_RST `` macro from `mor1kx-defines.v`; use that macro so the reset style matches. Flush has no effect. | `padv_decode_i` | `wb_rf_wb_i` AND (`wb_rfd_adr_i` == `decode_rfx_adr_i`) |
-
-### Forwarding data registers (none has a reset or flush)
-
-| Register | Load condition | Value |
-|---|---|---|
-| `execute_hazard_result_r` | `decode_valid_i` | `ctrl_alu_result_i` |
-| `ctrl_hazard_result_r` | `decode_valid_i` | `result_i` |
-| `wb_hazard_result` | `padv_decode_i` | `result_i` |
-| `execute_rfa`, `execute_rfb` | `padv_decode_i` | the current `decode_rfa_o` and `decode_rfb_o` respectively, including all decode forwarding |
-
-Two combinational values are derived from these:
-- `execute_hazard_result` = `ctrl_alu_result_i` if `decode_valid_i`, else `execute_hazard_result_r`.
-- `ctrl_hazard_result` = `result_i` if `decode_valid_i`, else `ctrl_hazard_result_r`.
-
-### Execute outputs (combinational from registers and inputs)
-
-`execute_rfx_o` is the first matching entry:
-
-1. `execute_hazard_x`: `execute_hazard_result`.
-2. `ctrl_hazard_x`: `ctrl_hazard_result`.
-3. `wb_hazard_x`: `wb_hazard_result`.
-4. Otherwise: `execute_rfx`.
+A and B behave identically and independently. The text below describes A; substitute the B ports for B. "Edge" means a rising edge of `clk`, and port values "at an edge" are those sampled by it.
 
 ### SPR outputs
 
-In the graded configuration:
-- `spr_gpr_ack_o` is constant 1.
-- `spr_gpr_dat_o` is constant 0.
-- No SPR input or `padv_ctrl_i` has any effect.
+In the graded configuration, `spr_gpr_ack_o` is constantly 1 and `spr_gpr_dat_o` is constantly 0. All SPR inputs are ignored, including for writes.
 
-For completeness, when SPR access is enabled (not graded):
-- A GPR access is selected when `spr_bus_addr_i[15:9]` equals 2 and `spr_bus_stb_i` is high.
-- A write request is a selected access with `spr_bus_we_i` high.
-- A read request is a selected access with `spr_bus_we_i` low and `padv_ctrl_i` low. A 1-bit register samples the read request every cycle.
-- `spr_gpr_ack_o` = (write request AND NOT `wb_rf_wb_i`) OR (read request AND the registered read request).
-- RAM write enable is `wb_rf_wb_i` OR write request. Write-back has priority for address and data. The SPR address is `spr_bus_addr_i[RF_ADDR_WIDTH-1:0]`, and the SPR data is `spr_bus_dat_i`.
-- With shadow GPRs, the upper address bits of the pipeline read and write-back addresses are zero.
-- `spr_gpr_dat_o` is the output of a third identical RAM with the same write port, read every cycle at `spr_bus_addr_i[RF_ADDR_WIDTH-1:0]`.
+### Register writes
 
-## Timing
+At every edge with `wb_rf_wb_i`=1, GPR[`wb_rfd_adr_i`] takes `result_i`. This is independent of reset, flush, advance signals and `fetch_rf_adr_valid_i`. Register 0 is ordinary and writable. Reset does not clear registers.
 
-- A fetch address presented with `fetch_rf_adr_valid_i` yields its RAM data on the decode outputs in the next cycle. A write to that register on the same edge is supplied through `wb_to_decode_bypass_x`.
-- A write-back to the current decode source while fetch is not latching is visible combinationally in that cycle. From the next cycle it is held through `use_last_wb_x` until the next `fetch_rf_adr_valid_i`.
-- After a `padv_decode_i` edge, the execute outputs reflect the captured decode operands and the newly loaded hazard flags.
-- While `decode_valid_i` is high, a flagged execute or ctrl hazard passes the live input through. After it drops, the value sampled on the last edge with `decode_valid_i` high is used.
-- After a flush edge, the execute hazard flags are 0. The first later `padv_decode_i` edge (without flush) only clears `flushing` and leaves them 0. They can be set from the following `padv_decode_i` onwards.
+### Fetched value
+
+Let F be the most recent edge with `fetch_rf_adr_valid_i`=1. The fetched value is:
+- `result_i` at F, if at F `wb_rf_wb_i`=1 and `wb_rfd_adr_i` equalled `fetch_rfa_adr_i`;
+- otherwise the contents of GPR[`fetch_rfa_adr_i` at F] as of F.
+
+It is held until the next such edge. Later writes do not change it.
+
+### Remembered writeback
+
+A *qualifying edge* is one after F with `fetch_rf_adr_valid_i`=0, `wb_rf_wb_i`=1 and `wb_rfd_adr_i` == `decode_rfa_adr_i` (all at that edge).
+
+### `decode_rfa_o`
+
+This output is combinational in the current inputs and history. The first matching rule wins:
+
+1. If `ctrl_rf_wb_i` and `ctrl_rfd_adr_i` == `decode_rfa_adr_i`: `ctrl_alu_result_i`.
+2. Else, if any qualifying edge has occurred since F: `result_i` as it was at the most recent qualifying edge. This persists until the next fetch-valid edge, even if `decode_rfa_adr_i` has since changed. It also beats a matching writeback in the current cycle.
+3. Else, if `wb_rf_wb_i` and `wb_rfd_adr_i` == `decode_rfa_adr_i`: current `result_i`.
+4. Else: the fetched value.
+
+`execute_rf_wb_i` does not affect this output.
+
+### `execute_rfa_o`
+
+Let D be the most recent edge with `padv_decode_i`=1. The first matching rule wins. All address comparisons and flags below are sampled at D.
+
+1. **Execute dependency.** It applies if all of these hold:
+   - `execute_rf_wb_i`=1 and `execute_rfd_adr_i` == `decode_rfa_adr_i` at D;
+   - `pipeline_flush_i`=0 at D and at every edge since D;
+   - D is not the first `padv_decode_i` edge following a flush. That is, among earlier edges having `padv_decode_i` or `pipeline_flush_i` high, the latest one did not have `pipeline_flush_i`=1.
+
+   The output is then `ctrl_alu_result_i` if `decode_valid_i`=1 now. Otherwise it is the value `ctrl_alu_result_i` had at the most recent edge with `decode_valid_i`=1.
+2. **Control dependency.** It applies if `ctrl_rf_wb_i`=1 and `ctrl_rfd_adr_i` == `decode_rfa_adr_i` at D. Flush and reset do not cancel it. The output is `result_i` if `decode_valid_i`=1 now. Otherwise it is `result_i` from the most recent edge with `decode_valid_i`=1.
+3. **Writeback dependency.** It applies if `wb_rf_wb_i`=1 and `wb_rfd_adr_i` == `decode_rfa_adr_i` at D, and `rst` has not cancelled it. The output is `result_i` as sampled at D.
+4. Otherwise the output is the value `decode_rfa_o` had at D.
+
+The execute outputs therefore change after an advance edge. Under rules 1 and 2 they can also follow current inputs combinationally.
+
+### Reset
+
+`rst` only cancels rule 3, for both A and B. A D edge with `rst`=1 does not establish it, and a reset after D removes it until a later qualifying D. The reset's synchronous or asynchronous timing must follow the `` `OR_ASYNC_RST `` convention in `mor1kx-defines.v`. If asynchronous, cancellation is immediate when `rst` rises.
+
+No output is forced to a reset value. `rst` does not affect any other history or rule.
+
+## Port encodings
+
+There are no opcodes. Addresses are unsigned GPR numbers 0–31, and all 32 are valid. Write flags are active high. Data passes through unmodified, with no arithmetic.
 
 ## Corner cases
 
-- `pipeline_flush_i` and `padv_decode_i` together: `flushing` becomes 1 and the execute hazard flags clear. The ctrl and wb flags and all data registers still load normally.
-- `rst` does not clear `flushing`, the execute or ctrl hazard flags, the decode bypass state, any data register or the RAM contents. It also does not block any of their updates.
-- Several hazard flags may be set at once; the output priority above resolves this.
-- A hazard flag stays set across cycles until its own load or clear condition occurs. Changing addresses between advances has no effect on it.
-- `use_last_wb_x` can be set again by later matching write-backs, each overwriting the stored data.
-- Add no initial values or extra resets beyond those listed, since formal equivalence compares the state behaviour. Reusing the register names above will help the equivalence check. The original's `` `ifdef FORMAL `` properties are not needed for functionality.
-
-## Submodules
-
-Instantiate `mor1kx_simple_dpram_sclk` twice, with instance names `rfa` and `rfb`.
-
-| Item | Connection |
-|---|---|
-| `ADDR_WIDTH` | `RF_ADDR_WIDTH` |
-| `DATA_WIDTH` | `OPTION_OPERAND_WIDTH` |
-| `CLEAR_ON_INIT` | `OPTION_RF_CLEAR_ON_INIT` |
-| `ENABLE_BYPASS` | 0 |
-| `clk` | `clk` |
-| `raddr` | `fetch_rfa_adr_i` for `rfa`, `fetch_rfb_adr_i` for `rfb` |
-| `re` | `fetch_rf_adr_valid_i` |
-| `dout` | the port's RAM read data |
-| `waddr`, `we`, `din` | the common write port described above |
-
-When SPR access is enabled, the third RAM has instance name `rfspr`, inside a generate block labelled `rfspr_gen`. It has the same parameters and write port, with `re` tied to 1 and `dout` driving `spr_gpr_dat_o`. Otherwise `spr_gpr_dat_o` is tied to 0.
+- Simultaneous flush and advance: execute dependency is off. Control and writeback dependencies and the rule 4 value are still sampled normally.
+- Consecutive flushes, or idle cycles after a flush, still suppress execute dependency for the next advance only. The advance after that behaves normally, provided there is no new flush.
+- A fetch-valid edge discards any remembered writeback, even if a writeback matches `decode_rfa_adr_i` on that same edge.
+- Several stages may name the same register; the priorities above resolve this.
+- Values depending on never-written registers or on history that has not yet occurred are unspecified.
 
 ## Where it is used
 
-It is instantiated once, as `mor1kx_rf_cappuccino`, in `design/mor1kx_cpu_cappuccino.v` (module `mor1kx_cpu_cappuccino`). The parent passes through `OPTION_OPERAND_WIDTH`, `FEATURE_FASTCONTEXTS`, `OPTION_RF_CLEAR_ON_INIT`, `OPTION_RF_NUM_SHADOW_GPR`, `OPTION_RF_ADDR_WIDTH`, `OPTION_RF_WORDS` and `FEATURE_DEBUGUNIT`.
+It is instantiated once in `design/mor1kx_cpu_cappuccino.v` (module `mor1kx_cpu_cappuccino`). Each input connects to the CPU's correspondingly named pipeline signal (`*_o` form):
 
-| Module port | Parent signal |
-|---|---|
-| `clk`, `rst` | `clk`, `rst` |
-| `padv_decode_i`, `padv_ctrl_i` | `padv_decode_o`, `padv_ctrl_o` |
-| `decode_valid_i` | `decode_valid_o` |
-| `fetch_rf_adr_valid_i` | `fetch_rf_adr_valid_o` |
-| `fetch_rfa_adr_i`, `fetch_rfb_adr_i` | `fetch_rfa_adr_o`, `fetch_rfb_adr_o` |
-| `decode_rfa_adr_i`, `decode_rfb_adr_i` | `decode_rfa_adr_o`, `decode_rfb_adr_o` |
-| `execute_rfd_adr_i`, `ctrl_rfd_adr_i`, `wb_rfd_adr_i` | `execute_rfd_adr_o`, `ctrl_rfd_adr_o`, `wb_rfd_adr_o` |
-| `execute_rf_wb_i`, `ctrl_rf_wb_i`, `wb_rf_wb_i` | `execute_rf_wb_o`, `ctrl_rf_wb_o`, `wb_rf_wb_o` |
-| `result_i` | `rf_result_o` |
-| `ctrl_alu_result_i` | `ctrl_alu_result_o` |
-| `pipeline_flush_i` | `pipeline_flush_o` |
-| `spr_bus_addr_i` | `spr_bus_addr_o[15:0]` |
-| `spr_bus_stb_i`, `spr_bus_we_i`, `spr_bus_dat_i` | `spr_bus_stb_o`, `spr_bus_we_o`, `spr_bus_dat_o` |
-| `spr_gpr_ack_o`, `spr_gpr_dat_o` | `spr_gpr_ack_o`, `spr_gpr_dat_o` |
-| `decode_rfa_o`, `decode_rfb_o`, `execute_rfa_o`, `execute_rfb_o` | parent signals of the same names |
+- The advance, flush and SPR signals come from pipeline control.
+- Fetch addresses and their valid come from fetch.
+- Decode, execute, control and writeback addresses and flags come from the respective pipeline stages.
+- `result_i` is `rf_result_o`, the writeback result.
+- `ctrl_alu_result_i` is `ctrl_alu_result_o`.
+- `spr_bus_addr_i` is `spr_bus_addr_o[15:0]`.
 
 ---
 

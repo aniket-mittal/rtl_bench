@@ -1,8 +1,8 @@
 # Implement `fpnew_noncomp_C2090` in cvfpu
 
-This folder holds a large design, openhwgroup/cvfpu (https://github.com/openhwgroup/cvfpu), with the body of one module, `fpnew_noncomp_C2090`, removed. `fpnew_noncomp_C2090.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openhwgroup/cvfpu (https://github.com/openhwgroup/cvfpu), with the body of one module, `fpnew_noncomp_C2090`, removed. `fpnew_noncomp_C2090.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `fpnew_noncomp_C2090` is used and which submodules you can instantiate (`fpnew_classifier`).
+The rest of the design is in `design/` and is read-only: read it to see how `fpnew_noncomp_C2090` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/fpnew_opgroup_fmt_slice_B0DD3.v` (module `fpnew_opgroup_fmt_slice_B0DD3`).
 
@@ -12,186 +12,153 @@ The original is SystemVerilog; every file here was converted to Verilog-2005 wit
 
 ## Purpose
 
-`fpnew_noncomp_C2090` is the non-computational floating-point unit of the FPU. It operates on two operands, `a` and `b`, and performs sign injection, minimum/maximum, comparison and classification. It has a valid/ready handshake and carries side-band signals (tag, mask, aux) along with the operation. The design has optional pipeline registers, but in the graded configuration there are none.
+`fpnew_noncomp_C2090` is the non-computational floating-point unit of one FPU lane. It performs sign injection, minimum/maximum, comparisons and classification on two operands. It also passes sideband information through with a valid/ready handshake. No operation rounds.
 
 ## Parameters
 
 | Parameter | Meaning | Graded value |
 |---|---|---|
-| `FpFormat` | FP format index. Value 0 is binary32: 8 exponent bits, 23 mantissa bits, `WIDTH` = 32 | `3'b000` |
-| `NumPipeRegs` | Number of pipeline stages | 0 |
-| `PipeConfig` | Stage placement: 0 before, 1 after, 2 inside (same as before here), 3 distributed | `2'b00` |
+| `FpFormat` | Floating-point format, which sets `WIDTH` | 3'b000: IEEE binary32 (`WIDTH` = 32; sign bit 31, exponent bits 30:23, mantissa bits 22:0) |
+| `NumPipeRegs` | Number of pipeline register levels (latency) | 0 |
+| `PipeConfig` | Placement of those levels | 2'b00 (irrelevant when there are none) |
 
-In general, the input-side stage count is `NumPipeRegs` for configs 0 and 2, `(NumPipeRegs+1)/2` for config 3, and 0 for config 1. The output-side count is `NumPipeRegs` for config 1, `NumPipeRegs/2` for config 3, and 0 otherwise. **With the graded values both are 0, so the module is purely combinational.**
+`ExtRegEnaWidth` is 1 when `NumPipeRegs` is 0. Only the graded configuration needs to be supported.
 
 ## Ports
 
-| Group | Ports | Meaning |
-|---|---|---|
-| Clock/reset | `clk_i`, `rst_ni` | Clock and active-low asynchronous reset (only relevant if pipelined) |
-| Operands | `operands_i` | Operand `a` is bits `[31:0]`; operand `b` is bits `[63:32]` |
-| | `is_boxed_i` | NaN-boxing validity: bit 0 for `a`, bit 1 for `b` |
-| Control | `rnd_mode_i` | Selects the sub-operation |
-| | `op_i`, `op_mod_i` | Operation code and modifier |
-| Side-band in | `tag_i`, `mask_i`, `aux_i` | Passed through |
-| Input handshake | `in_valid_i`, `in_ready_o`, `flush_i` | Valid, ready, and pipeline flush |
-| Results | `result_o`, `status_o`, `extension_bit_o` | Result; flags `{NV, DZ, OF, UF, NX}` with NV in bit 4; upper-bit extension value |
-| | `class_mask_o`, `is_class_o` | Classification mask; indicates a classify operation |
-| Side-band out | `tag_o`, `mask_o`, `aux_o` | Delayed copies of the inputs |
-| Output handshake | `out_valid_o`, `out_ready_i` | Valid and ready |
-| Misc | `busy_o`, `reg_ena_i`, `early_out_valid_o` | Data in flight; external register-enable override; early valid |
+- **Clock and reset:** `clk_i`; `rst_ni` (active low).
+- **Operation inputs:**
+  - `operands_i`: operand A is bits 31:0, operand B is bits 63:32.
+  - `is_boxed_i`: bit 0 for A, bit 1 for B. A 1 means the operand is correctly NaN-boxed.
+  - `op_i` selects the operation group. `rnd_mode_i` selects the variant. `op_mod_i` is a modifier.
+- **Sideband:** `tag_i`, `mask_i`, `aux_i`, returned on `tag_o`, `mask_o`, `aux_o`.
+- **Handshake and control:** `in_valid_i`, `in_ready_o`, `out_valid_o`, `out_ready_i`, `flush_i`, `reg_ena_i`, `busy_o`, `early_out_valid_o`.
+- **Results:** `result_o`, `status_o` (bit 4 NV, 3 DZ, 2 OF, 1 UF, 0 NX), `extension_bit_o`, `class_mask_o`, `is_class_o`.
 
-## Submodules
+## Behaviour and timing contract
 
-Reuse `fpnew_classifier` from the design, with parameters `FpFormat` = `FpFormat` and `NumOperands` = 2. Its inputs are `operands_i` (both operands, 64 bits) and `is_boxed_i` (2 bits). Its output `info_o` is 16 bits: bits `[7:0]` describe `a` and bits `[15:8]` describe `b`.
-
-Each 8-bit info field is laid out as follows:
-
-| Bit | Flag | Definition (E = bits [30:23], M = bits [22:0]) |
-|---|---|---|
-| 7 | normal | boxed, E ≠ 0 and E ≠ 255 |
-| 6 | subnormal | boxed, E = 0, M ≠ 0 |
-| 5 | zero | boxed, E = 0, M = 0 |
-| 4 | infinity | boxed, E = 255, M = 0 |
-| 3 | NaN | not boxed, or (E = 255 and M ≠ 0) |
-| 2 | signalling | boxed, NaN, and M[22] = 0 |
-| 1 | quiet | NaN and not signalling |
-| 0 | boxed | copy of the `is_boxed_i` bit |
-
-An unboxed operand is therefore a quiet NaN.
-
-## Behaviour
-
-### Fixed constants
-
-- **CNAN** (canonical NaN) = `0x7FC00000`.
-- **DC** (the value used for all "don't care" results) = `0x80800001`: bit 31, bit 23 and bit 0 set. These values are concrete and must be matched exactly.
-
-### Shared terms
-
-- `snan`: either operand is signalling.
-- `anynan`: either operand is NaN.
-- `eq`: the raw 32-bit `a` equals the raw 32-bit `b`, **or** both operands have the zero flag. The raw equality ignores boxing.
-- `lt`: (unsigned 32-bit `a < b`) XOR (`a[31]` OR `b[31]`). Use exactly this formula, including when `a == b` (then `lt` = `a[31]`).
-
-### Operation select (`op_i`)
-
-| `op_i` | Operation | `result_o` | `status_o` | `extension_bit_o` |
-|---|---|---|---|---|
-| 6 | SGNJ | sign-injection result | 0 | sign-injection extension |
-| 7 | MINMAX | min/max result | min/max status | 1 |
-| 8 | CMP | compare result | compare status | 0 |
-| 9 | CLASSIFY | DC | 0 | 0 |
-| all other values (0–5, 10–15) | unused | DC | `5'b11111` | 1 |
-
-`is_class_o` is 1 exactly when `op_i` = 9.
-
-### Sign injection
-
-Define `sa` = `a[31]` AND boxed(a), and `sb` = `b[31]` AND boxed(b). The base value is `a` if `a` is boxed, otherwise CNAN.
-
-| `rnd_mode_i` | Result |
-|---|---|
-| 0 | base with bit 31 replaced by `sb` |
-| 1 | base with bit 31 replaced by NOT `sb` |
-| 2 | base with bit 31 replaced by `sa` XOR `sb` |
-| 3 | raw `a`, unchanged, even if unboxed |
-| 4–7 | DC |
-
-The extension bit is bit 31 of this result if `op_mod_i` = 1, and 1 if `op_mod_i` = 0.
-
-### Min/max
-
-The status has NV = `snan` and all other bits 0, for every `rnd_mode_i`.
-
-The result is chosen with this priority:
-
-1. Both operands NaN: CNAN.
-2. Only `a` NaN: raw `b`.
-3. Only `b` NaN: raw `a`.
-4. `rnd_mode_i` = 0 (min): `a` if `lt`, else `b`.
-5. `rnd_mode_i` = 1 (max): `b` if `lt`, else `a`.
-6. `rnd_mode_i` = 2–7: DC.
-
-`op_mod_i` has no effect.
-
-### Compare
-
-A boolean result occupies bit 0, with bits `[31:1]` zero. Flags other than NV are always 0.
-
-If `snan` is true, which takes priority over everything else: NV = 1, and the result is 1 only if `rnd_mode_i` = 2 and `op_mod_i` = 1. Otherwise it is 0. This applies to all rounding modes, including 3–7.
-
-If `snan` is false:
-
-| `rnd_mode_i` | `anynan` true | `anynan` false |
-|---|---|---|
-| 0 (LE) | result 0 (not inverted), NV = 1 | (`lt` OR `eq`) XOR `op_mod_i`, NV = 0 |
-| 1 (LT) | result 0 (not inverted), NV = 1 | (`lt` AND NOT `eq`) XOR `op_mod_i`, NV = 0 |
-| 2 (EQ) | result = `op_mod_i`, NV = 0 | `eq` XOR `op_mod_i`, NV = 0 |
-| 3–7 | DC (all 32 bits), NV = 0 | DC, NV = 0 |
-
-### Classification mask
-
-`class_mask_o` is **always** computed from operand `a`, whatever `op_i` and `rnd_mode_i` are. The sign used is raw `a[31]`. Conditions are checked in the order listed.
-
-| Class of `a` | Negative (`a[31]` = 1) | Positive |
-|---|---|---|
-| normal | `10'h002` | `10'h040` |
-| subnormal | `10'h004` | `10'h020` |
-| zero | `10'h008` | `10'h010` |
-| infinity | `10'h001` | `10'h080` |
-
-For NaN, the mask is `10'h100` if signalling and `10'h200` otherwise (this includes unboxed `a`), independent of sign. The fallback default is also `10'h200`.
-
-## Timing and handshake (graded configuration)
-
-All paths have zero latency, there is no state, and every output follows its inputs in the same cycle:
+With `NumPipeRegs` = 0, latency is **zero cycles**. Every output is a combinational function of the current inputs or a constant. Nothing depends on history.
 
 | Output | Value |
 |---|---|
-| `in_ready_o` | `out_ready_i` |
 | `out_valid_o` | `in_valid_i` |
+| `in_ready_o` | `out_ready_i` |
 | `busy_o` | `in_valid_i` |
-| `tag_o`, `mask_o`, `aux_o` | `tag_i`, `mask_i`, `aux_i` |
 | `early_out_valid_o` | constant 0 |
+| `tag_o`, `mask_o`, `aux_o` | `tag_i`, `mask_i`, `aux_i` |
+| `result_o`, `status_o`, `extension_bit_o` | decoded from the operation, as below |
+| `class_mask_o` | classification of operand A, for **every** `op_i` value |
+| `is_class_o` | 1 exactly when `op_i` = 9 |
 
-Result, status, extension, class mask and `is_class_o` are **not** gated by `in_valid_i`, reset or flush. `clk_i`, `rst_ni`, `flush_i` and `reg_ena_i` have no effect.
+`clk_i`, `rst_ni`, `flush_i` and `reg_ena_i` have no effect on any output. Reset forces no output values. Data outputs are not gated by `in_valid_i`, `out_ready_i`, flush or reset. There are no stalls or internal storage of transactions.
 
-### Pipelined configurations (not graded, for completeness)
+## Port encodings and function
 
-- Input stages sit before the logic above, and output stages after it.
-- A stage is ready if the following stage is ready or the following stage's valid is 0. The final readiness is `out_ready_i`.
-- Each stage valid resets to 0, is synchronously cleared by `flush_i` (highest priority after reset), and otherwise loads the previous valid when the stage is ready.
-- Stage data loads when (ready AND previous valid) OR that stage's `reg_ena_i` bit. Input stages are indexed first, then output stages.
-- Data registers reset to 0, except the output-side class mask, which resets to `10'h200`.
-- `busy_o` is the OR of all valids, including the unregistered input valid.
-- `early_out_valid_o` is (last valid AND NOT downstream ready) OR (the preceding stage's valid). This is taken from the output pipeline if it exists, otherwise from the input pipeline.
+### Operand classes
+
+For an operand that is boxed (its `is_boxed_i` bit is 1):
+
+| Class | Exponent | Mantissa |
+|---|---|---|
+| Zero | all 0 | 0 |
+| Subnormal | all 0 | nonzero |
+| Normal | neither all 0 nor all 1 | any |
+| Infinity | all 1 | 0 |
+| Signalling NaN | all 1 | nonzero, bit 22 = 0 |
+| Quiet NaN | all 1 | bit 22 = 1 |
+
+An operand that is **not** boxed is a quiet (never signalling) NaN, whatever its bits are.
+
+Two constants are used below:
+- **CNAN** = 0x7FC00000 (canonical NaN).
+- **FILL** = 0x80800001 (the value for unused encodings; it must be matched exactly).
+
+### Ordering relations (on raw 32-bit values)
+
+- **EQ** is true if A and B are bit-identical, or both are boxed zeros (either sign).
+- **LTraw** = (A < B as unsigned 32-bit) XOR (A[31] OR B[31]).
+
+LTraw can be 1 for identical negative values, so the uses below matter. It orders -0 below +0.
+
+### `op_i` = 6: sign injection
+
+`status_o` = 0.
+
+| `rnd_mode_i` | `result_o` |
+|---|---|
+| 000 (SGNJ) | {sB, magA} |
+| 001 (SGNJN) | {NOT sB, magA} |
+| 010 (SGNJX) | {sA XOR sB, magA} |
+| 011 (pass-through) | A unchanged, with no boxing check |
+| 100–111 | FILL |
+
+- sA and sB are bit 31 of the operand if that operand is boxed, else 0.
+- magA is A[30:0] if A is boxed, else CNAN[30:0].
+
+`extension_bit_o` = `result_o[31]` if `op_mod_i` = 1, else 1. With FILL it is therefore 1 either way.
+
+### `op_i` = 7: minimum/maximum
+
+`extension_bit_o` = 1. `status_o` is NV only, set if either operand is a signalling NaN. `op_mod_i` is ignored.
+
+`result_o`, in priority order:
+1. Both operands NaN: CNAN.
+2. Only A NaN: B. Only B NaN: A. Both of these apply for any `rnd_mode_i`.
+3. `rnd_mode_i` = 000 (MIN): A if LTraw, else B.
+4. `rnd_mode_i` = 001 (MAX): B if LTraw, else A.
+5. Any other `rnd_mode_i`: FILL.
+
+### `op_i` = 8: comparison
+
+`extension_bit_o` = 0. A boolean result is 0 or 1, zero-extended to 32 bits. Only NV can be set in `status_o`.
+
+**If either operand is a signalling NaN** (this has priority, for all `rnd_mode_i`): NV = 1. `result_o` is 1 only if `rnd_mode_i` = 010 and `op_mod_i` = 1, else 0.
+
+Otherwise:
+
+| `rnd_mode_i` | Any NaN operand | No NaN operand |
+|---|---|---|
+| 000 (LE) | result 0, NV = 1 (`op_mod_i` does not invert) | (LTraw OR EQ) XOR `op_mod_i`, NV = 0 |
+| 001 (LT) | result 0, NV = 1 (no inversion) | (LTraw AND NOT EQ) XOR `op_mod_i`, NV = 0 |
+| 010 (EQ) | result = `op_mod_i`, NV = 0 | EQ XOR `op_mod_i`, NV = 0 |
+| 011–111 | FILL, NV = 0 | FILL, NV = 0 |
+
+### `op_i` = 9: classify
+
+`result_o` = FILL, `status_o` = 0, `extension_bit_o` = 0. The answer is on `class_mask_o`.
+
+### All other `op_i` values (0–5, 10–15)
+
+`result_o` = FILL, `status_o` = 5'b11111, `extension_bit_o` = 1.
+
+### `class_mask_o` (one-hot, from A)
+
+| Class of A | Negative (A[31] = 1) | Positive |
+|---|---|---|
+| Infinity | 0x001 | 0x080 |
+| Normal | 0x002 | 0x040 |
+| Subnormal | 0x004 | 0x020 |
+| Zero | 0x008 | 0x010 |
+
+A signalling NaN gives 0x100. A quiet NaN, including any unboxed A, gives 0x200. The sign is ignored for NaNs.
 
 ## Corner cases
 
-- +0 and −0 compare equal. LE is true and LT is false for either ordering.
-- For min/max with (+0, −0) in either order, the `lt` formula makes min return −0 and max return +0.
-- Unboxed operands count as quiet NaNs. They never raise NV by themselves in MINMAX or EQ, but do raise NV in LE and LT.
-- Infinities need no special handling beyond the `lt` and `eq` formulas.
+- MIN(+0, -0) in either order gives -0, and MAX gives +0.
+- For +0 and -0, EQ and LE are true and LT is false (before `op_mod_i` inversion).
+- When MIN/MAX returns the non-NaN operand, its bits are passed unchanged.
+- `in_valid_i` may be high on consecutive cycles. Each cycle is independent.
 
 ## Where it is used
 
-It is instantiated as `i_noncomp`, once per active lane, in `design/fpnew_opgroup_fmt_slice_B0DD3.v` (module `fpnew_opgroup_fmt_slice_B0DD3`). The parameters are forwarded from the slice.
+`design/fpnew_opgroup_fmt_slice_B0DD3.v` (module `fpnew_opgroup_fmt_slice_B0DD3`) instantiates one unit per active lane:
+- `operands_i` is the lane's slice of the operands, and `is_boxed_i` is the slice's boxing flags.
+- `rnd_mode_i`, `op_i`, `op_mod_i`, `tag_i`, `flush_i` and `reg_ena_i` come from the slice's corresponding signals.
+- `mask_i` is that lane's SIMD mask bit, and `aux_i` is the vectorial-operation flag.
+- `in_valid_i` is the lane's qualified input valid.
+- `out_ready_i` is the slice's output ready, passed to lane 0 always and to other lanes only for vector results.
 
-**Inputs:**
-- `operands_i` is the lane's `local_operands`.
-- `is_boxed_i` is the low `NUM_OPERANDS` bits of the slice's `is_boxed_i`.
-- `rnd_mode_i`, `op_i`, `op_mod_i`, `tag_i`, `flush_i`, `reg_ena_i`, `clk_i` and `rst_ni` come directly from the slice.
-- `mask_i` is `simd_mask_i[lane]`.
-- `aux_i` is `vectorial_op`.
-- `in_valid_i` is the lane's `in_valid`.
-- `out_ready_i` is the slice's `out_ready_i` AND (lane is 0 OR the result is vectorial).
-
-**Outputs:**
-- `in_ready_o`, `out_valid_o`, `result_o` and `status_o` feed the lane's ready, valid, result and status logic.
-- `extension_bit_o`, `class_mask_o`, `is_class_o`, `tag_o`, `mask_o`, `busy_o` and `early_out_valid_o` go into per-lane vectors.
-- `aux_o` becomes `lane_vectorial`; lane 0's value indicates that the result is vectorial.
-- The slice also encodes `class_mask_o` into the vectorial classify result.
+The slice uses `extension_bit_o` for result extension, and `class_mask_o` and `is_class_o` to build classification results.
 
 ---
 

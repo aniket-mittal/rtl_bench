@@ -1,8 +1,8 @@
 # Implement `mor1kx_fetch_espresso` in mor1kx
 
-This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_fetch_espresso`, removed. `mor1kx_fetch_espresso.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_fetch_espresso`, removed. `mor1kx_fetch_espresso.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_fetch_espresso` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_fetch_espresso` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/mor1kx_cpu_espresso.v` (module `mor1kx_cpu_espresso`).
 
@@ -10,245 +10,126 @@ Graded at parameter values: `OPTION_OPERAND_WIDTH = 32`, `OPTION_RF_ADDR_WIDTH =
 
 ## Purpose
 
-`mor1kx_fetch_espresso` is the instruction fetch stage of the "espresso" mor1kx CPU pipeline. It:
-
-- keeps the fetch program counter and drives a simple instruction bus (request/acknowledge/error);
-- holds one received instruction word in an instruction buffer and passes it to decode through a registered output;
-- reads the register file source addresses early, from the buffered word;
-- handles branches, exception entry, debug-unit restart and stall, single stepping and instruction bus errors.
-
-It instantiates **no submodules**.
+`mor1kx_fetch_espresso` is the instruction fetch unit of the espresso mor1kx CPU. It requests 32-bit instructions on a simple instruction bus, supplies the fetch address, passes instructions to decode, presents early register-file read addresses, reports fetch availability to pipeline control, and handles branches, exceptions, debug restart/stall, single-stepping and bus errors.
 
 ## Parameters
 
 | Parameter | Meaning | Graded value |
 |---|---|---|
-| `OPTION_OPERAND_WIDTH` | Width of addresses and PCs | 32 |
-| `OPTION_RF_ADDR_WIDTH` | Width of register file address outputs | 5 |
-| `OPTION_RESET_PC` | PC value after reset | 256 (0x00000100) |
+| `OPTION_OPERAND_WIDTH` | Address/PC width | 32 |
+| `OPTION_RF_ADDR_WIDTH` | Register-file address width | 5 |
+| `OPTION_RESET_PC` | Fetch address after reset | 256 |
 
 ## Ports
 
-**Clock and reset**
-- `clk`: rising-edge clock.
-- `rst`: active-high reset. For every register, write the sensitivity list as `posedge clk` followed by the macro `` `OR_ASYNC_RST `` from `mor1kx-defines.v`, with `rst` tested first. This gives the same reset style (synchronous or asynchronous) as the rest of the design.
+- **Clock/reset:** `clk` (rising edge), `rst` (active high; use the design's standard `` `OR_ASYNC_RST `` reset convention).
+- **Instruction bus:** `ibus_req_o` (request), `ibus_adr_o` (address), `ibus_burst_o`, `ibus_ack_i` (data valid), `ibus_err_i` (bus error), `ibus_dat_i` (instruction word).
+- **Pipeline control:** `padv_i` (advance fetch), `execute_waiting_i` (execute is busy), `branch_occur_i` and `branch_dest_i` (branch and target), `fetch_take_exception_branch_i` (redirect for exception), `stepping_i` (single-step).
+- **Debug:** `du_stall_i` (CPU stalled), `du_restart_i` and `du_restart_pc_i` (restart at address).
+- **Outputs to decode/control:** `decode_insn_o`, `decode_except_ibus_err_o`, `next_fetch_done_o`, `fetch_advancing_o`, `fetch_rfa_adr_o`, `fetch_rfb_adr_o`, `pc_fetch_o`, `pc_fetch_next_o`.
 
-**Instruction bus**
-- `ibus_adr_o`: fetch address.
-- `ibus_req_o`: fetch request.
-- `ibus_burst_o`: burst indication.
-- `ibus_ack_i`: data valid.
-- `ibus_err_i`: bus error.
-- `ibus_dat_i`: instruction word.
+## Behaviour and timing contract
 
-**Pipeline control**
-- `padv_i`: advance the fetch stage.
-- `branch_occur_i`: a branch or jump is being indicated.
-- `branch_dest_i`: branch or exception target.
-- `fetch_take_exception_branch_i`: redirect to the exception vector given on `branch_dest_i`.
-- `execute_waiting_i`: the execute stage is busy.
-- `next_fetch_done_o`: a fetched instruction is available.
-- `fetch_advancing_o`: the fetch stage is moving on this cycle.
+Cycle n ends at a rising edge. All inputs and outputs below are cycle n values unless marked (n−1) or (n−2). "Next" means the value visible after the edge ending cycle n. Inputs are never qualified by `ibus_req_o` unless stated: acks and errors act even when no request is shown.
 
-**Debug**
-- `du_restart_i`, `du_restart_pc_i`: restart fetching at a given PC.
-- `du_stall_i`: CPU stalled by the debug unit.
-- `stepping_i`: single-step mode, so only one instruction should be fetched.
+### Port conditions used below
 
-**To decode, register file and control**
-- `decode_insn_o`: registered instruction for decode.
-- `decode_except_ibus_err_o`: registered instruction bus error flag.
-- `fetch_rfa_adr_o`, `fetch_rfb_adr_o`: early register source addresses.
-- `pc_fetch_o`: current fetch PC.
-- `pc_fetch_next_o`: current fetch PC plus 4.
+- **Taken** = `branch_occur_i` AND `padv_i`.
+- **Completion** = (`ibus_ack_i` OR `ibus_err_i`) AND NOT Taken.
+- **Completion-ended(n)** = Completion(n−1) AND NOT Completion(n).
+- **Completion-began-last-cycle(n)** = Completion(n−1) AND NOT Completion(n−2).
+- For all history terms, cycles with `rst` asserted (and anything before them) count as Completion = 0, `branch_occur_i` = 0 and `fetch_advancing_o` = 0.
+- **Accepted word(n):** `ibus_dat_i` from the most recent earlier cycle, since reset, in which `ibus_ack_i` was 1, Taken was false, and (`execute_waiting_i` was 0 OR Available was false in that cycle). If there is no such cycle, it is 0x14000000. `ibus_err_i` and `fetch_take_exception_branch_i` do not affect acceptance.
+- **Available(n):** consider the most recent earlier cycle, since reset, having `fetch_take_exception_branch_i`, or `padv_i`, or (`ibus_ack_i` AND `execute_waiting_i`). Available is false if there is none. Otherwise, judged in that cycle in this priority: if `fetch_take_exception_branch_i`, false; else if `padv_i`, it equals `ibus_ack_i` AND NOT `branch_occur_i`; else true.
+- **Link-hold(n)** = Completion(n) AND the Accepted word(n) is a jump-and-link (see encodings).
+- **Error-pending(n):** some earlier cycle since reset had `ibus_err_i`=1 with `fetch_take_exception_branch_i`=0, and neither that cycle nor any later earlier cycle had `fetch_take_exception_branch_i`=1 after it.
 
-## Behaviour
+### Combinational and constant outputs
 
-### Encodings
+- `ibus_burst_o` is always 0.
+- `pc_fetch_o` equals `ibus_adr_o` (the fetch address). `pc_fetch_next_o` = `ibus_adr_o` + 4, modulo 2^32. Both change only when the fetch address changes.
+- `fetch_rfa_adr_o` = bits [20:16] of Accepted word(n); `fetch_rfb_adr_o` = bits [15:11]. They are therefore visible one cycle after acceptance. Both are 0 after reset.
+- `next_fetch_done_o` = (Completion(n−1) OR Available(n)) AND NOT (`fetch_advancing_o`(n−1) AND `branch_occur_i`(n−1)). It is 0 in reset.
+- `fetch_advancing_o` = (`padv_i` OR `fetch_take_exception_branch_i` OR `stepping_i`) AND `next_fetch_done_o`. This is combinational in the current inputs.
 
-Use the macros from `mor1kx-defines.v`. The numbers below are the standard OR1K values; the macros are authoritative.
+### `ibus_adr_o` (reset: `OPTION_RESET_PC`)
 
-| Item | Definition |
-|---|---|
-| Opcode field | `` `OR1K_OPCODE_SELECT ``, bits [31:26] |
-| rA field | `` `OR1K_RA_SELECT ``, bits [20:16] |
-| rB field | `` `OR1K_RB_SELECT ``, bits [15:11] |
-| JAL opcode | `` `OR1K_OPCODE_JAL ``, 0x01 |
-| JALR opcode | `` `OR1K_OPCODE_JALR ``, 0x12 |
-| "NOP word" | `` `OR1K_OPCODE_NOP `` (0x05) in bits [31:26], bits [25:0] all zero (0x14000000) |
+The next value is chosen in this priority:
 
-### State
+1. If `du_restart_i`: `du_restart_pc_i`.
+2. Else if `fetch_take_exception_branch_i`: `branch_dest_i`.
+3. Else an update happens if either:
+   - (a) (Taken, or `ibus_ack_i` AND NOT `ibus_err_i`) AND (NOT `execute_waiting_i` OR NOT Available) AND NOT Link-hold; or
+   - (b) `branch_occur_i`(n) AND NOT `branch_occur_i`(n−1) AND Completion-ended(n). This applies regardless of `execute_waiting_i`.
+   
+   When updating, the value is `branch_dest_i` if Taken, otherwise the current address + 4. So (b) without `padv_i` increments and does not jump.
+4. Else hold.
 
-| Register | Width | Reset value |
-|---|---|---|
-| PC | operand width | `OPTION_RESET_PC` |
-| REQ (request flag) | 1 | **1** |
-| `decode_insn_o` | 32 | NOP word |
-| `decode_except_ibus_err_o` | 1 | 0 |
-| BUF (instruction buffer) | 32 | NOP word |
-| BUFV (next instruction buffered) | 1 | 0 |
-| DONE_R | 1 | 0 |
-| DONE_RISE_R | 1 | 0 |
-| BR_R | 1 | 0 |
-| ADV_BR | 1 | 0 |
-| ERRWAIT (waiting for exception after bus error) | 1 | 0 |
+### `ibus_req_o` (reset: 1)
 
-### Derived combinational terms
+Next value, first matching rule:
 
-All of these use current inputs and current (pre-edge) register values.
+1. `fetch_take_exception_branch_i` or `du_restart_i`: 1.
+2. `padv_i`: NOT `branch_occur_i` AND NOT `du_stall_i`.
+3. `du_stall_i`: current `ibus_req_o` AND NOT Completion.
+4. `ibus_req_o`=0, and `execute_waiting_i`, Error-pending, Link-hold and `stepping_i` are all false: 1.
+5. Completion AND (`execute_waiting_i` OR `ibus_err_i` OR `stepping_i`): 0.
+6. Otherwise hold.
 
-- `taking` = `branch_occur_i` AND `padv_i`.
-- `done` = (`ibus_ack_i` OR `ibus_err_i`) AND NOT `taking`.
-- `done_fall` = DONE_R AND NOT `done`.
-- `br_rise` = `branch_occur_i` AND NOT BR_R.
-- `awkward` = `br_rise` AND `done_fall`. This covers a bus stream ending just as a new branch is requested.
-- `jal_hold` = (BUF opcode is JAL or JALR) AND `done`. All other opcodes, including other jumps and branches, do not count.
+### `decode_insn_o` (reset: 0x14000000)
 
-### Combinational outputs
+Next value, first matching rule:
 
-| Output | Value |
-|---|---|
-| `ibus_adr_o` | PC |
-| `ibus_req_o` | REQ |
-| `ibus_burst_o` | constant 0 |
-| `pc_fetch_o` | PC |
-| `pc_fetch_next_o` | PC + 4, modulo 2^32. Low address bits are not masked. |
-| `fetch_rfa_adr_o` | BUF rA field |
-| `fetch_rfb_adr_o` | BUF rB field |
-| `next_fetch_done_o` | (DONE_R OR BUFV) AND NOT ADV_BR |
-| `fetch_advancing_o` | (`padv_i` OR `fetch_take_exception_branch_i` OR `stepping_i`) AND `next_fetch_done_o` |
-
-The register address outputs come from BUF, not from `ibus_dat_i` or `decode_insn_o`.
-
-### PC
-
-PC loads when **any** of these is true, and otherwise holds:
-
-1. `fetch_take_exception_branch_i`;
-2. ((`done` AND NOT `ibus_err_i`) OR `taking`) AND (NOT `execute_waiting_i` OR NOT BUFV) AND NOT `jal_hold`;
-3. `awkward`;
-4. `du_restart_i`.
-
-The loaded value is chosen independently of which condition fired, by this priority:
-
-1. if `du_restart_i`: `du_restart_pc_i`;
-2. else if `fetch_take_exception_branch_i` OR `taking`: `branch_dest_i`;
-3. else: PC + 4.
-
-So `awkward` without `padv_i` loads PC + 4, not the branch target. `awkward` loads even when `jal_hold`, `execute_waiting_i` or a bus error would block condition 2.
-
-### REQ
-
-First matching rule wins:
-
-| Priority | Condition | Next REQ |
-|---|---|---|
-| 1 | `fetch_take_exception_branch_i` OR `du_restart_i` | 1 |
-| 2 | `padv_i` | NOT `branch_occur_i` AND NOT `du_stall_i` |
-| 3 | `du_stall_i` | REQ AND NOT `done` |
-| 4 | REQ = 0, and none of `execute_waiting_i`, ERRWAIT, `jal_hold`, `stepping_i` | 1 |
-| 5 | `done` AND (`execute_waiting_i` OR `ibus_err_i` OR `stepping_i`) | 0 |
-| 6 | otherwise | hold |
-
-When rule 4 does not match (for any reason, including REQ already being 1), rule 5 is still evaluated.
-
-### BUF
-
-BUF loads `ibus_dat_i` when `ibus_ack_i` AND (NOT `execute_waiting_i` OR NOT BUFV) AND NOT `taking`. Otherwise it holds.
-
-- It depends on `ibus_ack_i` only. `ibus_err_i` alone never loads it, and ack together with err still loads it.
-- The exception, restart, stall and REQ signals do not affect it.
-
-### BUFV
-
-First matching rule wins:
-
-1. `fetch_take_exception_branch_i`: 0.
-2. `padv_i`: `ibus_ack_i` AND NOT `branch_occur_i`.
-3. `ibus_ack_i` AND `execute_waiting_i`: 1.
-4. Otherwise hold.
-
-`du_restart_i` and `du_stall_i` have no direct effect on BUFV.
-
-### `decode_insn_o` (registered)
-
-First matching rule wins:
-
-1. `fetch_take_exception_branch_i` OR (`du_stall_i` AND NOT `execute_waiting_i`): NOP word.
-2. Any of the following: load the **current (old)** BUF.
-   - `padv_i` AND (DONE_R OR `done` OR BUFV) AND NOT BR_R;
-   - `branch_occur_i` AND `padv_i` AND DONE_RISE_R (the delay slot case after a stall);
-   - `done_fall` AND `stepping_i`.
+1. `fetch_take_exception_branch_i`, or (`du_stall_i` AND NOT `execute_waiting_i`): 0x14000000.
+2. Any of the following loads Accepted word(n), which is the word as seen before this edge, never the `ibus_dat_i` being accepted at this edge:
+   - `padv_i` AND (Completion(n−1) OR Completion(n) OR Available(n)) AND NOT `branch_occur_i`(n−1);
+   - Taken AND Completion-began-last-cycle(n);
+   - Completion-ended(n) AND `stepping_i`.
 3. Otherwise hold.
 
-There is no bypass from `ibus_dat_i` to `decode_insn_o`.
+### `decode_except_ibus_err_o` (reset: 0)
 
-### `decode_except_ibus_err_o` (registered)
-
-First matching rule wins:
+Next value, first matching rule:
 
 1. ((`padv_i` OR `fetch_take_exception_branch_i`) AND `branch_occur_i`) OR `du_stall_i`: 0.
-2. REQ = 1 (current value): load `ibus_err_i`. This may set or clear the flag.
+2. Current `ibus_req_o`=1: `ibus_err_i`.
 3. Otherwise hold.
 
-An exception branch without `branch_occur_i` does not by itself clear the flag.
+## Port encodings
 
-### ERRWAIT
-
-First matching rule wins:
-
-1. `fetch_take_exception_branch_i`: 0.
-2. `ibus_err_i`: 1. This applies regardless of REQ, `ibus_ack_i` or `taking`.
-3. Otherwise hold.
-
-`du_restart_i` does not clear it.
-
-### History registers
-
-These update on every non-reset cycle with no enable:
-
-| Register | Next value |
+| Item | Value |
 |---|---|
-| DONE_R | `done` |
-| BR_R | `branch_occur_i` (raw, not qualified by `padv_i`) |
-| DONE_RISE_R | `done` AND NOT DONE_R (DONE_R before this edge) |
-| ADV_BR | `fetch_advancing_o` AND `branch_occur_i` |
+| Opcode field | bits [31:26] |
+| rA field | bits [20:16] |
+| rB field | bits [15:11] |
+| Jump-and-link opcodes | l.jal = 6'h01, l.jalr = 6'h12 (only these) |
+| NOP word emitted | opcode 6'h05, other bits 0 (0x14000000) |
 
-## Timing
-
-- All register updates take effect after the clock edge. All rules above sample pre-edge values simultaneously.
-- A bus response in cycle N (with `done` true) sets DONE_R, so `next_fetch_done_o` can be high in N+1. On `ibus_ack_i`, BUF holds the new word from N+1, and PC advances in N+1 if its load condition held.
-- A word normally reaches `decode_insn_o` at a later qualifying edge than the one that put it into BUF. If `padv_i` and `done` coincide, decode receives the previous BUF content while BUF takes the new word.
-- If `fetch_advancing_o` and `branch_occur_i` are both high in cycle N, `next_fetch_done_o` (and therefore `fetch_advancing_o`) is forced low in N+1. This discards a response from the old address.
-- A taken branch (`taking`) in cycle N, without exception or restart, gives PC = `branch_dest_i` in N+1 only if PC condition 2 or 3 held. Condition 2 is blocked when both `execute_waiting_i` and BUFV are 1; `jal_hold` cannot block here because `done` is 0. REQ is 0 in N+1. REQ can return to 1 later through rule 2 or rule 4.
-- After a bus error, REQ can still be re-raised by REQ rules 1 or 2. Only rule 4 is blocked by ERRWAIT.
+Use the macros in `mor1kx-defines.v`. No other opcodes, including other jumps and branches, get special treatment. All other bits pass through unchanged.
 
 ## Corner cases
 
-- Inputs are not assumed to follow a protocol. `ibus_ack_i` or `ibus_err_i` while REQ = 0 is processed exactly as above; REQ does not gate `done`, BUF, BUFV, PC or ERRWAIT.
-- With ack and err both high: `done` follows the formula, PC condition 2 is blocked by err unless `taking`, BUF and BUFV treat it as an ack, and ERRWAIT sets.
-- `du_restart_i` has top priority for the PC value, even over an exception branch. It does not affect BUF, BUFV or `decode_insn_o`.
-- `du_stall_i` together with `execute_waiting_i` does not force the NOP, so the `decode_insn_o` load rules still apply. The bus error flag is still cleared.
-- `jal_hold` uses the old BUF opcode, not the incoming word.
+- `ibus_ack_i` and `ibus_err_i` together: this is a Completion. The word is accepted (if the acceptance conditions hold), rule 3(a) of the address does not apply, and Error-pending is set unless there is a simultaneous exception redirect.
+- Taken suppresses Completion and acceptance in that cycle, but `ibus_err_i` still sets Error-pending and can still matter to `decode_except_ibus_err_o` under its own priority.
+- `du_restart_i` beats an exception redirect for the address. It does not itself affect `decode_insn_o`, Available or Error-pending.
+- Randomized inputs may assert any combination; no protocol is assumed.
 
 ## Where it is used
 
-It is instantiated in `design/mor1kx_cpu_espresso.v` (module `mor1kx_cpu_espresso`), with all three parameters passed through from the CPU.
+`design/mor1kx_cpu_espresso.v` (module `mor1kx_cpu_espresso`) instantiates it. The control unit's signals drive these inputs:
 
-| Port | Connected to in the CPU |
+| Input | Driver |
 |---|---|
 | `padv_i` | `padv_fetch_o` |
 | `branch_occur_i` | `ctrl_branch_occur_o` |
 | `branch_dest_i` | `ctrl_branch_target_o` |
-| `du_restart_i`, `du_restart_pc_i` | `du_restart_o`, `du_restart_pc_o` |
+| `du_restart_i` | `du_restart_o` |
+| `du_restart_pc_i` | `du_restart_pc_o` |
 | `fetch_take_exception_branch_i` | `fetch_take_exception_branch_o` |
 | `execute_waiting_i` | `execute_waiting_o` |
 | `stepping_i` | `stepping_o` |
-| `du_stall_i`, `clk`, `rst` | CPU signals of the same name |
-| `ibus_ack_i`, `ibus_err_i`, `ibus_dat_i` | CPU instruction bus inputs of the same name |
-| `ibus_adr_o`, `ibus_req_o`, `ibus_burst_o` | CPU instruction bus outputs of the same name |
-| `decode_insn_o` | `insn_fetch_to_decode`, which feeds `decode_insn_i` of `mor1kx_decode` |
-| Other outputs | CPU nets of the same name |
+
+`du_stall_i` and the `ibus_*` inputs come from the CPU's same-named ports. `decode_insn_o` connects as `insn_fetch_to_decode` to `mor1kx_decode`.
 
 ---
 

@@ -2,7 +2,7 @@
   "task_id": "large/implement-ibex-controller",
   "suite": "large-implement",
   "kind": "implement",
-  "difficulty": "unknown",
+  "difficulty": "easy",
   "top_module": "ibex_controller",
   "interface": {
     "clock": "clk_i",
@@ -460,7 +460,36 @@
       "design/prim_secded_inv_39_32_enc.v": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_enc.sv",
       "ibex_controller.v": "rtl/ibex_controller.sv"
     },
-    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
-    "converter": "harness/convert_large_implement.py"
+    "spec_writer": "claude -p --model sonnet (headless, no tools), port-level spec written from the reference module (v3)",
+    "converter": "harness/convert_large_implement.py",
+    "spec_words": 1311,
+    "spec_feedback": "In a Service cycle where the ebreak is diverted (row 6 chosen and `debug_mode_o` or ebreak-to-debug), `exc_cause_o` must be 0, not 0x03, and `csr_mtval_o` stays 0. The 0x03 breakpoint cause is driven only when the ebreak is not diverted.",
+    "solve_results": {
+      "note": "single attempt per model (solve.py, max 120 turns); difficulty is a single-attempt label: easy = Haiku solved, medium = Haiku failed and Sonnet solved on the first spec within half its turn budget, hard = otherwise",
+      "sonnet": [
+        {
+          "reward": 0.0,
+          "turns": 10,
+          "agent_status": "success",
+          "formal": "skipped",
+          "cost_usd": 0.2989869
+        },
+        {
+          "reward": 1.0,
+          "turns": 10,
+          "agent_status": "success",
+          "formal": "bounded",
+          "cost_usd": 0.42678000000000005
+        }
+      ],
+      "sonnet_failure_triage": "spec",
+      "haiku": {
+        "reward": 1.0,
+        "turns": 16,
+        "agent_status": "success",
+        "formal": "bounded",
+        "cost_usd": 0.04693324
+      }
+    }
   }
 }

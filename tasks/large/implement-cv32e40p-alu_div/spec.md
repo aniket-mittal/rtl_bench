@@ -1,8 +1,8 @@
 # Implement `cv32e40p_alu_div` in cv32e40p
 
-This folder holds a large design, openhwgroup/cv32e40p (https://github.com/openhwgroup/cv32e40p), with the body of one module, `cv32e40p_alu_div`, removed. `cv32e40p_alu_div.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openhwgroup/cv32e40p (https://github.com/openhwgroup/cv32e40p), with the body of one module, `cv32e40p_alu_div`, removed. `cv32e40p_alu_div.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `cv32e40p_alu_div` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `cv32e40p_alu_div` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/cv32e40p_alu.v` (module `cv32e40p_alu`).
 
@@ -10,163 +10,122 @@ Graded at parameter values: `C_WIDTH = 32`, `C_LOG_WIDTH = 6` (the defaults in t
 
 The original is SystemVerilog; every file here was converted to Verilog-2005 with sv2v, so packages, enums and structs appear as plain parameters and bit vectors.
 
-## `cv32e40p_alu_div`: serial integer divider / remainder unit
-
 ## Purpose
 
-This is a multi-cycle, radix-2 restoring-style divider used by the CPU's ALU. It computes unsigned or signed quotient or remainder, one quotient bit per clock. The caller pre-aligns the divisor (shifted left) and supplies the iteration count. A small FSM provides a valid/ready style handshake.
-
-The behaviour below is defined for **all** input combinations, including ones that make no arithmetic sense. Implement the register-level behaviour exactly. Do not substitute a `/` or `%` operator or "fix" odd cases.
+`cv32e40p_alu_div` is a multi-cycle, bit-serial integer divider and remainder unit with a valid/ready-style handshake. It produces one quotient bit per cycle by compare-and-subtract. The caller supplies the dividend, a pre-aligned (left-shifted) divisor, and the alignment amount, which sets the number of iterations.
 
 ## Parameters
 
-| Name | Meaning | Graded value |
-|---|---|---|
-| `C_WIDTH` | Operand and result width | 32 |
-| `C_LOG_WIDTH` | Width of the shift/iteration count (intended to be clog2(`C_WIDTH`+1)) | 6 |
+| Parameter | Meaning |
+|---|---|
+| `C_WIDTH` (32) | Operand and result width. All arithmetic is modulo 2^`C_WIDTH`. |
+| `C_LOG_WIDTH` (6) | Width of `OpBShift_DI`. |
 
 ## Ports
 
-| Group | Port | Meaning |
-|---|---|---|
-| Clock/reset | `Clk_CI` | Clock, rising edge |
-| | `Rst_RBI` | Asynchronous reset, active low |
-| Operands | `OpA_DI` | Dividend |
-| | `OpB_DI` | Divisor, already shifted left (aligned) by the caller |
-| | `OpBShift_DI` | Alignment shift amount, used as the iteration counter load value |
-| | `OpBIsZero_SI` | Flag: the divisor is zero |
-| | `OpBSign_SI` | Sign of the divisor (the caller gates it to 0 for unsigned operations) |
-| | `OpCode_SI` | 0 = unsigned divide, 1 = signed divide, 2 = unsigned remainder, 3 = signed remainder. Bit 0 means signed; bit 1 means remainder. |
-| Handshake | `InVld_SI` | Request to start an operation |
-| | `OutRdy_SI` | Consumer accepts the result |
-| | `OutVld_SO` | Result valid / unit not busy (see below) |
-| Result | `Res_DO` | Quotient or remainder |
+- **Clock and reset:** `Clk_CI` (rising edge). `Rst_RBI` is an asynchronous, active-low reset.
+- **Operation inputs:**
+  - `OpA_DI`: dividend.
+  - `OpB_DI`: pre-shifted divisor.
+  - `OpBShift_DI`: unsigned iteration control, N (0 to 63).
+  - `OpBSign_SI`: divisor sign (the user drives 0 for unsigned operations).
+  - `OpBIsZero_SI`: divisor-is-zero flag.
+  - `OpCode_SI`: operation select.
+- **Handshake:** `InVld_SI` requests an operation. `OutRdy_SI` means the consumer takes the result. `OutVld_SO` indicates done/result valid.
+- **Result:** `Res_DO`.
 
-## State
+## Port encodings
 
-All registers are clocked on the rising edge of `Clk_CI` and cleared asynchronously while `Rst_RBI` is low. The names below are those of the original design. Using them is recommended, as it helps equivalence matching.
-
-| Register | Width | Reset value | Role |
+| `OpCode_SI` | Operation | Bit 0 (signed) | Bit 1 (remainder) |
 |---|---|---|---|
-| `State_SP` | 2 | IDLE | FSM state: IDLE, DIVIDE, FINISH (original enum declaration order) |
-| `AReg_DP` | `C_WIDTH` | 0 | Partial remainder |
-| `BReg_DP` | `C_WIDTH` | 0 | Shifting divisor |
-| `ResReg_DP` | `C_WIDTH` | 0 | Quotient bits, stored bit-reversed |
-| `Cnt_DP` | `C_LOG_WIDTH` | 0 | Iteration down-counter |
-| `RemSel_SP` | 1 | 0 | Output the remainder instead of the quotient |
-| `CompInv_SP` | 1 | 0 | Latched divisor sign: inverts the comparison and fills the divisor shift |
-| `ResInv_SP` | 1 | 0 | Negate the output |
+| 0 | unsigned divide | 0 | 0 |
+| 1 | signed divide | 1 | 0 |
+| 2 | unsigned remainder | 0 | 1 |
+| 3 | signed remainder | 1 | 1 |
 
-## FSM
+All four codes are valid. `OpBSign_SI` is **not** gated by `OpCode_SI` inside this block. It takes effect for unsigned codes too, if driven 1.
 
-Define **load** as "state is IDLE and `InVld_SI` = 1".
+## Behaviour and timing contract
 
-| State | `OutVld_SO` | Actions this cycle | Next state |
-|---|---|---|---|
-| IDLE, `InVld_SI` = 0 | 1 | none | IDLE |
-| IDLE, `InVld_SI` = 1 (load) | 0 | load the operation | DIVIDE |
-| DIVIDE | 0 | one division iteration | FINISH if `Cnt_DP` (current value) is 0, else DIVIDE |
-| FINISH | 1 | none | IDLE if `OutRdy_SI` = 1, else FINISH |
-| unused fourth encoding | 0 | none | stays unchanged |
+### Handshake
 
-- `OutVld_SO` is combinational. In IDLE it equals the inverse of `InVld_SI`.
-- `InVld_SI` is ignored in DIVIDE and FINISH. Dropping it does not abort an operation.
-- `OutRdy_SI` matters only in FINISH.
+The block is always in one of three externally visible conditions:
 
-## Comparison signal
+1. **Idle** (after reset, or after a result is taken):
+   - `OutVld_SO` = NOT `InVld_SI`, combinationally.
+   - A rising edge with `InVld_SI`=1 (and reset inactive) *accepts* an operation.
+   - `OutRdy_SI` is ignored.
+2. **Busy:**
+   - Lasts exactly N+1 cycles after the accepting edge, where N is `OpBShift_DI` at that edge.
+   - `OutVld_SO`=0.
+   - `InVld_SI` and `OutRdy_SI` are ignored. Nothing aborts an operation except reset.
+3. **Done:**
+   - Begins after the (N+1)th busy cycle. If the accept cycle is cycle 0, the first done cycle is N+2.
+   - `OutVld_SO`=1, regardless of `InVld_SI`.
+   - It persists until a rising edge with `OutRdy_SI`=1, after which the block is idle.
+   - An `InVld_SI` present at that edge is not accepted. It can be accepted at the following edge, from idle.
+   - If `OutRdy_SI`=1 in the first done cycle, done lasts one cycle.
 
-Call this `ge`. It is combinational and uses unsigned comparison:
+### Which inputs are sampled when
 
-`ge = ( (AReg_DP == BReg_DP) OR ((AReg_DP > BReg_DP) XOR CompInv_SP) ) AND ( (AReg_DP != 0) OR OpBIsZero_SI )`
+- `OpA_DI`, `OpB_DI`, `OpBShift_DI`, `OpCode_SI` and `OpBSign_SI` matter only at the accepting edge.
+- `OpBIsZero_SI` matters at the accepting edge **and is also used live, not latched, in every busy cycle**.
+- `Res_DO` has no combinational path from any input. It changes only at the accepting edge, at the edge ending each busy cycle, or on reset.
+- During done and idle, `Res_DO` holds its last value. This includes the cycle in which a new request is presented.
 
-- `OpBIsZero_SI` here is the **live input in the current cycle**. It is not latched, so it can change from one iteration to the next.
-- With `CompInv_SP` = 1, the result is true when `AReg_DP` ≤ `BReg_DP`, subject to the second term.
+### Value of `Res_DO`
 
-## Register updates (when not in reset)
+Take these values from the accepting edge:
+- X = `OpA_DI`
+- Y = `OpB_DI`
+- s = `OpBSign_SI`
+- m = `OpCode_SI[0]` AND (`OpA_DI[C_WIDTH-1]` XOR `OpBSign_SI`)
 
-### On load
+The result is defined by an arithmetic sequence over iterations k = 0…N+1, where k counts completed busy cycles.
 
-| Register | New value |
-|---|---|
-| `AReg_DP` | `OpA_DI` if `OpCode_SI[0]` AND (`OpA_DI[C_WIDTH-1]` XOR `OpBSign_SI`) is 0. Otherwise the two's complement negation of `OpA_DI` (0 − `OpA_DI`, mod 2^`C_WIDTH`). |
-| `BReg_DP` | `OpB_DI` |
-| `ResReg_DP` | 0 |
-| `Cnt_DP` | `OpBShift_DI` |
-| `RemSel_SP` | `OpCode_SI[1]` |
-| `CompInv_SP` | `OpBSign_SI` (regardless of opcode) |
-| `ResInv_SP` | (NOT `OpBIsZero_SI` OR `OpCode_SI[1]`) AND `OpCode_SI[0]` AND (`OpA_DI[C_WIDTH-1]` XOR `OpBSign_SI`) |
+- The initial partial remainder R(0) is −X if m=1, otherwise X.
+- For k ≥ 1, the trial divisor T(k) is Y shifted right by k−1 places, with every vacated upper bit equal to s (not Y's MSB). Once k−1 ≥ `C_WIDTH`, it is all s.
+- The quotient bit b(k) is 1 only if both of these hold:
+  - The unsigned comparison succeeds: R(k−1) ≥ T(k) when s=0, or R(k−1) ≤ T(k) when s=1.
+  - R(k−1) ≠ 0, **or** `OpBIsZero_SI`=1 during the k-th busy cycle.
+- R(k) = R(k−1) − b(k)·T(k), modulo 2^`C_WIDTH`.
+- Q(0) = 0, and Q(k) = 2·Q(k−1) + b(k), modulo 2^`C_WIDTH`. Older bits fall off the top when more than `C_WIDTH` iterations run.
 
-Note the polarity of the `AReg_DP` load: `OpA_DI` is loaded unchanged unless the operation is signed **and** the two sign bits differ, in which case it is negated.
+After k busy cycles, the selected value V is R(k) if the accepted `OpCode_SI[1]`=1, otherwise Q(k).
 
-### In DIVIDE (every DIVIDE cycle, including the last one with `Cnt_DP` = 0)
+`Res_DO` is −V (two's complement) if the negate condition holds, otherwise V. The negate condition is fixed at acceptance: m=1 AND (`OpCode_SI[1]`=1 OR `OpBIsZero_SI`=0).
 
-| Register | New value |
-|---|---|
-| `AReg_DP` | `AReg_DP` − `BReg_DP` (mod 2^`C_WIDTH`) if `ge`, else hold |
-| `BReg_DP` | Shift right by one: {`CompInv_SP`, `BReg_DP[C_WIDTH-1:1]`} |
-| `ResReg_DP` | Shift right by one with `ge` entering at the MSB: {`ge`, `ResReg_DP[C_WIDTH-1:1]`} |
+Intermediate values (k = 0…N) are visible on `Res_DO` during busy cycles and must match. The final value, k = N+1, is held through done and the following idle time.
 
-The subtraction and comparison use the register values from before this edge.
+### Reset
 
-### In all other non-load cycles
-
-`AReg_DP`, `BReg_DP` and `ResReg_DP` hold. `RemSel_SP`, `CompInv_SP` and `ResInv_SP` change only on load.
-
-### Counter
-
-On load, `Cnt_DP` takes `OpBShift_DI`. In every other cycle, in any state, it decrements by 1 if nonzero and otherwise stays at 0. It never wraps.
-
-## Result output
-
-`Res_DO` is combinational from registers only, with no direct dependence on any input.
-
-1. Select `AReg_DP` if `RemSel_SP` = 1. Otherwise select the full bit reversal of `ResReg_DP` (output bit i = `ResReg_DP[C_WIDTH-1-i]`).
-2. If `ResInv_SP` = 1, output the two's complement negation of the selected value (mod 2^`C_WIDTH`). Otherwise output it unchanged.
-
-`Res_DO` is driven in every state. During DIVIDE it shows intermediate values. After the return to IDLE it keeps showing the last result until the next load.
-
-## Timing
-
-Let the load happen in cycle T with `OpBShift_DI` = N.
-
-- Cycle T: `OutVld_SO` = 0.
-- Cycles T+1 to T+N+1: DIVIDE, N+1 iterations, `OutVld_SO` = 0. `Cnt_DP` reads N down to 0.
-- Cycle T+N+2 onward: FINISH, `OutVld_SO` = 1, `Res_DO` stable, until a cycle with `OutRdy_SI` = 1.
-- The cycle after that is IDLE. If `InVld_SI` = 1 there, a new load happens immediately and `OutVld_SO` = 0. There is no load directly from FINISH, even if `InVld_SI` and `OutRdy_SI` are both 1.
-- If `OutRdy_SI` is already 1 on entering FINISH, FINISH lasts exactly one cycle.
+While `Rst_RBI`=0, the block is idle, any operation is discarded, `Res_DO`=0, and `OutVld_SO` = NOT `InVld_SI`. No request is accepted. `Res_DO` stays 0 after release until an operation is accepted.
 
 ## Corner cases
 
-- **N = 0:** exactly one DIVIDE cycle.
-- **N up to 63:** all values are legal and give N+1 iterations. When N+1 > `C_WIDTH`, the earliest quotient bits are shifted out of `ResReg_DP`. The divisor keeps shifting, filling with `CompInv_SP`.
-- **Quotient alignment:** for N+1 ≤ `C_WIDTH`, the first iteration's `ge` ends up at quotient bit N and the last at bit 0. The upper quotient bits are 0.
-- **Divide by zero:** there is no special path. `OpBIsZero_SI` only affects `ge` (allowing it to be true when `AReg_DP` = 0) and suppresses negation of a signed quotient at load. It does not suppress negation of a signed remainder.
-- **Reset:** asserting reset at any time immediately returns to IDLE with all registers 0. So during reset `Res_DO` = 0 and `OutVld_SO` = NOT `InVld_SI`. No load takes effect while reset is held.
-- **Inconsistent inputs** (for example `OpBSign_SI` = 1 with an unsigned opcode, or a flag that does not match `OpB_DI`) follow the equations above literally.
-
-## Submodules
-
-None. The module is self-contained.
+- N=0 gives exactly one busy cycle.
+- N > 31 is legal and runs N+1 iterations.
+- With `OpBIsZero_SI` held 1 and properly formed divide-by-zero inputs, the quotient is not negated, but a signed remainder still follows the negate condition.
+- A zero partial remainder produces quotient bit 0 unless `OpBIsZero_SI`=1 in that cycle, even if T(k)=0.
+- With `InVld_SI` held high and `OutRdy_SI` high, operations repeat with one done cycle and then one idle accept cycle (where `OutVld_SO`=0).
 
 ## Where it is used
 
-It is instantiated once, as `alu_div_i`, in `design/cv32e40p_alu.v` (module `cv32e40p_alu`), with no parameter override shown.
+It is instantiated in `design/cv32e40p_alu.v` (module `cv32e40p_alu`) as the DIV/DIVU/REM/REMU unit.
 
 | Port | Connected to |
 |---|---|
-| `Clk_CI` / `Rst_RBI` | `clk` / `rst_n` |
-| `OpA_DI` | `operand_b_i` (the ALU's operand B is the dividend) |
-| `OpB_DI` | `shift_left_result` (the ALU's left shifter output, carrying the aligned divisor) |
+| `Clk_CI`, `Rst_RBI` | `clk`, `rst_n` |
+| `OpA_DI` | `operand_b_i` (dividend) |
+| `OpB_DI` | `shift_left_result` (aligned divisor) |
 | `OpBShift_DI` | `div_shift` |
 | `OpBIsZero_SI` | `cnt_result == 0` |
-| `OpBSign_SI` | `div_op_a_signed` (sign of the ALU's operand A, the divisor, as qualified for signed operations) |
+| `OpBSign_SI` | `div_op_a_signed` |
 | `OpCode_SI` | `operator_i[1:0]` |
 | `InVld_SI` | `div_valid` |
 | `OutRdy_SI` | `ex_ready_i` |
 | `OutVld_SO` | `div_ready`, which drives the ALU's `ready_o` |
-| `Res_DO` | `result_div`, selected onto `result_o` for the four divide/remainder operators (7-bit codes 0110000 to 0110011) |
-
-For the exact derivation of `div_shift`, `div_valid`, `div_op_a_signed`, `shift_left_result` and `cnt_result`, see that file. The module's graded behaviour does not depend on them, since all its inputs are randomized independently.
+| `Res_DO` | `result_div`, selected onto `result_o` for divide and remainder operators |
 
 ---
 

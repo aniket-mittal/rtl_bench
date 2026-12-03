@@ -1,8 +1,8 @@
 # Implement `mor1kx_fetch_prontoespresso` in mor1kx
 
-This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_fetch_prontoespresso`, removed. `mor1kx_fetch_prontoespresso.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_fetch_prontoespresso`, removed. `mor1kx_fetch_prontoespresso.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_fetch_prontoespresso` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_fetch_prontoespresso` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/mor1kx_cpu_prontoespresso.v` (module `mor1kx_cpu_prontoespresso`).
 
@@ -10,225 +10,132 @@ Graded at parameter values: `OPTION_OPERAND_WIDTH = 32`, `OPTION_RF_ADDR_WIDTH =
 
 ## Purpose
 
-`mor1kx_fetch_prontoespresso` is the instruction fetch stage of the "prontoespresso" mor1kx pipeline. It:
-
-- keeps the fetch PC and drives a simple, non-burst instruction bus;
-- registers the fetched instruction into the decode stage;
-- issues early register-file read addresses;
-- predecodes jumps and branches so that PC-relative targets are taken immediately;
-- handles redirects from control (branches, exceptions) and the debug unit;
-- enters a "sleep" state on a taken jump-to-self;
-- reports instruction bus errors.
-
-It optionally contains a "mini cache", which is **not present** in the graded configuration.
+`mor1kx_fetch_prontoespresso` is the instruction fetch unit of the Pronto Espresso mor1kx pipeline. It drives the instruction bus address and request, passes returned words to decode, issues early register-file read addresses, follows direct jumps and taken branches early, accepts redirects (branch, exception, debug restart), reports bus errors, and enters a sleep indication on jump-to-self.
 
 ## Parameters
 
-| Parameter | Graded value | Meaning |
-|---|---|---|
-| OPTION_OPERAND_WIDTH | 32 | Width of addresses, PCs and SPR data |
-| OPTION_RF_ADDR_WIDTH | 5 | Register-file address width |
-| OPTION_RESET_PC | 256 | Reset value of the PC registers |
-| FEATURE_INSTRUCTIONCACHE | "NONE" | Mini cache exists only if "ENABLED" |
-| OPTION_ICACHE_BLOCK_WIDTH | 5 | Mini cache size (log2 of words); unused here |
-| FEATURE_QUICK_BRANCH_DETECTION | "NONE" | Not used by the module at all |
-
-Only the no-mini-cache configuration needs to be implemented. In it, a "mini cache hit" is permanently false, the incoming instruction is always `ibus_dat_i`, and "instruction ready" is exactly `ibus_ack_i`.
+| Parameter | Meaning (graded value) |
+|---|---|
+| OPTION_OPERAND_WIDTH | Address and data width (32) |
+| OPTION_RF_ADDR_WIDTH | Register-file address width (5) |
+| OPTION_RESET_PC | Fetch address after reset (256) |
+| FEATURE_INSTRUCTIONCACHE | "NONE": no internal instruction buffering; only this case is graded |
+| OPTION_ICACHE_BLOCK_WIDTH | Buffer sizing; no effect when graded (5) |
+| FEATURE_QUICK_BRANCH_DETECTION | Unused ("NONE") |
 
 ## Ports
 
-| Group | Ports | Meaning |
-|---|---|---|
-| Clock/reset | `clk`, `rst` | Rising-edge clock; active-high reset |
-| Instruction bus | `ibus_adr_o`, `ibus_req_o`, `ibus_burst_o` | Fetch address, request, burst (never used) |
-| | `ibus_ack_i`, `ibus_err_i`, `ibus_dat_i` | Data valid, bus error, instruction word |
-| | `ic_enable` | Instruction cache enable; unused |
-| Pipeline control | `padv_i` | Advance the fetch stage |
-| | `execute_waiting_i` | Execute stage is stalling |
-| | `ctrl_insn_done_i` | Control stage retired an instruction |
-| | `fetch_ready_o` | Fetch stage is ready |
-| Redirects | `branch_occur_i`, `branch_dest_i` | Branch indication and target (the target is also used for exceptions) |
-| | `fetch_take_exception_branch_i` | Take an exception redirect |
-| Debug | `du_stall_i`, `stepping_i` | CPU stalled; single-stepping |
-| | `du_restart_i`, `du_restart_pc_i` | Debug restart and its PC |
-| Flags | `flag_i`, `flag_set_i`, `flag_clear_i` | Current flag, and pending set and clear |
-| To decode/RF | `decode_insn_o` | Registered instruction to decode |
-| | `fetched_pc_o` | PC of the instruction last accepted |
-| | `pc_fetch_next_o` | Next fetch PC (combinational) |
-| | `fetch_rfa_adr_o`, `fetch_rfb_adr_o`, `fetch_rf_re_o` | Register-file read addresses and read enable |
-| | `decode_except_ibus_err_o` | Registered instruction bus error exception |
-| | `fetch_sleep_o` | Sleeping on a jump-to-self |
-| | `fetch_quick_branch_o` | Zero-delay branch target (mini cache only) |
-| SPR | `spr_bus_addr_i`, `spr_bus_we_i`, `spr_bus_stb_i`, `spr_bus_dat_i` | Used only by the mini cache; unused here |
-| | `spr_bus_dat_ic_o`, `spr_bus_ack_ic_o` | SPR read data and acknowledge |
+- **Clock/reset:** `clk` (rising edge). `rst` is active high and asynchronous.
+- **Instruction bus:** `ibus_adr_o` is the current fetch address and `ibus_req_o` the request. `ibus_burst_o` is the burst flag. `ibus_ack_i` marks `ibus_dat_i` as a valid instruction. `ibus_err_i` is a bus error.
+- **Decode side:** `decode_insn_o` is the instruction to decode. `fetched_pc_o` is its address bookkeeping. `fetch_ready_o` tells pipeline control that fetch can advance. `decode_except_ibus_err_o` is the bus error exception.
+- **Register file:** `fetch_rfa_adr_o`, `fetch_rfb_adr_o`, `fetch_rf_re_o`.
+- **Control:** `padv_i` (advance), `execute_waiting_i`, `ctrl_insn_done_i` (retire), `du_stall_i` (debug stall), `stepping_i` (single step).
+- **Redirects:** `branch_occur_i` and `fetch_take_exception_branch_i` use target `branch_dest_i`. `du_restart_i` uses `du_restart_pc_i`. `pc_fetch_next_o` is the proposed next address.
+- **Flags:** `flag_i`, `flag_set_i`, `flag_clear_i`.
+- **Status:** `fetch_sleep_o`, `fetch_quick_branch_o`.
+- **SPR/cache:** `ic_enable`, `spr_bus_*`.
 
-## Behaviour
+## Port encodings
 
-### State
+Instruction fields: opcode = bits [31:26], rA = [20:16], rB = [15:11], jump offset N = [25:0].
 
-"Macro reset" means the register uses `rst` as its reset, with the sensitivity list `posedge clk` followed by the project macro `OR_ASYNC_RST` from `mor1kx-defines.v` (use the macro; do not hard-code the reset style).
+Instruction classes are meaningful only in a cycle with `ibus_ack_i`=1. Without ack, no word belongs to any class.
 
-| Register | Reset | Notes |
-|---|---|---|
-| `pc` (32) | OPTION_RESET_PC | macro reset |
-| `fetched_pc` (32) | OPTION_RESET_PC | macro reset |
-| `decode_insn_o` (32) | 0x14000000 (the NOP value used here: opcode 0x05, all other bits 0) | macro reset |
-| `fetch_req` | **1** | macro reset |
-| `jump_insn_in_decode` | 0 | macro reset |
-| `took_early_calc_pc` | 0 | macro reset |
-| `decode_except_ibus_err_o` | 0 | macro reset |
-| `sleep` | 0 | macro reset |
-| `complete_current_req` | 0 | macro reset |
-| `took_early_pc_onto_cache_hit` | 0 | macro reset; see "Vestigial state" |
-| `waited_with_early_pc_onto_cache_hit` | 0 | macro reset; see "Vestigial state" |
-| `padv_r` | none | plain clocked, no reset |
-| `took_branch` | none | plain clocked, no reset |
-
-### Predecode (combinational)
-
-The opcode is `ibus_dat_i[31:26]`. It defines three internal signals: `early` (target computed here), `will_branch` and `no_rf_read`. All three are 0 when `ibus_ack_i` is 0. When `ibus_ack_i` is 1:
-
-| Opcode | Instruction | `early` | `will_branch` | `no_rf_read` |
+| Opcode | Instruction | Redirecting word? | Direct word? | Blocks RF read? |
 |---|---|---|---|---|
-| 0x00, 0x01 | l.j, l.jal | 1 | 1 | 1 |
-| 0x11, 0x12 | l.jr, l.jalr | 0 | 1 | 0 |
-| 0x03 | l.bnf | T_bnf | T_bnf | 1 |
-| 0x04 | l.bf | T_bf | T_bf | 1 |
-| 0x08, 0x09 | sys/trap/sync group, l.rfe | 0 | 1 | 1 |
-| all others | | 0 | 0 | 0 |
+| 0x00, 0x01 | l.j, l.jal | yes | yes | yes |
+| 0x03 | l.bnf | if taken | if taken | always |
+| 0x04 | l.bf | if taken | if taken | always |
+| 0x08, 0x09 | sys/trap/sync group, l.rfe | yes | no | yes |
+| 0x11, 0x12 | l.jr, l.jalr | yes | no | no |
+| all others, including unused | | no | no | no |
 
-- T_bnf = NOT(`flag_i` OR `flag_set_i`) OR `flag_clear_i`
-- T_bf = (`flag_i` AND NOT `flag_clear_i`) OR `flag_set_i`
+- l.bf is taken when `flag_set_i` OR (`flag_i` AND NOT `flag_clear_i`).
+- l.bnf is taken when `flag_clear_i` OR (NOT `flag_i` AND NOT `flag_set_i`).
+- With set and clear both 1, both are taken.
 
-These formulas apply even when set and clear are both asserted. Decoding uses only the 6-bit opcode; no sub-fields are checked.
+The NOP word is 0x14000000.
 
-### Derived signals
+## Behaviour and timing contract
 
-- **Early target:** `pc` + {4 copies of `ibus_dat_i[25]`, `ibus_dat_i[25:0]`, 2'b00}, modulo 2^32.
-- **`will_sleep`:** `early` AND (early target equals `pc`), which means `early` with `ibus_dat_i[25:0]` equal to 0.
-- **`padv_deasserted`:** `padv_r` AND NOT `padv_i` AND `fetch_req` AND NOT `took_branch`.
-- **`hold`:** equal to `waited_with_early_pc_onto_cache_hit` (always 0 after reset).
+"Cycle n" means the inputs and outputs before rising edge n. "Next" values appear after that edge. `ibus_err_i` does not change instruction classification.
+
+### Constants
+`ibus_burst_o`=0, `fetch_quick_branch_o`=0, `spr_bus_ack_ic_o`=1, `spr_bus_dat_ic_o`=0, including during reset. `ic_enable` and all `spr_bus_*` inputs have no effect.
 
 ### Combinational outputs
+- `pc_fetch_next_o`: for a direct word, `ibus_adr_o` + (N sign-extended from 26 bits, times 4). Otherwise `ibus_adr_o` + 4. Both are modulo 2^32.
+- `fetch_rfa_adr_o` / `fetch_rfb_adr_o`: `ibus_dat_i` rA / rB when `ibus_ack_i`=1, else 0.
+- `fetch_rf_re_o`: `ibus_ack_i` AND (`padv_i` OR `stepping_i`) AND the word does not block the RF read.
 
-| Output | Value |
-|---|---|
-| `ibus_adr_o` | `pc` |
-| `ibus_req_o` | (`fetch_req` AND NOT `fetch_take_exception_branch_i` AND NOT `execute_waiting_i`) OR `complete_current_req` |
-| `ibus_burst_o` | 0 |
-| `pc_fetch_next_o` | early target if `early`, else `pc` + 4 |
-| `fetched_pc_o` | `fetched_pc` |
-| `fetch_ready_o` | `ibus_ack_i` OR `jump_insn_in_decode` OR `ibus_err_i` |
-| `fetch_rfa_adr_o` | `ibus_dat_i[20:16]` if `ibus_ack_i`, else 0 |
-| `fetch_rfb_adr_o` | `ibus_dat_i[15:11]` if `ibus_ack_i`, else 0 |
-| `fetch_rf_re_o` | `ibus_ack_i` AND (`padv_i` OR `stepping_i`) AND NOT (`no_rf_read` OR `hold`) |
-| `fetch_sleep_o` | `sleep` |
-| `fetch_quick_branch_o` | 0 |
-| `spr_bus_ack_ic_o` | constant 1, regardless of strobe |
-| `spr_bus_dat_ic_o` | constant 0 |
+### History conditions used below
+- **Jump follow-up cycle.** Cycle n qualifies if cycle n−1 had a redirecting word with `padv_i`=1 and `fetch_sleep_o`=0, and cycle n−1 was not itself a jump follow-up cycle. So continuously qualifying inputs give alternate cycles.
+- **Early-redirect follow-up cycle.** Cycle n qualifies if cycle n−1 had a direct word with `padv_i`=1 and `fetch_sleep_o`=0. There is no alternation.
+- Neither follow-up applies if `rst` was 1 in cycle n−1 or n.
+- **Fetch-enabled cycle.** This is a yes/no property of each cycle. It is yes if `rst` is 1 in this or the previous cycle. Otherwise cycle n is not enabled if any of these held in cycle n−1:
+  - `ibus_err_i`, `execute_waiting_i`, `fetch_sleep_o`, or a redirecting word;
+  - n−1 was not enabled and `du_stall_i`=1;
+  - n−1 was enabled, and `stepping_i` AND `ibus_ack_i`;
+  - n−1 was an advance-drop cycle.
+  
+  In all other cases it is enabled. In particular, `du_stall_i` alone does not disable an already enabled run.
+- **Advance-drop cycle m.** All of these hold: m is fetch-enabled, `padv_i`=0 in m, `padv_i`=1 in m−1, and NOT ((`branch_occur_i` OR `fetch_take_exception_branch_i`) AND `fetch_ready_o`) in m−1. The m−1 values are taken as on the ports, even if m−1 was in reset.
 
-`decode_insn_o` and `decode_except_ibus_err_o` are registered outputs.
+### ibus_req_o
+It is 1 if the cycle is fetch-enabled, `fetch_take_exception_branch_i`=0 and `execute_waiting_i`=0.
 
-### Sequential updates
+It is also forced to 1, regardless of those inputs, starting the cycle after an advance-drop cycle that had `ibus_ack_i`=0 and `rst`=0. It stays forced through the first later cycle with `ibus_ack_i`=1, inclusive. `ibus_err_i` does not end it. `rst` cancels it immediately.
 
-In each list below, the first matching condition after reset wins. If none matches, the register holds. All right-hand sides use pre-edge values.
+### fetch_ready_o
+`ibus_ack_i` OR `ibus_err_i` OR (this is a jump follow-up cycle).
 
-**`pc` and `fetched_pc`** (one shared priority chain)
+### ibus_adr_o and fetched_pc_o (registered)
+Reset sets both to OPTION_RESET_PC. At each edge, only the first matching rule applies:
 
-1. `branch_occur_i` AND NOT `took_early_calc_pc`: `pc` ← `branch_dest_i`.
-2. `fetch_take_exception_branch_i` AND NOT `du_stall_i`: `pc` ← `branch_dest_i`.
-3. `ibus_ack_i` AND (`padv_i` OR `stepping_i`) AND NOT `hold`: `pc` ← `pc_fetch_next_o`, and `fetched_pc` ← old `pc`.
-4. `du_restart_i`: `pc` ← `du_restart_pc_i`.
-5. `fetch_take_exception_branch_i` AND `du_stall_i`: `pc` ← `du_restart_pc_i`.
+| Priority | Condition | Next `ibus_adr_o` | `fetched_pc_o` |
+|---|---|---|---|
+| 1 | `branch_occur_i`, not an early-redirect follow-up cycle | `branch_dest_i` | holds |
+| 2 | `fetch_take_exception_branch_i` AND NOT `du_stall_i` | `branch_dest_i` | holds |
+| 3 | `ibus_ack_i` AND (`padv_i` OR `stepping_i`) | `pc_fetch_next_o` | takes current `ibus_adr_o` |
+| 4 | `du_restart_i` | `du_restart_pc_i` | holds |
+| 5 | `fetch_take_exception_branch_i` AND `du_stall_i` | `du_restart_pc_i` | holds |
+| — | otherwise | holds | holds |
 
-`fetched_pc` changes only in case 3.
+### decode_insn_o (registered; reset value NOP)
+First match wins:
+1. `fetch_sleep_o` or `du_stall_i`: NOP.
+2. Load `ibus_dat_i` if all of these hold:
+   - `ibus_ack_i`, and (`padv_i` OR `stepping_i`);
+   - not an advance-drop cycle;
+   - `fetch_take_exception_branch_i`=0;
+   - NOT (`branch_occur_i` AND `padv_i` AND not an early-redirect follow-up cycle).
+3. NOP if any of: `branch_occur_i` AND `padv_i`; `fetch_take_exception_branch_i`; an early-redirect follow-up cycle; `ctrl_insn_done_i` AND NOT `ibus_ack_i`.
+4. Otherwise hold.
 
-**`decode_insn_o`**
+### decode_except_ibus_err_o (registered; reset 0)
+First match wins:
+1. Next value 0 if `du_stall_i`, or if `branch_occur_i` AND (`padv_i` OR `fetch_take_exception_branch_i`).
+2. Else, in a fetch-enabled cycle, it takes `ibus_err_i`.
+3. Else it holds.
 
-1. `sleep` OR `du_stall_i`: NOP.
-2. Accept: `ibus_ack_i` AND (`padv_i` OR `stepping_i`) AND NOT `padv_deasserted` AND NOT `hold` AND NOT ((`branch_occur_i` AND `padv_i` AND NOT `took_early_calc_pc`) OR `fetch_take_exception_branch_i`): load `ibus_dat_i`.
-3. `branch_occur_i` AND `padv_i`: NOP.
-4. `fetch_take_exception_branch_i`: NOP.
-5. `took_early_calc_pc`: NOP.
-6. `ctrl_insn_done_i` AND NOT `ibus_ack_i`: NOP.
-
-NOP is 0x14000000. Note that the accept condition includes `padv_deasserted`, but the `pc` update does not.
-
-**`fetch_req`** becomes 0 if any of the following holds, and otherwise becomes 1 (it never simply holds):
-
-- `fetch_req` AND `stepping_i` AND `ibus_ack_i`
-- NOT `fetch_req` AND `du_stall_i`
-- `ibus_err_i`
-- `sleep`
-- `will_branch`
-- `execute_waiting_i`
-- `padv_deasserted`
-
-**`jump_insn_in_decode`** (assigned every cycle): NOT `sleep` AND NOT `jump_insn_in_decode` AND `will_branch` AND `ibus_ack_i` AND `padv_i`.
-
-**`took_early_calc_pc`** (assigned every cycle): NOT `sleep` AND `will_branch` AND `early` AND `padv_i`.
-
-**`decode_except_ibus_err_o`**
-
-1. ((`padv_i` OR `fetch_take_exception_branch_i`) AND `branch_occur_i`) OR `du_stall_i`: 0.
-2. `fetch_req`: load `ibus_err_i`.
-
-**`sleep`**
-
-1. `fetch_take_exception_branch_i` OR `du_stall_i`: 0.
-2. `will_sleep` AND NOT `stepping_i`: 1.
-
-**`complete_current_req`**
-
-1. `fetch_req` AND `padv_deasserted` AND NOT `ibus_ack_i`: 1.
-2. `ibus_ack_i` AND `complete_current_req`: 0.
-
-**`padv_r`** ← `padv_i` every clock edge, including during reset.
-
-**`took_branch`** ← (`branch_occur_i` OR `fetch_take_exception_branch_i`) AND `fetch_ready_o`, every clock edge, including during reset.
-
-### Vestigial state
-
-These two registers belong to the mini cache logic. With no mini cache they stay 0 after reset. Implement them under these names to keep the formal equivalence check straightforward.
-
-- **`took_early_pc_onto_cache_hit`:**
-  1. If `padv_i`, load (`took_early_calc_pc` AND hit AND NOT `fetch_take_exception_branch_i`), where hit is the constant 0.
-  2. Otherwise, if `ctrl_insn_done_i`, load 0.
-- **`waited_with_early_pc_onto_cache_hit`:**
-  1. If `took_branch_r` OR `padv_i`, load `took_early_pc_onto_cache_hit` AND NOT `fetch_ready_o`.
-  2. Otherwise, if `ctrl_insn_done_i`, load 0.
-
-Here `took_branch_r` is a one-cycle delayed copy of `took_branch`, clocked without reset.
-
-The original also has a two-bit history of `took_early_calc_pc` and a "new instruction wasn't ready" flag. Neither can affect any output in this configuration, so they may be omitted.
-
-## Timing
-
-- **Fetch:** `ibus_adr_o` is `pc`. In a cycle with `ibus_ack_i`, the RF addresses are valid combinationally. If the instruction is accepted, `decode_insn_o`, `fetched_pc_o` and the new `pc` appear in the next cycle. Back-to-back acks can accept one instruction per cycle.
-- **Branch or jump arriving** (ack with `will_branch`): `fetch_req` is 0 in the next cycle. If `padv_i` was high, `jump_insn_in_decode` makes `fetch_ready_o` high for that next cycle. If `early` was also set, `took_early_calc_pc` is high for that cycle, so a coincident `branch_occur_i` does not reload `pc`.
-- **Execute stall:** `execute_waiting_i` drops `ibus_req_o` combinationally (unless `complete_current_req` is set) and clears `fetch_req` at the next edge.
-- **`padv_i` falling during a request:** if no ack arrives in that cycle, `complete_current_req` keeps `ibus_req_o` high from the next cycle until the cycle containing the ack, inclusive. This overrides both exception and execute-wait gating.
-- **Sleep:** it is set the cycle after a qualifying jump-to-self. While asleep, decode receives NOPs and `fetch_req` clears. Sleep ends only through an exception redirect, `du_stall_i` or reset.
+### fetch_sleep_o (registered; reset 0)
+1. `fetch_take_exception_branch_i` or `du_stall_i` clears it.
+2. Else it is set by a direct word with N = 0 (target equals `ibus_adr_o`) while `stepping_i`=0. `padv_i` is not required.
+3. Else it holds.
 
 ## Corner cases
 
-- The logic acts on `ibus_ack_i` whether or not `ibus_req_o` is asserted.
-- `ibus_ack_i` and `ibus_err_i` may be high together. The instruction is still predecoded and can be accepted, while `fetch_req` clears.
-- `pc` can advance on an ack under `du_stall_i` (with `padv_i` or `stepping_i`), even though decode gets a NOP.
-- `stepping_i` acts like `padv_i` for PC advance, instruction acceptance and `fetch_rf_re_o`. It does not do so for `jump_insn_in_decode` or `took_early_calc_pc`.
-- While `du_stall_i` is held, `fetch_req` stays 0 once it is 0, provided the stall persists. If it is 1 when the stall starts, it clears only if one of the other clearing conditions applies. A 0 value cannot return to 1 during the stall.
-- An exception with `du_stall_i` loads `du_restart_pc_i` only if no higher-priority `pc` case matches. In particular, `branch_occur_i` without `took_early_calc_pc` still wins and loads `branch_dest_i`.
-- `complete_current_req` is not cleared by errors, exceptions, stall or sleep; only by ack or reset.
-
-## Submodules
-
-None.
+- Reset acts immediately on all registered outputs. Combinational outputs keep following inputs during reset. For example, `ibus_req_o` = NOT `fetch_take_exception_branch_i` AND NOT `execute_waiting_i`.
+- Sleep does not itself freeze `ibus_adr_o` or `fetched_pc_o`.
+- `ibus_err_i` together with `ibus_ack_i` still advances the address and may load `decode_insn_o`.
+- Address bits [1:0] of redirect targets are kept as supplied.
+- `stepping_i` can load a word with `padv_i`=0, except in an advance-drop cycle. The address still advances in that cycle.
 
 ## Where it is used
 
-The module is instantiated once, in `design/mor1kx_cpu_prontoespresso.v` (module `mor1kx_cpu_prontoespresso`), with the instance name `mor1kx_fetch_prontoespresso`. All parameters except FEATURE_QUICK_BRANCH_DETECTION are passed through from the CPU.
+It is instantiated in `design/mor1kx_cpu_prontoespresso.v` (module `mor1kx_cpu_prontoespresso`). Its inputs there are:
 
-| Port | Connected to in the CPU |
+| Input | Driver |
 |---|---|
 | `padv_i` | `padv_fetch_o` |
 | `branch_occur_i`, `branch_dest_i` | `ctrl_branch_occur_o`, `ctrl_branch_target_o` |
@@ -237,11 +144,11 @@ The module is instantiated once, in `design/mor1kx_cpu_prontoespresso.v` (module
 | `fetch_take_exception_branch_i` | `fetch_take_exception_branch_o` |
 | `execute_waiting_i`, `stepping_i` | `execute_waiting_o`, `stepping_o` |
 | `flag_i`, `flag_set_i`, `flag_clear_i` | `flag_o`, `flag_set_o`, `flag_clear_o` |
-| `ic_enable` | the ICE bit of `spr_sr_o` |
-| `spr_bus_addr_i`, `spr_bus_we_i`, `spr_bus_stb_i`, `spr_bus_dat_i` | `spr_bus_addr_o[15:0]`, `spr_bus_we_o`, `spr_bus_stb_o`, `spr_bus_dat_o` |
-| `decode_insn_o` | `insn_fetch_to_decode` |
-| `spr_bus_dat_ic_o`, `spr_bus_ack_ic_o` | `spr_bus_dat_ic_i`, `spr_bus_ack_ic_i` |
-| `clk`, `rst`, the `ibus_*` ports and the remaining outputs | CPU signals of the same name |
+| `ic_enable` | the instruction-cache-enable bit of `spr_sr_o` |
+| `spr_bus_addr_i`, `spr_bus_we_i`, `spr_bus_stb_i`, `spr_bus_dat_i` | the CPU's `spr_bus_*_o` signals |
+| `ibus_ack_i`, `ibus_err_i`, `ibus_dat_i` | the CPU's instruction bus inputs |
+
+`decode_insn_o` drives `insn_fetch_to_decode`. The SPR data and acknowledge outputs return on `spr_bus_dat_ic_i` and `spr_bus_ack_ic_i`.
 
 ---
 

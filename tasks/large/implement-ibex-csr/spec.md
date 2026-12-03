@@ -1,8 +1,8 @@
 # Implement `ibex_csr` in ibex
 
-This folder holds a large design, lowRISC/ibex (https://github.com/lowRISC/ibex), with the body of one module, `ibex_csr`, removed. `ibex_csr.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, lowRISC/ibex (https://github.com/lowRISC/ibex), with the body of one module, `ibex_csr`, removed. `ibex_csr.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `ibex_csr` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `ibex_csr` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/ibex_cs_registers.v` (module `ibex_cs_registers`).
 
@@ -10,97 +10,75 @@ Graded at parameter values: `Width = 32`, `ShadowCopy = 1'b0`, `ResetValue = 0` 
 
 The original is SystemVerilog; every file here was converted to Verilog-2005 with sv2v, so packages, enums and structs appear as plain parameters and bit vectors.
 
-## `ibex_csr`: single control/status register storage element
+## Purpose
 
-### Purpose
+`ibex_csr` is the generic storage primitive for a single control and status register (CSR) in the Ibex core. It holds a `Width`-bit value that is loaded through a simple write-enable interface and is continuously visible on a read port. It also provides an error flag for optional integrity protection of the stored value. It performs no address decoding, masking, field legalisation or privilege checking; any such processing happens outside the module.
 
-`ibex_csr` is the generic storage primitive for one control and status register (CSR) in the Ibex core. It holds a `Width`-bit value that is loaded from a write port when enabled, and presents that value continuously on a read port. It can optionally keep a second, bit-inverted copy of the value and flag an error if the two copies disagree, to detect fault injection or corruption.
-
-It does no address decoding, bit masking, legalisation of values, or set/clear operations. The instantiating logic does all of that before driving the write data.
-
-### Parameters
+## Parameters
 
 | Parameter | Meaning | Graded value |
 |---|---|---|
-| `Width` | Number of bits in the register, and in the data ports | 32 |
-| `ShadowCopy` | 1 enables the redundant inverted copy and error checking; 0 disables it | 0 |
-| `ResetValue` | `Width`-bit value the register takes on reset | 0 (all bits zero) |
+| `Width` | Number of bits in the CSR value (width of `wr_data_i` and `rd_data_o`). | 32 |
+| `ShadowCopy` | Enables redundant integrity protection of the stored value, reported on `rd_error_o`. | 1'b0 (disabled) |
+| `ResetValue` | `Width`-bit value the CSR takes on reset. The default is all zeros. | 0 |
 
-The module must remain correctly parameterised, because the design instantiates it with other widths and reset values.
+The module should remain correctly parameterised for other `Width` and `ResetValue` values, because the design instantiates it at several widths.
 
-### Ports
+## Ports
 
 | Group | Port | Direction | Meaning |
 |---|---|---|---|
-| Clock and reset | `clk_i` | in | Clock. State updates on the rising edge. |
+| Clock and reset | `clk_i` | in | Clock. State changes caused by writes occur on its rising edge. |
 | | `rst_ni` | in | Asynchronous reset, active low. |
-| Write | `wr_data_i` | in | Value to store. |
-| | `wr_en_i` | in | Write enable, active high. |
-| Read | `rd_data_o` | out | Current register contents. |
-| Integrity | `rd_error_o` | out | High when a mismatch between the main and shadow copies is detected. Only meaningful when `ShadowCopy` is 1. |
+| Write | `wr_data_i` | in | New CSR value. |
+| | `wr_en_i` | in | Write strobe, active high. |
+| Read | `rd_data_o` | out | Current CSR value. |
+| Status | `rd_error_o` | out | Integrity error indication, active high. |
 
-### Behaviour
+## Behaviour and timing contract
 
-#### Main register (always present)
+### `rd_data_o`
 
-There is one `Width`-bit register, referred to here as the main copy.
+- **During reset:** whenever `rst_ni` is 0, `rd_data_o` equals `ResetValue`. This takes effect as soon as `rst_ni` falls, without waiting for a clock edge.
+- **Writes:** at a rising edge of `clk_i` with `rst_ni` = 1 and `wr_en_i` = 1, the value of `wr_data_i` at that edge becomes the CSR value. It appears on `rd_data_o` after the edge (one-cycle write latency).
+- **Hold:** at a rising edge with `wr_en_i` = 0, `rd_data_o` is unchanged, whatever `wr_data_i` does.
+- **In general:** `rd_data_o` equals the `wr_data_i` value sampled at the most recent rising edge with `wr_en_i` = 1 and `rst_ni` = 1, provided reset has not been asserted since that edge. Otherwise it equals `ResetValue`.
+- **No combinational path:** `rd_data_o` does not depend combinationally on `wr_data_i` or `wr_en_i`. There is no write-through or bypass. In the cycle in which a write is requested, `rd_data_o` still shows the old value.
 
-| Condition (in priority order) | Main copy |
-|---|---|
-| `rst_ni` is low (takes effect immediately on the falling edge of `rst_ni`, without needing a clock, and holds while low) | `ResetValue` |
-| Rising edge of `clk_i` with `rst_ni` high and `wr_en_i` high | takes `wr_data_i`, all bits |
-| Otherwise | holds its value |
+### `rd_error_o`
 
-`rd_data_o` is driven directly by the main copy. It has no combinational path from `wr_data_i` or `wr_en_i`, and there is no write-through or bypass.
+- With `ShadowCopy` = 0 (the graded configuration), `rd_error_o` is constantly 0, in and out of reset, for all inputs.
+- With `ShadowCopy` = 1, `rd_error_o` indicates that the stored value has failed a check against a redundant copy, which is maintained under the same reset and write conditions. It is 1 only while the two disagree, for example after an injected fault. It is not sticky beyond the disagreement. In fault-free operation it stays 0, including during reset and after any sequence of writes.
 
-#### `ShadowCopy` = 0 (the graded configuration)
+### Handshake
 
-- There is no further state.
-- `rd_error_o` is constantly 0, for all inputs and at all times, including during reset.
+There is no ready, acknowledge, stall, flush or kill. Every write request outside reset is accepted in the cycle it is presented.
 
-#### `ShadowCopy` = 1
+## Port encodings
 
-- A second `Width`-bit register, the shadow copy, uses the same clock, asynchronous reset and write enable as the main copy.
-- Its reset value is the bitwise inverse of `ResetValue`.
-- On an enabled write it takes the bitwise inverse of `wr_data_i`. Otherwise it holds.
-- `rd_error_o` is combinational from the two registers. It is 1 if the main copy differs in any bit from the bitwise inverse of the shadow copy, and 0 otherwise.
-- In fault-free operation `rd_error_o` therefore stays 0. The error does not affect `rd_data_o` or write behaviour, and there is no separate sticky error register.
+There are no opcodes, commands or field formats. `wr_data_i` is an uninterpreted bit vector, stored and returned bit for bit. All `Width` bits are written together; there are no byte or bit enables. No arithmetic is performed, and every input encoding is legal.
 
-### Timing
+## Corner cases
 
-- Write latency is one clock. Data sampled with `wr_en_i` high at a rising edge appears on `rd_data_o` after that edge.
-- During the cycle in which a write is requested, `rd_data_o` still shows the old value.
-- Back-to-back writes are accepted every cycle, and the last one wins.
-- There is no handshake, acknowledge or busy indication.
+- **Back-to-back writes:** with `wr_en_i` held at 1, each rising edge loads the current `wr_data_i`, so `rd_data_o` follows it with one cycle of delay.
+- **Reset and write together:** reset has priority. A write presented while `rst_ni` = 0 is discarded and is not remembered after reset is released.
+- **Reset release:** after `rst_ni` returns to 1, `rd_data_o` stays at `ResetValue` until the first rising edge with `wr_en_i` = 1.
+- **Short or repeated reset:** any assertion of `rst_ni`, even between clock edges, discards the previously written value.
+- **Rewriting the same value:** this causes no visible change.
 
-### Corner cases
+## Where it is used
 
-- **Reset together with a write:** reset has priority. While `rst_ni` is low, `wr_en_i` and `wr_data_i` have no effect.
-- **Reset asserted mid-cycle:** `rd_data_o` changes to `ResetValue` without waiting for a clock edge.
-- **Reset release:** the register keeps `ResetValue` until the first rising edge with `rst_ni` high and `wr_en_i` high.
-- **Write enable low:** `wr_data_i` may take any value or toggle freely with no effect.
-- **Writing the current value:** there is no visible change.
-- All data patterns are legal. No bits are reserved, masked or read-only inside this module.
+`design/ibex_cs_registers.v` (module `ibex_cs_registers`) instantiates this module once per stored CSR. Examples include:
 
-### Submodules
+| Instance | `Width` | `wr_data_i` driven by | `wr_en_i` driven by |
+|---|---|---|---|
+| `u_mstatus_csr` | 6 | `mstatus_d` | `mstatus_en` |
+| `u_mepc_csr` | 32 | `mepc_d` | `mepc_en` |
+| `u_mie_csr` | 18 | `mie_d` (bits selected from `csr_wdata_int`) | `mie_en` |
+| `u_mscratch_csr` | 32 | `csr_wdata_int` | `mscratch_en` |
+| `u_mcause_csr` | 7 | `mcause_d` | `mcause_en` |
 
-None. The module is self-contained.
-
-The original SystemVerilog also has a simulation assertion that `wr_en_i` is never unknown. It has no functional effect, is absent from the graded Verilog, and does not need to be implemented.
-
-### Where it is used
-
-`design/ibex_cs_registers.v` (module `ibex_cs_registers`) instantiates it once per stored CSR. In all cases `clk_i` and `rst_ni` are the parent's clock and reset. The parent computes the next value and the write enable, and consumes `rd_data_o` as the current CSR value. Examples:
-
-| Instance | `Width` | `ShadowCopy` / `ResetValue` | `wr_data_i` / `wr_en_i` | `rd_data_o` / `rd_error_o` |
-|---|---|---|---|---|
-| `u_mstatus_csr` | 6 | parent's `ShadowCSR` / `MSTATUS_RST_VAL` | `mstatus_d` / `mstatus_en` | `mstatus_q` / `mstatus_err` |
-| `u_mepc_csr` | 32 | 0 / 0 | `mepc_d` / `mepc_en` | `mepc_q` / unconnected |
-| `u_mie_csr` | 18 | 0 / 0 | `mie_d` (interrupt-enable bits gathered from `csr_wdata_int`) / `mie_en` | `mie_q` / unconnected |
-| `u_mscratch_csr` | 32 | 0 / 0 | `csr_wdata_int` / `mscratch_en` | `mscratch_q` / unconnected |
-| `u_mcause_csr` | 7 | 0 / 0 | `mcause_d` / corresponding enable | corresponding read value |
-
-This table is not an exhaustive list of the instances. See the parent file for the others.
+In these instances, `clk_i` and `rst_ni` connect to the parent's clock and reset, and `rd_data_o` supplies the corresponding current CSR value to the parent. `u_mstatus_csr` sets `ShadowCopy` from the parent's `ShadowCSR` parameter, uses a non-default reset value, and connects `rd_error_o` to `mstatus_err`. The other instances listed disable `ShadowCopy` and leave `rd_error_o` unconnected.
 
 ---
 

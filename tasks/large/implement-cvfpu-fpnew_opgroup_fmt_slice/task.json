@@ -2,7 +2,7 @@
   "task_id": "large/implement-cvfpu-fpnew_opgroup_fmt_slice",
   "suite": "large-implement",
   "kind": "implement",
-  "difficulty": "unknown",
+  "difficulty": "easy",
   "top_module": "fpnew_opgroup_fmt_slice_B0DD3",
   "interface": {
     "clock": "clk_i",
@@ -332,7 +332,36 @@
       "design/rr_arb_tree_FF0CA_81131.v": "src/common_cells/src/rr_arb_tree.sv (sv2v specialization)",
       "fpnew_opgroup_fmt_slice_B0DD3.v": "src/fpnew_opgroup_fmt_slice.sv"
     },
-    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
-    "converter": "harness/convert_large_implement.py"
+    "spec_writer": "claude -p --model sonnet (headless, no tools), port-level spec written from the reference module (v3)",
+    "converter": "harness/convert_large_implement.py",
+    "spec_words": 1209,
+    "spec_feedback": "(1) In compare (op_i=8) with a signalling NaN operand and rnd_mode_i=2 (EQ), the element result equals op_mod_i (so 1 when op_mod_i=1), with NV=1; LE, LT and modes 3-7 still return 0 with NV=1. (2) The undefined-selection element result (unsupported op_i, and unused rnd_mode_i values in sign injection, min/max and compare) is 16'h8081, not 16'hFFFF, so result_o is not all ones for unsupported ops with active elements. (3) early_out_valid_o is constant 0, not equal to in_valid_i.",
+    "solve_results": {
+      "note": "single attempt per model (solve.py, max 120 turns); difficulty is a single-attempt label: easy = Haiku solved, medium = Haiku failed and Sonnet solved on the first spec within half its turn budget, hard = otherwise",
+      "sonnet": [
+        {
+          "reward": 0.0,
+          "turns": 28,
+          "agent_status": "success",
+          "formal": "different",
+          "cost_usd": 0.5534892000000001
+        },
+        {
+          "reward": 1.0,
+          "turns": 16,
+          "agent_status": "success",
+          "formal": "equivalent",
+          "cost_usd": 0.4162194
+        }
+      ],
+      "sonnet_failure_triage": "spec",
+      "haiku": {
+        "reward": 1.0,
+        "turns": 11,
+        "agent_status": "success",
+        "formal": "equivalent",
+        "cost_usd": 0.023443969999999995
+      }
+    }
   }
 }

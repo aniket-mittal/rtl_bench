@@ -1,8 +1,8 @@
 # Implement `mor1kx_decode_execute_cappuccino` in mor1kx
 
-This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_decode_execute_cappuccino`, removed. `mor1kx_decode_execute_cappuccino.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_decode_execute_cappuccino`, removed. `mor1kx_decode_execute_cappuccino.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_decode_execute_cappuccino` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_decode_execute_cappuccino` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/mor1kx_cpu_cappuccino.v` (module `mor1kx_cpu_cappuccino`).
 
@@ -10,198 +10,119 @@ Graded at parameter values: `OPTION_OPERAND_WIDTH = 32`, `OPTION_RESET_PC = 256`
 
 ## Purpose
 
-`mor1kx_decode_execute_cappuccino` is the decode-to-execute pipeline stage of the Cappuccino mor1kx CPU. It:
-
-- registers decoded control signals, operands and exception flags into the execute stage when the pipeline advances;
-- resolves, combinationally in decode, immediate jumps and branches (using the predicted flag) and register jumps, and produces the branch strobe and target;
-- detects data hazards and `l.rfe`, requesting a bubble;
-- computes the link-register value and the branch misprediction recovery target.
-
-The file includes `mor1kx-defines.v`. The module has **no submodules**.
+This block is the decode-to-execute boundary of the cappuccino OpenRISC pipeline. It passes decoded instruction information to the execute stage, detects hazards that require a bubble, resolves jumps and branches in decode, computes link and mispredict addresses, and forwards fetch and decode exceptions.
 
 ## Parameters
 
-| Parameter | Graded value | Meaning |
-|---|---|---|
-| OPTION_OPERAND_WIDTH | 32 | Data and PC width. |
-| OPTION_RESET_PC | 256 | Reset PC. Not used by any logic in this module. |
-| OPTION_RF_ADDR_WIDTH | 5 | Register-number width. |
-| FEATURE_SYSCALL | "ENABLED" | If "ENABLED", the syscall exception register updates. Otherwise it only takes its reset value and so stays 0. |
-| FEATURE_TRAP | "ENABLED" | Same rule, for the trap exception register. |
-| FEATURE_DELAY_SLOT | "ENABLED" | "ENABLED": the post-branch PC is pc_decode_i + 8. Otherwise it is pc_decode_i + 4. |
-| FEATURE_MULTIPLIER | "THREESTAGE" | Only the value "PIPELINED" enables the multiply hazard terms (P below). |
-| FEATURE_FPU | "NONE" | If "NONE", execute_op_fpu_o is constant zero. Otherwise it is a register (see below). |
-| FEATURE_INBUILT_CHECKERS | "ENABLED" | No effect on functional behaviour. |
-
-Any `FORMAL`-only assertion code is not required. In particular, do not assume decode operation inputs are one-hot: grading drives arbitrary combinations.
+| Name | Meaning (graded value) |
+|---|---|
+| OPTION_OPERAND_WIDTH | Data and address width (32) |
+| OPTION_RESET_PC | Reset vector (256). It has no observable effect here. |
+| OPTION_RF_ADDR_WIDTH | Register address width (5) |
+| FEATURE_SYSCALL / FEATURE_TRAP | "ENABLED": the corresponding exception is forwarded. Otherwise that output never leaves its reset value of 0. |
+| FEATURE_DELAY_SLOT | "ENABLED": the return/fall-through address is `pc_decode_i`+8, otherwise +4 |
+| FEATURE_MULTIPLIER | Only "PIPELINED" adds multiply hazards. With "THREESTAGE", `ctrl_op_mul_i`, `decode_op_mul_i` and `execute_op_mul_o` cause no hazards. |
+| FEATURE_FPU | "NONE": `execute_op_fpu_o` is constantly 0 |
+| FEATURE_INBUILT_CHECKERS | No functional effect |
 
 ## Ports
 
-**Clocking and pipeline control**
-- `clk`, `rst`: clock and reset (active high).
-- `padv_i`: advance the decode-to-execute stage.
-- `pipeline_flush_i`: flush the pipeline.
-- `decode_valid_o`: registered copy of padv_i.
-- `decode_bubble_o`: combinational request to insert a bubble.
-- `execute_bubble_o`: registered version of the bubble.
+- **Control:** `clk`; `rst`; `padv_i` (advance decode into execute); `pipeline_flush_i`.
+- **Decode inputs:** `decode_*_i` and `pc_decode_i` describe the instruction in decode. `decode_rfb_i` and `execute_rfb_i` are register B values. `predicted_flag_i` is the predicted flag.
+- **Control-stage inputs:** `ctrl_rfd_adr_i`, `ctrl_op_lsu_load_i`, `ctrl_op_mfspr_i` and `ctrl_op_mul_i` describe the instruction in the control stage.
+- **Execute outputs:** `execute_*_o` and `pc_execute_o` describe the instruction handed to execute.
+- **Other outputs:** `decode_branch_o` and `decode_branch_target_o` redirect fetch. `decode_bubble_o` requests a bubble. `decode_valid_o` reports an advance.
 
-**PC, operands and branch**
-- `pc_decode_i`: PC of the instruction in decode. `pc_execute_o`: the registered PC.
-- `decode_rfb_i`, `execute_rfb_i`: register B value as seen from decode and from execute.
-- `predicted_flag_i`: predicted compare flag. `execute_predicted_flag_o`: its captured copy.
-- `execute_mispredict_target_o`: PC to use if a conditional branch was mispredicted.
-- `decode_branch_o`, `decode_branch_target_o`: branch taken in decode, and its target.
-- `execute_jal_result_o`: link address.
+## Behaviour and timing
 
-**Decode fields, each registered to the corresponding `execute_*` output**
-- ALU opcodes: `decode_opc_alu_i`, `decode_opc_alu_secondary_i`.
-- Immediates: `decode_imm16_i`, `decode_immediate_i`, `decode_immediate_sel_i`, and `decode_immjbr_upper_i` (upper 10 bits of the jump/branch offset).
-- Adder controls: `decode_adder_do_sub_i`, `decode_adder_do_carry_i`.
-- `decode_rfd_adr_i`: destination register number.
-- `decode_rf_wb_i`: register write-back enable.
-- Operation flags `decode_op_*_i`: alu, setflag, jbr (immediate jump/branch), jr (register jump), jal, bf, bnf, brcond, branch, lsu_load, lsu_store, lsu_atomic, mfspr, mtspr, rfe, add, mul, mul_signed, mul_unsigned, div, div_signed, div_unsigned, shift, ffl1, movhi, ext, msync, and the multi-bit fpu.
-- LSU attributes: `decode_lsu_length_i`, `decode_lsu_zext_i`.
-- `decode_opc_insn_i`: the 6-bit major opcode, registered to `execute_opc_insn_o`.
+Only `decode_bubble_o`, `decode_branch_o` and `decode_branch_target_o` are combinational. They depend on current inputs and, where stated, current output values. All other outputs (except the constant `execute_op_fpu_o`) change at clock edges, with one cycle of latency, and otherwise hold. Reset follows the `` `OR_ASYNC_RST `` convention of `mor1kx-defines.v`.
 
-**Hazard inputs**
-- `decode_rfa_adr_i`, `decode_rfb_adr_i`: source register numbers in decode.
-- `ctrl_rfd_adr_i`: destination register number in the ctrl stage.
-- `ctrl_op_lsu_load_i`, `ctrl_op_mfspr_i`, `ctrl_op_mul_i`: operation in the ctrl stage.
+### Hazards and bubble
 
-**Exceptions**
-- Inputs `decode_except_{ibus_err, itlb_miss, ipagefault, illegal, syscall, trap}_i`.
-- Registered outputs `execute_except_*_o` for the same six, plus `execute_except_ibus_align_o`, which is generated internally.
+A **register-B execute dependency** exists when `execute_rf_wb_o` is 1 and `decode_rfb_adr_i` equals `execute_rfd_adr_o`.
 
-## Behaviour: combinational logic
+A **control-stage hazard** exists when (`ctrl_op_lsu_load_i` or `ctrl_op_mfspr_i`) is 1, and `ctrl_rfd_adr_i` equals `decode_rfa_adr_i` or `decode_rfb_adr_i`.
 
-Let P = 1 if FEATURE_MULTIPLIER is "PIPELINED", else 0 (0 when graded). Register-number comparisons are plain full-width equality. Register 0 is not special, and there is no check of whether the instruction actually uses the register.
+Register 0 gets no exemption, and no "operand used" qualification applies.
 
-**Internal terms**
+`decode_bubble_o` is 1 only if `padv_i` is 1 and at least one of these holds:
+1. (`execute_op_lsu_load_o` or `execute_op_mfspr_o`) is 1, and `execute_rfd_adr_o` equals `decode_rfa_adr_i` or `decode_rfb_adr_i`. This does not require `execute_rf_wb_o`.
+2. `decode_op_jr_i` is 1, and there is a control-stage hazard or a register-B execute dependency.
+3. `execute_op_lsu_store_o` and `execute_op_lsu_atomic_o` are both 1.
+4. `decode_op_rfe_i` is 1.
 
-- **Ctrl interlock** CI = (ctrl_op_lsu_load_i OR ctrl_op_mfspr_i OR (ctrl_op_mul_i AND P)) AND (decode_rfa_adr_i == ctrl_rfd_adr_i OR decode_rfb_adr_i == ctrl_rfd_adr_i).
-- **EXA** = (decode_rfa_adr_i == execute_rfd_adr_o).
-- **EXB** = (decode_rfb_adr_i == execute_rfd_adr_o).
-- **Immediate branch** BI = decode_op_jbr_i AND (decode_opc_insn_i[2:1] == 00 OR decode_opc_insn_i[2] == predicted_flag_i). The intended opcodes are l.j = 0 and l.jal = 1 (always taken), l.bnf = 3 (taken if the predicted flag is 0) and l.bf = 4 (taken if it is 1). The formula applies to every opcode value.
-- **Immediate target** TI = pc_decode_i + offset, modulo 2^32. The offset is the 28-bit value {decode_immjbr_upper_i[9:0], decode_imm16_i[15:0], 2'b00}, sign-extended from decode_immjbr_upper_i[9] with 4 extra bits.
-- **Register branch** BR = decode_op_jr_i AND NOT (CI OR (execute_rf_wb_o AND EXB)). Only rfb counts in the execute term, but CI includes both rfa and rfb.
-- **Next PC** NP = pc_decode_i + 8 with a delay slot, else pc_decode_i + 4.
+`pipeline_flush_i` and `rst` do not directly gate it.
 
-**Outputs**
+With "PIPELINED" only: condition 1 also applies for `execute_op_mul_o`; the control-stage hazard also includes `ctrl_op_mul_i`; and `decode_op_mul_i` with a control-stage hazard, or with `execute_rf_wb_o` and an A or B match against `execute_rfd_adr_o`, also bubbles.
 
-- **decode_branch_o** = (BI OR BR) AND NOT pipeline_flush_i.
-- **decode_branch_target_o**, driven at all times, even when there is no branch:
-  - if BI: TI (BI here is not gated by flush);
-  - else if execute_bubble_o OR execute_op_jr_o: execute_rfb_i;
-  - else: decode_rfb_i.
-- **Alignment exception (internal)** = decode_branch_o AND (decode_branch_target_o[1:0] != 0).
-- **Mispredict target (internal)** = TI if (decode_op_bf_i AND NOT predicted_flag_i) OR (decode_op_bnf_i AND predicted_flag_i), else NP. It does not depend on decode_op_jbr_i.
-- **decode_bubble_o** = padv_i AND (any of the following):
-  1. (execute_op_lsu_load_o OR execute_op_mfspr_o OR (execute_op_mul_o AND P)) AND (EXA OR EXB). This term is not qualified by execute_rf_wb_o.
-  2. P AND decode_op_mul_i AND (CI OR (execute_rf_wb_o AND (EXA OR EXB))).
-  3. decode_op_jr_i AND (CI OR (execute_rf_wb_o AND EXB)).
-  4. execute_op_lsu_store_o AND execute_op_lsu_atomic_o.
-  5. decode_op_rfe_i.
+### Branch
 
-  decode_bubble_o is not gated by rst or pipeline_flush_i.
-- **execute_op_fpu_o** is constant all-zero when FEATURE_FPU is "NONE".
+An **immediate branch** is taken when `decode_op_jbr_i` is 1 and either `decode_opc_insn_i[2:1]` = 00, or `decode_opc_insn_i[2]` equals `predicted_flag_i`.
 
-## Behaviour: registers
+A **register branch** is taken when `decode_op_jr_i` is 1 and there is neither a control-stage hazard nor a register-B execute dependency.
 
-All outputs named `execute_*` (except the constant FPU output), plus `pc_execute_o` and `decode_valid_o`, are registers clocked on the rising edge of clk. For every register described with a reset, and also for `pc_execute_o`, put the `` `OR_ASYNC_RST `` macro from the defines file in the sensitivity list after `posedge clk`, following the design's convention. The registers in group F have no such macro.
+`decode_branch_o` is 1 if either is taken and `pipeline_flush_i` is 0. It does not depend on `padv_i`.
 
-Where several conditions are listed, the priority is rst, then pipeline_flush_i, then padv_i, and otherwise the register holds.
+The **immediate target** is `pc_decode_i` plus the 32-bit sign extension of the 28-bit value {`decode_immjbr_upper_i`, `decode_imm16_i`, 2'b00}, modulo 2^32.
 
-### Group A: cleared by reset and flush; zeroed by a bubble
-Members: `execute_op_{bf, bnf, alu, add, mul, mul_signed, mul_unsigned, div, div_signed, div_unsigned, shift, ffl1, movhi, ext, msync, lsu_load, lsu_store, lsu_atomic, setflag, jbr, jr, jal, brcond, branch}_o`, `execute_rf_wb_o`, `execute_adder_do_sub_o`, `execute_adder_do_carry_o`, and `execute_opc_insn_o`.
+`decode_branch_target_o` is always driven, even with no branch or during a flush:
+- If the immediate-branch condition holds, it is the immediate target. This has priority over `decode_op_jr_i`.
+- Otherwise, it is `execute_rfb_i` if `execute_bubble_o` or `execute_op_jr_o` is 1.
+- Otherwise, it is `decode_rfb_i`.
 
-- rst or flush: 0. The exception is execute_opc_insn_o, which becomes the NOP opcode `OR1K_OPCODE_NOP` (6'h05).
-- padv_i: if decode_bubble_o is 1, the same cleared value; else the matching decode input.
+### Registered outputs cleared by reset, flush and bubble
 
-If FEATURE_FPU is not "NONE", the FPU op register behaves the same way, with cleared value 0.
+Priority is `rst`, then `pipeline_flush_i` (regardless of `padv_i`), then `padv_i`. Otherwise the value holds. Reset and flush give the cleared value. On an advance, the output takes the cleared value if `decode_bubble_o` is 1, else its corresponding decode input.
 
-### Group B: `execute_op_mfspr_o`, `execute_op_mtspr_o`
-- rst: 0.
-- **pipeline_flush_i does NOT clear these. While flush is high (and rst low) they hold their value, even if padv_i = 1.**
-- Otherwise, on padv_i: 0 if decode_bubble_o, else the decode input.
+This applies to:
+- `execute_rf_wb_o`
+- `execute_op_{alu,add,mul,mul_signed,mul_unsigned,div,div_signed,div_unsigned,shift,ffl1,movhi,ext,msync,lsu_load,lsu_store,lsu_atomic,setflag,jbr,jr,jal,brcond,branch,bf,bnf}_o`
+- `execute_adder_do_sub_o`, `execute_adder_do_carry_o`
+- `execute_opc_insn_o`, whose cleared value is `` `OR1K_OPCODE_NOP ``
 
-### Group C: `execute_op_rfe_o`
-- rst or flush: 0.
-- padv_i: decode_op_rfe_i. It is **not** cleared by a bubble, so an rfe keeps propagating even though it causes decode_bubble_o.
+All other cleared values are 0.
 
-### Group D: `execute_bubble_o`
-- rst or flush: 0.
-- padv_i: decode_bubble_o.
+**Exceptions to that rule:**
+- `execute_op_mfspr_o` and `execute_op_mtspr_o`: reset and bubbled advances clear them, but a flush does **not** clear them. They **hold** during any flush cycle, even if `padv_i` is 1.
+- `execute_op_rfe_o`: reset and flush clear it. On an advance it takes `decode_op_rfe_i` **even when bubbling**.
+- `execute_bubble_o`: reset and flush clear it. On an advance it takes `decode_bubble_o`.
 
-### Group E: exceptions and decode_valid_o
-For the exception registers: rst gives 0; otherwise padv_i loads the source. **Neither flush nor bubble affects them.**
+### Exceptions
 
-| Register | Source |
-|---|---|
-| execute_except_syscall_o | decode_except_syscall_i (only if FEATURE_SYSCALL is "ENABLED") |
-| execute_except_trap_o | decode_except_trap_i (only if FEATURE_TRAP is "ENABLED") |
-| execute_except_illegal_o | decode_except_illegal_i |
-| execute_except_ibus_err_o | decode_except_ibus_err_i |
-| execute_except_itlb_miss_o | decode_except_itlb_miss_i |
-| execute_except_ipagefault_o | decode_except_ipagefault_i |
-| execute_except_ibus_align_o | internal alignment exception |
+All are 0 on reset and load only when `padv_i` is 1. Flush and bubble do **not** affect them.
+- `execute_except_{ibus_err,itlb_miss,ipagefault,illegal,syscall,trap}_o` take their matching `decode_except_*_i` input.
+- `execute_except_ibus_align_o` takes (`decode_branch_o` and `decode_branch_target_o[1:0]` ≠ 0), using the values of that cycle. A flush cycle with `padv_i` therefore loads 0.
 
-`decode_valid_o`: rst gives 0; otherwise it takes padv_i on every clock, regardless of flush or bubble.
+### Other registered outputs
 
-`pc_execute_o`: it has **no reset value**. Whenever its process triggers and padv_i = 1, it loads pc_decode_i, whatever the state of rst, flush or bubble. Its sensitivity list includes the macro, as noted above.
+- `decode_valid_o`: 0 on reset. Otherwise, after each edge it equals the `padv_i` sampled at that edge, regardless of flush or bubble.
+- The following have **no reset value** and load on every edge with `padv_i` = 1, regardless of flush, bubble or `rst`; otherwise they hold:
+  - `execute_rfd_adr_o`, `execute_lsu_length_o`, `execute_lsu_zext_o`
+  - `execute_imm16_o`, `execute_immediate_o`, `execute_immediate_sel_o`, `execute_immjbr_upper_o`
+  - `execute_opc_alu_o`, `execute_opc_alu_secondary_o`
+  - `pc_execute_o` (from `pc_decode_i`; no clearing on reset)
+  - `execute_jal_result_o` (`pc_decode_i`+8 in the graded configuration)
+- `execute_predicted_flag_o` and `execute_mispredict_target_o` have no reset. They load only when `padv_i` and `decode_op_brcond_i` are both 1, regardless of flush, bubble or `rst`.
+  - The flag takes `predicted_flag_i`.
+  - The target takes the immediate target if (`decode_op_bf_i` and not `predicted_flag_i`) or (`decode_op_bnf_i` and `predicted_flag_i`). Otherwise it takes `pc_decode_i`+8 (+4 without a delay slot).
 
-### Group F: datapath registers
-These have no reset, and rst, flush and bubble have no effect on them. They are clocked on `posedge clk` only.
+## Encodings and corner cases
 
-| Register(s) | Load condition | Value |
-|---|---|---|
-| execute_rfd_adr_o | padv_i | decode_rfd_adr_i |
-| execute_lsu_length_o, execute_lsu_zext_o | padv_i | matching decode inputs |
-| execute_imm16_o, execute_immediate_o, execute_immediate_sel_o | padv_i | matching decode inputs |
-| execute_immjbr_upper_o | padv_i | decode_immjbr_upper_i |
-| execute_opc_alu_o, execute_opc_alu_secondary_o | padv_i | matching decode inputs |
-| execute_jal_result_o | padv_i | NP |
-| execute_mispredict_target_o | padv_i AND decode_op_brcond_i | internal mispredict target |
-| execute_predicted_flag_o | padv_i AND decode_op_brcond_i | predicted_flag_i |
-
-## Timing
-
-- Registered outputs show decode values one cycle after an edge with padv_i = 1. decode_valid_o is high in exactly the cycle following each such edge (when not in reset).
-- decode_branch_o, decode_branch_target_o and decode_bubble_o are zero-latency combinational functions of the current inputs and state.
-- A bubble on an advancing edge loads group A and B with the cleared values and sets execute_bubble_o. Group C, E and F still capture their decode inputs, including execute_rfd_adr_o.
-- After a load or mfspr bubble, execute_op_lsu_load_o and execute_op_mfspr_o are 0, so term 1 drops on the next advance.
-- For a register jump that was bubbled, the next cycle has execute_bubble_o = 1, so the target comes from execute_rfb_i.
-
-## Corner cases
-
-- With padv_i = 0, decode_bubble_o is 0, but decode_branch_o can still be 1.
-- With flush and padv_i both high:
-  - groups A, C and D clear;
-  - group B holds;
-  - groups E and F and pc_execute_o load (the align exception loads 0 because decode_branch_o is 0);
-  - decode_valid_o becomes 1.
-- Because group B survives a flush, a stale execute_op_mfspr_o can still raise decode_bubble_o afterwards.
-- A rfe in decode with padv_i = 1 gives a bubble on every such cycle. execute_op_rfe_o becomes 1 unless flush or rst is active.
-- BI and BR can both be true; BI selects the target.
-- An immediate-branch target is always word-aligned relative to pc_decode_i, so an unaligned pc_decode_i can raise the align exception.
+- Opcodes are the 6-bit OR1K major opcodes. For jumps and branches: l.j=0x00, l.jal=0x01, l.bnf=0x03, l.bf=0x04. The bit rule above applies to **any** opcode value when `decode_op_jbr_i` is 1.
+- ALU opcodes, LSU length, immediates and register addresses pass through without validation.
+- Decode operation flags need not be one-hot. Each is handled independently, and illegal combinations follow the formulas above.
+- Back-to-back conditions use the current registered outputs. For example, a bubble clears `execute_op_lsu_load_o` at the next advancing edge, ending that hazard.
 
 ## Where it is used
 
-It is instantiated in `design/mor1kx_cpu_cappuccino.v` (module `mor1kx_cpu_cappuccino`). `clk`, `rst` and the `execute_*` outputs follow the design's name-based (Verilog-mode AUTOINST) wiring, except where the template renames them.
-
-| Port(s) | Connected to |
-|---|---|
-| padv_i | padv_decode_o |
-| pipeline_flush_i | pipeline_flush_o |
-| pc_decode_i | pc_fetch_to_decode |
-| pc_execute_o | pc_decode_to_execute |
-| decode_rfb_i, execute_rfb_i | decode_rfb_o, execute_rfb_o (register file) |
-| predicted_flag_i | predicted_flag_o (branch prediction) |
-| ctrl_rfd_adr_i, ctrl_op_lsu_load_i, ctrl_op_mfspr_i, ctrl_op_mul_i | the corresponding ctrl_*_o signals |
-| decode_lsu_length_i | decode_lsu_length_o[1:0] |
-| decode_opc_insn_i | decode_opc_insn_o (6 bits) |
-| other decode_*_i | the same-named decode_*_o signals from the decoder |
-
-The template also lists a `flag_i` mapping (to ctrl_flag_o), but the module has no such port.
+`design/mor1kx_cpu_cappuccino.v` (module `mor1kx_cpu_cappuccino`) instantiates it. There:
+- `padv_i` and `pipeline_flush_i` come from pipeline control (`padv_decode_o`, `pipeline_flush_o`).
+- `pc_decode_i` is the fetch-to-decode PC (`pc_fetch_to_decode`).
+- Most `decode_*_i` signals come from the instruction decoder.
+- `decode_rfb_i` and `execute_rfb_i` come from the register file.
+- `predicted_flag_i` comes from branch prediction.
+- The `ctrl_*` inputs come from the execute-to-control stage.
+- `pc_execute_o` drives `pc_decode_to_execute`.
 
 ---
 

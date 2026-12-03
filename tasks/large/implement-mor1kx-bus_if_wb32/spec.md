@@ -1,8 +1,8 @@
 # Implement `mor1kx_bus_if_wb32` in mor1kx
 
-This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_bus_if_wb32`, removed. `mor1kx_bus_if_wb32.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, openrisc/mor1kx (https://github.com/openrisc/mor1kx), with the body of one module, `mor1kx_bus_if_wb32`, removed. `mor1kx_bus_if_wb32.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_bus_if_wb32` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `mor1kx_bus_if_wb32` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/mor1kx.v` (module `mor1kx`).
 
@@ -10,110 +10,94 @@ Graded at parameter values: `BUS_IF_TYPE = "CLASSIC"`, `BURST_LENGTH = 1` (the d
 
 ## Purpose
 
-`mor1kx_bus_if_wb32` is a bridge between a mor1kx CPU-side bus (instruction or data port: request, address, data, byte selects, write enable, burst hint) and a 32-bit Wishbone master port. In the graded configuration it performs only classic, single-cycle Wishbone accesses. Signals pass straight through, except that the strobe is forced low for the cycle following each termination (and following reset), so that consecutive accesses are separated.
+`mor1kx_bus_if_wb32` bridges the mor1kx CPU's simple request/acknowledge bus to a 32-bit Wishbone master port. In classic mode it performs only single, non-burst Wishbone cycles. Almost every signal passes straight through. The one piece of history-dependent behaviour is that the strobe is forced low for the cycle following a termination (ack or error) or reset.
 
 ## Parameters
 
-| Parameter | Default | Graded value | Meaning |
-|---|---|---|---|
-| `BUS_IF_TYPE` | "CLASSIC" | "CLASSIC" | Selects the bus protocol. The strings "B3_READ_BURSTING" and "B3_REGISTERED_FEEDBACK" select burst-capable variants in the original. Any other value selects the classic behaviour. |
-| `BURST_LENGTH` | 1 | 1 | Burst length for the burst variants. It has **no effect** in classic mode. |
-
-Only the classic behaviour described below is graded.
+| Parameter | Meaning |
+|---|---|
+| `BUS_IF_TYPE` | Selects the bus protocol flavour. Graded value: `"CLASSIC"`. The design also defines `"B3_READ_BURSTING"` and `"B3_REGISTERED_FEEDBACK"`; any other string means classic. The burst flavours are not graded. |
+| `BURST_LENGTH` | Burst length in words, relevant only to the burst flavours. Graded value: 1. It has no effect in classic mode. |
 
 ## Ports
 
-**Clock and reset**
-- `clk`: clock; state updates on the rising edge.
-- `rst`: reset, active high.
+| Group | Ports | Meaning |
+|---|---|---|
+| Clock and reset | `clk`, `rst` | Rising-edge clock; active-high reset |
+| CPU request | `cpu_req_i`, `cpu_adr_i`, `cpu_dat_i`, `cpu_bsel_i`, `cpu_we_i` | Access request, byte address, write data, byte enables, write flag |
+| CPU burst hint | `cpu_burst_i` | Burst request; unused in classic mode |
+| CPU response | `cpu_ack_o`, `cpu_err_o`, `cpu_dat_o` | Completion, bus error, read data |
+| Wishbone master outputs | `wbm_cyc_o`, `wbm_stb_o`, `wbm_adr_o`, `wbm_dat_o`, `wbm_sel_o`, `wbm_we_o`, `wbm_cti_o`, `wbm_bte_o` | Standard Wishbone B3 master signals |
+| Wishbone inputs | `wbm_ack_i`, `wbm_err_i`, `wbm_dat_i`, `wbm_rty_i` | Slave termination, error, read data, retry (unused) |
 
-**CPU side**
-- `cpu_req_i`: access request.
-- `cpu_adr_i`: access address.
-- `cpu_dat_i`: write data.
-- `cpu_bsel_i`: byte selects.
-- `cpu_we_i`: write enable.
-- `cpu_burst_i`: burst hint. Unused in classic mode.
-- `cpu_ack_o`: access acknowledged.
-- `cpu_err_o`: access terminated with an error.
-- `cpu_dat_o`: read data.
+## Behaviour and timing contract
 
-**Wishbone master side**
-- Outputs: `wbm_adr_o` (address), `wbm_dat_o` (write data), `wbm_sel_o` (byte selects), `wbm_we_o` (write enable), `wbm_cyc_o` (cycle valid), `wbm_stb_o` (strobe), `wbm_cti_o` (cycle type identifier), `wbm_bte_o` (burst type extension).
-- Inputs: `wbm_ack_i` (acknowledge), `wbm_err_i` (error), `wbm_dat_i` (read data), `wbm_rty_i` (retry, unused).
+### Combinational pass-throughs
 
-## Behaviour
+These have zero latency and hold in every cycle, including during reset and when no request is active. None of them is gated, masked or held.
 
-### State
-
-There is exactly one register, a single bit called `cycle_end` here.
-
-| Condition | Value of `cycle_end` |
+| Output | Value |
 |---|---|
-| `rst` asserted (highest priority) | 1 |
-| otherwise, at each rising clock edge | `wbm_ack_i` OR `wbm_err_i`, as sampled at that edge |
-
-- It is updated on every non-reset edge, with no enable and no hold condition. It is therefore 1 for a given cycle only if reset applied, or if ack or err was high at the preceding edge.
-- The update does **not** depend on `cpu_req_i`, `wbm_stb_o`, `wbm_cyc_o` or `wbm_rty_i`. An ack or err that arrives while nothing is requested still sets it.
-- Reset style must follow the design's convention: include `mor1kx-defines.v` (already in the header) and place its `OR_ASYNC_RST` macro in the sensitivity list after the rising clock edge, with `rst` tested first inside the block. Whether reset is asynchronous or synchronous is then determined by that macro. Do not hard-code either style.
-- To help formal equivalence matching, name the register `cycle_end` and place it in a generate block labelled `classic`, selected by the `BUS_IF_TYPE` choice.
-
-### Outputs
-
-All outputs are combinational. Only `wbm_stb_o` depends on the register.
-
-| Output | Function |
-|---|---|
-| `cpu_err_o` | `wbm_err_i` |
-| `cpu_ack_o` | `wbm_ack_i` |
-| `cpu_dat_o` | `wbm_dat_i`, all 32 bits, not masked on error |
-| `wbm_adr_o` | `cpu_adr_i`, all 32 bits, low two bits unchanged |
+| `wbm_adr_o` | `cpu_adr_i` (all 32 bits, low two bits not cleared) |
 | `wbm_dat_o` | `cpu_dat_i` |
-| `wbm_sel_o` | `cpu_bsel_i`, any pattern including 0 |
-| `wbm_we_o` | `cpu_we_i`, not gated by the request |
+| `wbm_sel_o` | `cpu_bsel_i` |
+| `wbm_we_o` | `cpu_we_i` |
 | `wbm_cyc_o` | `cpu_req_i` |
-| `wbm_stb_o` | `cpu_req_i` AND NOT `cycle_end` |
-| `wbm_cti_o` | constant 0 (3'b000, classic cycle) |
-| `wbm_bte_o` | constant 0 (2'b00) |
+| `cpu_ack_o` | `wbm_ack_i` |
+| `cpu_err_o` | `wbm_err_i` |
+| `cpu_dat_o` | `wbm_dat_i` (not zeroed on error, write or idle) |
+| `wbm_cti_o` | constant `3'b000` |
+| `wbm_bte_o` | constant `2'b00` |
 
-## Timing
+### `wbm_stb_o`
 
-- Request, address, data and select signals reach the Wishbone side with zero latency. Ack, error and read data return to the CPU with zero latency.
-- When `cpu_req_i` rises while `cycle_end` is 0, `wbm_stb_o` rises in the same cycle.
-- In a cycle where `wbm_ack_i` or `wbm_err_i` is high, `wbm_stb_o` is not affected by that input in the same cycle. In the next cycle it is low, even if `cpu_req_i` stays high, while `wbm_cyc_o` stays high with `cpu_req_i`.
-- If ack and err are both low at that next edge, the strobe can be high again in the cycle after it. A continuous request with a promptly responding slave therefore has a one-cycle strobe gap between accesses.
-- After reset is released, `cycle_end` remains 1 until the first rising edge with `rst` low. At that edge it takes the value of `wbm_ack_i` OR `wbm_err_i`.
+`wbm_stb_o` equals `cpu_req_i`, except that it is forced to 0 when blocked. It depends combinationally on the current `cpu_req_i`.
+
+It is blocked during the whole interval after a rising edge of `clk` at which `rst`, `wbm_ack_i` or `wbm_err_i` was 1, up to the next rising edge. Each rising edge re-evaluates this condition from the values at that edge:
+
+- A termination affects `wbm_stb_o` one cycle later. It does not affect it in the same cycle: during the ack or error cycle itself, `wbm_stb_o` may still be 1.
+- Consecutive cycles with ack or error keep the strobe blocked in each following cycle.
+- After one edge with `rst`, `wbm_ack_i` and `wbm_err_i` all 0, the block is released.
+
+### Reset
+
+Reset style must follow the project's `OR_ASYNC_RST` macro from `mor1kx-defines.v`, used in the usual way in the clocked event control alongside `posedge clk`.
+
+- If the macro makes reset asynchronous, `wbm_stb_o` also goes to 0 immediately when `rst` rises, without waiting for a clock edge. It stays 0 while `rst` is 1, and after release until the first rising edge at which `rst` is 0. That edge then applies the ack/error rule above.
+- If the macro is empty, reset acts only at rising edges, as described above.
+
+In both cases, the cycle following the last edge that sampled `rst` = 1 has `wbm_stb_o` = 0.
+
+Reset affects no other output. In particular, `wbm_cyc_o`, `cpu_ack_o` and `cpu_err_o` keep following their inputs during reset.
+
+## Port encodings
+
+- `wbm_cti_o` = `000` means a Wishbone classic cycle. The other CTI codes (`010` incrementing, `111` end of burst) are never driven in classic mode.
+- `wbm_bte_o` = `00` means linear. It is always this value here.
+- `cpu_we_i` = 1 is a write and 0 is a read.
+- Each bit of `cpu_bsel_i` enables one byte lane. All 16 values pass through unchanged.
 
 ## Corner cases
 
-- If ack or err is held high for several consecutive cycles, `wbm_stb_o` stays low from the second of those cycles through the first cycle after they drop. `cpu_ack_o` and `cpu_err_o` keep mirroring the inputs throughout.
-- `cpu_ack_o` and `cpu_err_o` are never gated: not by request, strobe, `cycle_end` or reset. Both can be high at once.
-- During reset, `wbm_cyc_o` still follows `cpu_req_i`, and all other pass-through outputs keep working. `wbm_stb_o` is low whenever `cycle_end` holds its reset value of 1. With a synchronous reset this takes effect only after a clock edge.
-- `wbm_rty_i` and `cpu_burst_i` affect nothing.
-- Dropping `cpu_req_i` immediately drops both `wbm_cyc_o` and `wbm_stb_o`. No access is remembered.
-
-## Submodules
-
-None.
+- `wbm_ack_i` or `wbm_err_i` with `cpu_req_i` = 0, or while the strobe is blocked, is still forwarded to the CPU outputs and still blocks the strobe in the next cycle.
+- Simultaneous `wbm_ack_i` and `wbm_err_i`: both are forwarded, with no priority between them.
+- `wbm_rty_i` has no effect on any output or on later behaviour.
+- `cpu_burst_i` has no effect.
+- `wbm_cyc_o` stays high across back-to-back requests while `cpu_req_i` stays high, even in cycles where `wbm_stb_o` is blocked.
+- Dropping `cpu_req_i` drops `wbm_cyc_o` and `wbm_stb_o` in the same cycle. No request is remembered.
+- A new request with no blocking event at the preceding edge strobes in the same cycle.
 
 ## Where it is used
 
 `design/mor1kx.v` (module `mor1kx`) instantiates it as the instruction-bus bridge `ibus_bridge`:
 
-| Module port | Connection |
-|---|---|
-| `clk`, `rst` | core `clk`, `rst` |
-| `cpu_adr_i` | `ibus_adr_o` |
-| `cpu_dat_i` | all zeros (width `OPTION_OPERAND_WIDTH`) |
-| `cpu_req_i` | `ibus_req_o` |
-| `cpu_bsel_i` | 4'b1111 |
-| `cpu_we_i` | 0 |
-| `cpu_burst_i` | `ibus_burst_o` |
-| `cpu_err_o`, `cpu_ack_o` | `ibus_err_i`, `ibus_ack_i` |
-| `cpu_dat_o` | `ibus_dat_i`, instruction-width bits |
-| all `wbm_*` ports | the corresponding `iwbm_*` signals of the core |
+- `BUS_IF_TYPE` comes from `IBUS_WB_TYPE`.
+- `BURST_LENGTH` is derived from the instruction cache configuration (4, 8 or 1).
+- `cpu_adr_i`, `cpu_req_i` and `cpu_burst_i` come from `ibus_adr_o`, `ibus_req_o` and `ibus_burst_o`.
+- `cpu_dat_i` is zero, `cpu_we_i` is 0 and `cpu_bsel_i` is `4'b1111`.
+- The `wbm_*_i` inputs come from the external `iwbm_*_i` pins.
 
-In this instance `BUS_IF_TYPE` is set from `IBUS_WB_TYPE`. `BURST_LENGTH` is 4 or 8 when the instruction cache is enabled (`FEATURE_INSTRUCTIONCACHE` not "NONE") and `OPTION_ICACHE_BLOCK_WIDTH` is 4 or 5 respectively, and 1 otherwise. The same file also contains a further template for this module following the instruction-bus one; consult it for the data-side connections. These instance settings do not change the graded configuration above.
+The same file also has a corresponding data-bus bridge instance, fed by the CPU's data-bus signals and the external `dwbm_*` pins. The block must therefore handle writes and arbitrary byte selects.
 
 ---
 

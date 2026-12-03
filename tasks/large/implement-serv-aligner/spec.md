@@ -1,117 +1,95 @@
 # Implement `serv_aligner` in serv
 
-This folder holds a large design, olofk/serv (https://github.com/olofk/serv), with the body of one module, `serv_aligner`, removed. `serv_aligner.v` keeps only the module header: its parameters and ports. Write the body so the module behaves exactly as described below.
+This folder holds a large design, olofk/serv (https://github.com/olofk/serv), with the body of one module, `serv_aligner`, removed. `serv_aligner.v` keeps only the module header: its parameters and ports. Design the body so the module behaves exactly as specified below.
 
-The rest of the design is in `design/` and is read-only: read it to see how `serv_aligner` is used.
+The rest of the design is in `design/` and is read-only: read it to see how `serv_aligner` is used. You may instantiate modules from `design/`.
 
 It is instantiated in `design/serv_top.v` (module `serv_top`).
 
 ## Purpose
 
-`serv_aligner` sits on the SERV instruction-fetch path, between the core's instruction bus and the external (memory-side) instruction bus. It lets the core fetch a 32-bit instruction word starting at a halfword-aligned address (address bit 1 set), as happens when compressed instructions are in use. The memory side returns 32-bit words, so such a fetch takes two memory transactions:
+`serv_aligner` sits on SERV's instruction-fetch bus, between the core and instruction memory. It lets the core fetch a 32-bit instruction word starting at a halfword boundary (`i_ibus_adr[1]` = 1), as happens with compressed instructions. Memory supplies 32-bit words, so such a fetch takes two memory acknowledges:
 
-1. The first returns the word at the requested address. Its upper halfword is saved.
-2. The second reads the address plus 4. Its lower halfword is joined with the saved halfword and returned to the core.
-
-Fetches with address bit 1 clear pass straight through.
+1. The first returns the word containing the instruction's lower half. It is not acknowledged to the core.
+2. The second reads the address 4 higher. The core is then acknowledged with a word assembled from both reads.
 
 ## Parameters
 
-None. The module has no parameters.
+The module has no parameters.
 
 ## Ports
 
-| Group | Port | Meaning |
-|---|---|---|
-| Clock and reset | `clk` | Clock. All state updates on the rising edge. |
-| | `rst` | Synchronous, active-high reset. |
-| Core side | `i_ibus_adr` | Fetch address from the core. Only bit 1 affects control. All 32 bits feed the memory address. |
-| | `i_ibus_cyc` | Fetch request (bus cycle active) from the core. |
-| | `o_ibus_rdt` | Instruction word returned to the core. |
-| | `o_ibus_ack` | Acknowledge to the core: `o_ibus_rdt` holds the complete requested word. |
-| Memory side | `o_wb_ibus_adr` | Fetch address to memory. |
-| | `o_wb_ibus_cyc` | Fetch request to memory. |
-| | `i_wb_ibus_rdt` | Read data from memory. |
-| | `i_wb_ibus_ack` | Acknowledge from memory. |
+| Group | Port | Direction | Meaning |
+|---|---|---|---|
+| Clock/reset | `clk` | in | Rising-edge clock |
+| | `rst` | in | Synchronous, active-high reset |
+| Core side | `i_ibus_adr` | in | Fetch byte address from the core |
+| | `i_ibus_cyc` | in | Core's fetch request |
+| | `o_ibus_rdt` | out | Instruction word to the core |
+| | `o_ibus_ack` | out | Fetch acknowledge to the core |
+| Memory side | `o_wb_ibus_adr` | out | Address to memory |
+| | `o_wb_ibus_cyc` | out | Request to memory |
+| | `i_wb_ibus_rdt` | in | Read data from memory |
+| | `i_wb_ibus_ack` | in | Acknowledge from memory |
 
-## Behaviour
+## Behaviour and timing contract
 
-### State
+### History that affects the outputs
 
-There are two registers. Using these names is recommended, as it helps the formal equivalence check match state.
+A **crossing edge** is a rising edge of `clk` at which `rst` = 0, `i_wb_ibus_ack` = 1 and `i_ibus_adr[1]` = 1.
 
-**`ctrl_misal` (1 bit)** indicates that the second transaction of a misaligned fetch is in progress. At each rising edge of `clk`, in priority order:
+In any cycle, the aligner is **completing a split fetch** if an odd number of crossing edges has occurred since the most recent rising edge with `rst` = 1. Otherwise (an even number, including zero) it is not. So each crossing edge flips this condition, and a reset edge clears it. Nothing else changes it.
 
-1. If `rst` is 1, it becomes 0.
-2. Otherwise, if `i_wb_ibus_ack` is 1 and `i_ibus_adr[1]` is 1, it inverts.
-3. Otherwise, it holds.
-
-**`lower_hw` (16 bits)** is the saved halfword. At each rising edge of `clk`:
-
-- If `i_wb_ibus_ack` is 1, it loads `i_wb_ibus_rdt[31:16]`.
-- Otherwise, it holds.
-
-It has **no reset and no initial value**. It loads on every acknowledged edge, regardless of `rst`, `ctrl_misal`, `i_ibus_adr` or `i_ibus_cyc`. This includes edges where reset is asserted.
-
-Neither register's update depends on `i_ibus_cyc`.
+The **saved halfword** is the value `i_wb_ibus_rdt[31:16]` had at the most recent rising edge where `i_wb_ibus_ack` = 1. This applies to every such edge, whatever the values of `rst`, `i_ibus_cyc` and `i_ibus_adr`. At edges without `i_wb_ibus_ack`, it is unchanged. Reset does not clear it.
 
 ### Outputs
 
-All four outputs are purely combinational functions of the current inputs and current register values. None is registered, and `rst` does not gate any of them directly.
-
-| Output | When `ctrl_misal` = 0 | When `ctrl_misal` = 1 |
+| Output | Not completing a split fetch | Completing a split fetch |
 |---|---|---|
-| `o_wb_ibus_adr` | `i_ibus_adr` | `i_ibus_adr` + 4, modulo 2^32 |
-| `o_ibus_rdt` | `i_wb_ibus_rdt` | bits [31:16] = `i_wb_ibus_rdt[15:0]`; bits [15:0] = `lower_hw` |
+| `o_wb_ibus_adr` | `i_ibus_adr` | `i_ibus_adr` + 4 |
+| `o_wb_ibus_cyc` | `i_ibus_cyc` | `i_ibus_cyc` |
 | `o_ibus_ack` | `i_wb_ibus_ack` AND NOT `i_ibus_adr[1]` | `i_wb_ibus_ack` |
+| `o_ibus_rdt` | `i_wb_ibus_rdt` | bits [31:16] = current `i_wb_ibus_rdt[15:0]`; bits [15:0] = saved halfword |
 
-`o_wb_ibus_cyc` always equals `i_ibus_cyc`.
+### Timing
 
-The address addition is a full 32-bit add of the constant 4 with carry propagation. Bits [1:0] are unchanged and are not forced to zero. The carry out of bit 31 is discarded.
+- All outputs respond combinationally, in the same cycle, to the current inputs shown in the table. There is no added latency on request, address, acknowledge or data.
+- The split-fetch condition and the saved halfword change only at rising edges. An acknowledge therefore affects them from the following cycle. In the acknowledge cycle itself, outputs use the earlier history.
+- An aligned fetch completes on one memory acknowledge. A halfword-offset fetch completes on the second: the first has `o_ibus_ack` = 0, and the second has `o_ibus_ack` = 1.
+- Any number of cycles may separate the two acknowledges. Back-to-back acknowledges in consecutive cycles are also valid.
+- No output is registered, held or forced to zero when idle.
 
-## Timing
+### Reset
 
-**Aligned fetch** (`i_ibus_adr[1]` = 0, `ctrl_misal` = 0): there is zero added latency. The memory acknowledge and data reach the core in the same cycle. `ctrl_misal` stays 0, and `lower_hw` still captures the upper halfword.
+- Reset is synchronous. In a cycle where `rst` is first asserted, outputs still reflect the earlier history. From the cycle after a reset edge, the aligner is not completing a split fetch.
+- `rst` does not directly gate any output. During reset, all outputs still follow the table.
+- If a reset edge also satisfies the other crossing-edge conditions, reset wins. The saved halfword is still updated by that acknowledge.
 
-**Misaligned fetch** (`i_ibus_adr[1]` = 1, starting with `ctrl_misal` = 0):
+## Port encodings and arithmetic
 
-1. While waiting, the memory address equals `i_ibus_adr`.
-2. In the cycle of the first memory acknowledge, `o_ibus_ack` is 0, so the core sees nothing. At the closing edge, `lower_hw` captures the upper halfword and `ctrl_misal` becomes 1.
-3. From the next cycle, the memory address is `i_ibus_adr` + 4. `o_wb_ibus_cyc` still just follows `i_ibus_cyc`; the module does not drop or pulse it between the two transactions.
-4. In the cycle of the second acknowledge, `o_ibus_ack` is 1 and `o_ibus_rdt` is the joined word, using the `lower_hw` value held before this edge. At the closing edge, `ctrl_misal` returns to 0 if `i_ibus_adr[1]` is still 1. `lower_hw` also loads the new upper halfword.
-
-Each cycle in which `i_wb_ibus_ack` is high counts as a separate acknowledge. Two consecutive high cycles with `i_ibus_adr[1]` = 1 therefore complete both phases back to back.
+- There are no opcodes or command fields.
+- Only `i_ibus_adr[1]` influences the acknowledge and split-fetch behaviour. `i_ibus_adr[0]` has no control effect.
+- The +4 is an unsigned 32-bit addition that wraps modulo 2^32 (for example, 0xFFFFFFFE becomes 0x00000002). Bits [1:0] pass through unchanged. The address is not forced to word alignment.
 
 ## Corner cases
 
-These all follow from the rules above and must be preserved, since every input is randomized each cycle:
-
-- An acknowledge while `i_ibus_cyc` = 0 is treated like any other. It updates both registers as described and can assert `o_ibus_ack`.
-- If `i_ibus_adr[1]` is 0 while `ctrl_misal` = 1 (the address changed mid-sequence), `ctrl_misal` stays 1, even through acknowledges. The memory address remains `i_ibus_adr` + 4, the data remains the joined form, and `o_ibus_ack` follows `i_wb_ibus_ack`. It clears only on reset, or on an acknowledged edge with `i_ibus_adr[1]` = 1.
-- `i_ibus_adr[0]` has no effect on control. It only passes through the address path.
-- During a cycle with `rst` = 1, the outputs still reflect the current `ctrl_misal`. The clear takes effect after the edge.
-- If reset coincides with a misaligned acknowledge, reset wins for `ctrl_misal`, while `lower_hw` still loads.
-
-## Submodules
-
-None.
+- `i_ibus_cyc` affects only `o_wb_ibus_cyc`. A memory acknowledge with `i_ibus_cyc` = 0 still passes to `o_ibus_ack` as tabulated, updates the saved halfword, and can form a crossing edge.
+- The address is not latched or checked for stability between the two reads. `o_wb_ibus_adr` always derives from the current `i_ibus_adr`.
+- While completing a split fetch, `o_ibus_ack` follows `i_wb_ibus_ack` even if `i_ibus_adr[1]` is now 0. An acknowledge with `i_ibus_adr[1]` = 0 does not end the condition: the next cycle is still completing a split fetch. It does replace the saved halfword.
+- Deasserting `i_ibus_cyc` does not abort a split fetch. Only a further crossing edge or reset ends it.
+- The saved halfword is only visible while completing a split fetch, which always follows at least one acknowledge.
 
 ## Where it is used
 
-`design/serv_top.v` (module `serv_top`) instantiates it as `align`, in the generate branch that enables alignment support (the alternative branch, `gen_no_align`, wires the two buses straight through).
+`design/serv_top.v` (module `serv_top`) instantiates it as `align`, in the generate branch used when instruction alignment support is enabled. Otherwise the bus signals are wired straight through.
 
-| Port | Connected to in `serv_top` |
+| Aligner port | Connection in `serv_top` |
 |---|---|
-| `clk` | `clk` |
 | `rst` | `i_rst` |
-| `i_ibus_adr` | `wb_ibus_adr` (core-internal fetch address) |
-| `i_ibus_cyc` | `wb_ibus_cyc` (core-internal fetch request) |
-| `o_ibus_rdt` | `wb_ibus_rdt` (core-internal instruction data; feeds `serv_compdec` when `COMPRESSED` is enabled, otherwise used directly) |
-| `o_ibus_ack` | `wb_ibus_ack` (core-internal fetch acknowledge; also goes to `serv_compdec` when present) |
-| `o_wb_ibus_adr` | top-level output `o_ibus_adr` |
-| `o_wb_ibus_cyc` | top-level output `o_ibus_cyc` |
-| `i_wb_ibus_rdt` | top-level input `i_ibus_rdt` |
-| `i_wb_ibus_ack` | top-level input `i_ibus_ack` |
+| `i_ibus_adr`, `i_ibus_cyc` | `wb_ibus_adr`, `wb_ibus_cyc`, the core's fetch address and request |
+| `o_ibus_rdt`, `o_ibus_ack` | `wb_ibus_rdt`, `wb_ibus_ack`, consumed by the core, including the compressed-instruction decoder when enabled |
+| `o_wb_ibus_adr`, `o_wb_ibus_cyc` | top-level `o_ibus_adr`, `o_ibus_cyc` |
+| `i_wb_ibus_rdt`, `i_wb_ibus_ack` | top-level `i_ibus_rdt`, `i_ibus_ack`, driven by the external instruction bus or arbiter |
 
 ---
 
