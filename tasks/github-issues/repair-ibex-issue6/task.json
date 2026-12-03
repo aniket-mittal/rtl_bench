@@ -343,7 +343,7 @@
     "tool_timeout_s": 120
   },
   "grading": {
-    "verification": "sim_only",
+    "verification": "formal",
     "public_tb": {
       "file": "public_tb.v",
       "cycles": 64
@@ -359,7 +359,7 @@
       "timeout_s": 120,
       "accept_bounded": true
     },
-    "reward": "1 if it compiles and public_tb and hidden_tb print PASS; else 0 (sim_only: the formal check times out on this design)",
+    "reward": "1 if it compiles, public_tb and hidden_tb print PASS, and Yosys proves it equivalent to the reference (bounded counts when accept_bounded); else 0",
     "command": "python3 taskgen/harness/grade.py <task dir> <submission dir>"
   },
   "source_task_id": "rtl-benchls/task3/lowRISC_ibex_244_6",
