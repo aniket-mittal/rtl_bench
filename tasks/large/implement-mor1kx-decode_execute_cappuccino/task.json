@@ -1,0 +1,733 @@
+{
+  "task_id": "large/implement-mor1kx-decode_execute_cappuccino",
+  "suite": "large-implement",
+  "kind": "implement",
+  "difficulty": "unknown",
+  "top_module": "mor1kx_decode_execute_cappuccino",
+  "interface": {
+    "clock": "clk",
+    "reset": {
+      "name": "rst",
+      "active_low": false
+    },
+    "inputs": [
+      {
+        "name": "rst",
+        "width": 1
+      },
+      {
+        "name": "padv_i",
+        "width": 1
+      },
+      {
+        "name": "pc_decode_i",
+        "width": 32
+      },
+      {
+        "name": "decode_rfb_i",
+        "width": 32
+      },
+      {
+        "name": "execute_rfb_i",
+        "width": 32
+      },
+      {
+        "name": "predicted_flag_i",
+        "width": 1
+      },
+      {
+        "name": "pipeline_flush_i",
+        "width": 1
+      },
+      {
+        "name": "decode_opc_alu_i",
+        "width": 4
+      },
+      {
+        "name": "decode_opc_alu_secondary_i",
+        "width": 4
+      },
+      {
+        "name": "decode_imm16_i",
+        "width": 16
+      },
+      {
+        "name": "decode_immediate_i",
+        "width": 32
+      },
+      {
+        "name": "decode_immediate_sel_i",
+        "width": 1
+      },
+      {
+        "name": "decode_adder_do_sub_i",
+        "width": 1
+      },
+      {
+        "name": "decode_adder_do_carry_i",
+        "width": 1
+      },
+      {
+        "name": "decode_immjbr_upper_i",
+        "width": 10
+      },
+      {
+        "name": "decode_rfd_adr_i",
+        "width": 5
+      },
+      {
+        "name": "decode_rfa_adr_i",
+        "width": 5
+      },
+      {
+        "name": "decode_rfb_adr_i",
+        "width": 5
+      },
+      {
+        "name": "ctrl_rfd_adr_i",
+        "width": 5
+      },
+      {
+        "name": "ctrl_op_lsu_load_i",
+        "width": 1
+      },
+      {
+        "name": "ctrl_op_mfspr_i",
+        "width": 1
+      },
+      {
+        "name": "ctrl_op_mul_i",
+        "width": 1
+      },
+      {
+        "name": "decode_rf_wb_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_alu_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_setflag_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_jbr_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_jr_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_jal_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_bf_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_bnf_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_brcond_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_branch_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_lsu_load_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_lsu_store_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_lsu_atomic_i",
+        "width": 1
+      },
+      {
+        "name": "decode_lsu_length_i",
+        "width": 2
+      },
+      {
+        "name": "decode_lsu_zext_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_mfspr_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_mtspr_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_rfe_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_add_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_mul_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_mul_signed_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_mul_unsigned_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_div_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_div_signed_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_div_unsigned_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_shift_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_ffl1_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_movhi_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_ext_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_msync_i",
+        "width": 1
+      },
+      {
+        "name": "decode_op_fpu_i",
+        "width": 8
+      },
+      {
+        "name": "decode_opc_insn_i",
+        "width": 6
+      },
+      {
+        "name": "decode_except_ibus_err_i",
+        "width": 1
+      },
+      {
+        "name": "decode_except_itlb_miss_i",
+        "width": 1
+      },
+      {
+        "name": "decode_except_ipagefault_i",
+        "width": 1
+      },
+      {
+        "name": "decode_except_illegal_i",
+        "width": 1
+      },
+      {
+        "name": "decode_except_syscall_i",
+        "width": 1
+      },
+      {
+        "name": "decode_except_trap_i",
+        "width": 1
+      }
+    ],
+    "outputs": [
+      {
+        "name": "execute_predicted_flag_o",
+        "width": 1
+      },
+      {
+        "name": "execute_mispredict_target_o",
+        "width": 32
+      },
+      {
+        "name": "execute_opc_alu_o",
+        "width": 4
+      },
+      {
+        "name": "execute_opc_alu_secondary_o",
+        "width": 4
+      },
+      {
+        "name": "execute_imm16_o",
+        "width": 16
+      },
+      {
+        "name": "execute_immediate_o",
+        "width": 32
+      },
+      {
+        "name": "execute_immediate_sel_o",
+        "width": 1
+      },
+      {
+        "name": "execute_adder_do_sub_o",
+        "width": 1
+      },
+      {
+        "name": "execute_adder_do_carry_o",
+        "width": 1
+      },
+      {
+        "name": "execute_immjbr_upper_o",
+        "width": 10
+      },
+      {
+        "name": "execute_rfd_adr_o",
+        "width": 5
+      },
+      {
+        "name": "execute_rf_wb_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_alu_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_setflag_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_jbr_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_jr_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_jal_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_brcond_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_branch_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_lsu_load_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_lsu_store_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_lsu_atomic_o",
+        "width": 1
+      },
+      {
+        "name": "execute_lsu_length_o",
+        "width": 2
+      },
+      {
+        "name": "execute_lsu_zext_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_mfspr_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_mtspr_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_rfe_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_add_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_mul_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_mul_signed_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_mul_unsigned_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_div_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_div_signed_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_div_unsigned_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_shift_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_ffl1_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_movhi_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_ext_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_bf_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_bnf_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_msync_o",
+        "width": 1
+      },
+      {
+        "name": "execute_op_fpu_o",
+        "width": 8
+      },
+      {
+        "name": "execute_jal_result_o",
+        "width": 32
+      },
+      {
+        "name": "execute_opc_insn_o",
+        "width": 6
+      },
+      {
+        "name": "decode_branch_o",
+        "width": 1
+      },
+      {
+        "name": "decode_branch_target_o",
+        "width": 32
+      },
+      {
+        "name": "execute_except_ibus_err_o",
+        "width": 1
+      },
+      {
+        "name": "execute_except_itlb_miss_o",
+        "width": 1
+      },
+      {
+        "name": "execute_except_ipagefault_o",
+        "width": 1
+      },
+      {
+        "name": "execute_except_illegal_o",
+        "width": 1
+      },
+      {
+        "name": "execute_except_ibus_align_o",
+        "width": 1
+      },
+      {
+        "name": "execute_except_syscall_o",
+        "width": 1
+      },
+      {
+        "name": "execute_except_trap_o",
+        "width": 1
+      },
+      {
+        "name": "pc_execute_o",
+        "width": 32
+      },
+      {
+        "name": "decode_valid_o",
+        "width": 1
+      },
+      {
+        "name": "decode_bubble_o",
+        "width": 1
+      },
+      {
+        "name": "execute_bubble_o",
+        "width": 1
+      }
+    ]
+  },
+  "files": {
+    "agent": [
+      "spec.md",
+      "mor1kx_decode_execute_cappuccino.v",
+      "00_defines.v",
+      "design/mor1kx.v",
+      "design/mor1kx_branch_prediction.v",
+      "design/mor1kx_branch_predictor_gshare.v",
+      "design/mor1kx_branch_predictor_saturation_counter.v",
+      "design/mor1kx_branch_predictor_simple.v",
+      "design/mor1kx_bus_if_wb32.v",
+      "design/mor1kx_cache_lru.v",
+      "design/mor1kx_cfgrs.v",
+      "design/mor1kx_cpu.v",
+      "design/mor1kx_cpu_cappuccino.v",
+      "design/mor1kx_cpu_espresso.v",
+      "design/mor1kx_cpu_prontoespresso.v",
+      "design/mor1kx_ctrl_cappuccino.v",
+      "design/mor1kx_ctrl_espresso.v",
+      "design/mor1kx_ctrl_prontoespresso.v",
+      "design/mor1kx_dcache.v",
+      "design/mor1kx_decode.v",
+      "design/mor1kx_dmmu.v",
+      "design/mor1kx_execute_alu.v",
+      "design/mor1kx_execute_ctrl_cappuccino.v",
+      "design/mor1kx_fetch_cappuccino.v",
+      "design/mor1kx_fetch_espresso.v",
+      "design/mor1kx_fetch_prontoespresso.v",
+      "design/mor1kx_fetch_tcm_prontoespresso.v",
+      "design/mor1kx_icache.v",
+      "design/mor1kx_immu.v",
+      "design/mor1kx_lsu_cappuccino.v",
+      "design/mor1kx_lsu_espresso.v",
+      "design/mor1kx_pcu.v",
+      "design/mor1kx_pic.v",
+      "design/mor1kx_rf_cappuccino.v",
+      "design/mor1kx_rf_espresso.v",
+      "design/mor1kx_simple_dpram_sclk.v",
+      "design/mor1kx_store_buffer.v",
+      "design/mor1kx_ticktimer.v",
+      "design/mor1kx_true_dpram_sclk.v",
+      "design/mor1kx_wb_mux_cappuccino.v",
+      "design/mor1kx_wb_mux_espresso.v",
+      "design/pfpu32_addsub.v",
+      "design/pfpu32_cmp.v",
+      "design/pfpu32_f2i.v",
+      "design/pfpu32_i2f.v",
+      "design/pfpu32_muldiv.v",
+      "design/pfpu32_rnd.v",
+      "design/pfpu32_top.v",
+      "mor1kx-defines.v",
+      "mor1kx-sprs.v",
+      "mor1kx_utils.vh",
+      "public_tb.v"
+    ],
+    "spec": "spec.md",
+    "editable": [
+      "mor1kx_decode_execute_cappuccino.v"
+    ],
+    "read_only": [
+      "00_defines.v",
+      "design/mor1kx.v",
+      "design/mor1kx_branch_prediction.v",
+      "design/mor1kx_branch_predictor_gshare.v",
+      "design/mor1kx_branch_predictor_saturation_counter.v",
+      "design/mor1kx_branch_predictor_simple.v",
+      "design/mor1kx_bus_if_wb32.v",
+      "design/mor1kx_cache_lru.v",
+      "design/mor1kx_cfgrs.v",
+      "design/mor1kx_cpu.v",
+      "design/mor1kx_cpu_cappuccino.v",
+      "design/mor1kx_cpu_espresso.v",
+      "design/mor1kx_cpu_prontoespresso.v",
+      "design/mor1kx_ctrl_cappuccino.v",
+      "design/mor1kx_ctrl_espresso.v",
+      "design/mor1kx_ctrl_prontoespresso.v",
+      "design/mor1kx_dcache.v",
+      "design/mor1kx_decode.v",
+      "design/mor1kx_dmmu.v",
+      "design/mor1kx_execute_alu.v",
+      "design/mor1kx_execute_ctrl_cappuccino.v",
+      "design/mor1kx_fetch_cappuccino.v",
+      "design/mor1kx_fetch_espresso.v",
+      "design/mor1kx_fetch_prontoespresso.v",
+      "design/mor1kx_fetch_tcm_prontoespresso.v",
+      "design/mor1kx_icache.v",
+      "design/mor1kx_immu.v",
+      "design/mor1kx_lsu_cappuccino.v",
+      "design/mor1kx_lsu_espresso.v",
+      "design/mor1kx_pcu.v",
+      "design/mor1kx_pic.v",
+      "design/mor1kx_rf_cappuccino.v",
+      "design/mor1kx_rf_espresso.v",
+      "design/mor1kx_simple_dpram_sclk.v",
+      "design/mor1kx_store_buffer.v",
+      "design/mor1kx_ticktimer.v",
+      "design/mor1kx_true_dpram_sclk.v",
+      "design/mor1kx_wb_mux_cappuccino.v",
+      "design/mor1kx_wb_mux_espresso.v",
+      "design/pfpu32_addsub.v",
+      "design/pfpu32_cmp.v",
+      "design/pfpu32_f2i.v",
+      "design/pfpu32_i2f.v",
+      "design/pfpu32_muldiv.v",
+      "design/pfpu32_rnd.v",
+      "design/pfpu32_top.v",
+      "mor1kx-defines.v",
+      "mor1kx-sprs.v",
+      "mor1kx_utils.vh"
+    ],
+    "public": [
+      "public_tb.v"
+    ],
+    "hidden": [
+      "hidden_tb.v",
+      "reference.v"
+    ],
+    "reference": {
+      "mor1kx_decode_execute_cappuccino.v": "reference.v"
+    }
+  },
+  "tools": [
+    "iverilog",
+    "vvp",
+    "yosys"
+  ],
+  "limits": {
+    "max_agent_steps": 120,
+    "wall_time_s": 3600,
+    "tool_timeout_s": 300
+  },
+  "grading": {
+    "verification": "sim_only",
+    "public_tb": {
+      "file": "public_tb.v",
+      "cycles": 64
+    },
+    "hidden_tb": {
+      "file": "hidden_tb.v",
+      "cycles": 5000,
+      "seed": 403006857
+    },
+    "formal": {
+      "method": "yosys_sat_tempinduct",
+      "max_steps": 20,
+      "timeout_s": 180,
+      "accept_bounded": true
+    },
+    "reward": "1 if it compiles and public_tb and hidden_tb print PASS; else 0 (sim_only: the formal check times out on this design)",
+    "command": "python3 taskgen/harness/grade.py <task dir> <submission dir>"
+  },
+  "source_task_id": "large-implement/mor1kx/decode_execute_cappuccino",
+  "provenance": {
+    "source": "openrisc/mor1kx:rtl/verilog/mor1kx_decode_execute_cappuccino.v",
+    "design": "mor1kx",
+    "design_top": "mor1kx",
+    "design_top_overrides": {},
+    "module": "mor1kx_decode_execute_cappuccino",
+    "module_file": "rtl/verilog/mor1kx_decode_execute_cappuccino.v",
+    "module_lines": 814,
+    "reference_lines": 815,
+    "starter_lines": 194,
+    "design_files": 50,
+    "design_lines": 25049,
+    "graded_parameters": {
+      "OPTION_OPERAND_WIDTH": "32",
+      "OPTION_RESET_PC": "256",
+      "OPTION_RF_ADDR_WIDTH": "5",
+      "FEATURE_SYSCALL": "\"ENABLED\"",
+      "FEATURE_TRAP": "\"ENABLED\"",
+      "FEATURE_DELAY_SLOT": "\"ENABLED\"",
+      "FEATURE_MULTIPLIER": "\"THREESTAGE\"",
+      "FEATURE_FPU": "\"NONE\"",
+      "FEATURE_INBUILT_CHECKERS": "\"ENABLED\""
+    },
+    "parameters_rewritten": [],
+    "parameter_sets_in_design": 1,
+    "sat_self_check": "unknown",
+    "submodules": [],
+    "instantiated_in": [
+      {
+        "file": "design/mor1kx_cpu_cappuccino.v",
+        "module": "mor1kx_cpu_cappuccino"
+      }
+    ],
+    "repository": "openrisc/mor1kx",
+    "url": "https://github.com/openrisc/mor1kx",
+    "commit": "f46074a88576e1d7e2fc6cfae14a664dc593a2d8",
+    "license": "CERN-OHL",
+    "normalizations": [
+      "define_synthesis"
+    ],
+    "file_map": {
+      "00_defines.v": "rtl/00_defines.v",
+      "design/mor1kx.v": "rtl/verilog/mor1kx.v",
+      "design/mor1kx_branch_prediction.v": "rtl/verilog/mor1kx_branch_prediction.v",
+      "design/mor1kx_branch_predictor_gshare.v": "rtl/verilog/mor1kx_branch_predictor_gshare.v",
+      "design/mor1kx_branch_predictor_saturation_counter.v": "rtl/verilog/mor1kx_branch_predictor_saturation_counter.v",
+      "design/mor1kx_branch_predictor_simple.v": "rtl/verilog/mor1kx_branch_predictor_simple.v",
+      "design/mor1kx_bus_if_wb32.v": "rtl/verilog/mor1kx_bus_if_wb32.v",
+      "design/mor1kx_cache_lru.v": "rtl/verilog/mor1kx_cache_lru.v",
+      "design/mor1kx_cfgrs.v": "rtl/verilog/mor1kx_cfgrs.v",
+      "design/mor1kx_cpu.v": "rtl/verilog/mor1kx_cpu.v",
+      "design/mor1kx_cpu_cappuccino.v": "rtl/verilog/mor1kx_cpu_cappuccino.v",
+      "design/mor1kx_cpu_espresso.v": "rtl/verilog/mor1kx_cpu_espresso.v",
+      "design/mor1kx_cpu_prontoespresso.v": "rtl/verilog/mor1kx_cpu_prontoespresso.v",
+      "design/mor1kx_ctrl_cappuccino.v": "rtl/verilog/mor1kx_ctrl_cappuccino.v",
+      "design/mor1kx_ctrl_espresso.v": "rtl/verilog/mor1kx_ctrl_espresso.v",
+      "design/mor1kx_ctrl_prontoespresso.v": "rtl/verilog/mor1kx_ctrl_prontoespresso.v",
+      "design/mor1kx_dcache.v": "rtl/verilog/mor1kx_dcache.v",
+      "design/mor1kx_decode.v": "rtl/verilog/mor1kx_decode.v",
+      "design/mor1kx_dmmu.v": "rtl/verilog/mor1kx_dmmu.v",
+      "design/mor1kx_execute_alu.v": "rtl/verilog/mor1kx_execute_alu.v",
+      "design/mor1kx_execute_ctrl_cappuccino.v": "rtl/verilog/mor1kx_execute_ctrl_cappuccino.v",
+      "design/mor1kx_fetch_cappuccino.v": "rtl/verilog/mor1kx_fetch_cappuccino.v",
+      "design/mor1kx_fetch_espresso.v": "rtl/verilog/mor1kx_fetch_espresso.v",
+      "design/mor1kx_fetch_prontoespresso.v": "rtl/verilog/mor1kx_fetch_prontoespresso.v",
+      "design/mor1kx_fetch_tcm_prontoespresso.v": "rtl/verilog/mor1kx_fetch_tcm_prontoespresso.v",
+      "design/mor1kx_icache.v": "rtl/verilog/mor1kx_icache.v",
+      "design/mor1kx_immu.v": "rtl/verilog/mor1kx_immu.v",
+      "design/mor1kx_lsu_cappuccino.v": "rtl/verilog/mor1kx_lsu_cappuccino.v",
+      "design/mor1kx_lsu_espresso.v": "rtl/verilog/mor1kx_lsu_espresso.v",
+      "design/mor1kx_pcu.v": "rtl/verilog/mor1kx_pcu.v",
+      "design/mor1kx_pic.v": "rtl/verilog/mor1kx_pic.v",
+      "design/mor1kx_rf_cappuccino.v": "rtl/verilog/mor1kx_rf_cappuccino.v",
+      "design/mor1kx_rf_espresso.v": "rtl/verilog/mor1kx_rf_espresso.v",
+      "design/mor1kx_simple_dpram_sclk.v": "rtl/verilog/mor1kx_simple_dpram_sclk.v",
+      "design/mor1kx_store_buffer.v": "rtl/verilog/mor1kx_store_buffer.v",
+      "design/mor1kx_ticktimer.v": "rtl/verilog/mor1kx_ticktimer.v",
+      "design/mor1kx_true_dpram_sclk.v": "rtl/verilog/mor1kx_true_dpram_sclk.v",
+      "design/mor1kx_wb_mux_cappuccino.v": "rtl/verilog/mor1kx_wb_mux_cappuccino.v",
+      "design/mor1kx_wb_mux_espresso.v": "rtl/verilog/mor1kx_wb_mux_espresso.v",
+      "design/pfpu32_addsub.v": "rtl/verilog/pfpu32/pfpu32_addsub.v",
+      "design/pfpu32_cmp.v": "rtl/verilog/pfpu32/pfpu32_cmp.v",
+      "design/pfpu32_f2i.v": "rtl/verilog/pfpu32/pfpu32_f2i.v",
+      "design/pfpu32_i2f.v": "rtl/verilog/pfpu32/pfpu32_i2f.v",
+      "design/pfpu32_muldiv.v": "rtl/verilog/pfpu32/pfpu32_muldiv.v",
+      "design/pfpu32_rnd.v": "rtl/verilog/pfpu32/pfpu32_rnd.v",
+      "design/pfpu32_top.v": "rtl/verilog/pfpu32/pfpu32_top.v",
+      "mor1kx-defines.v": "rtl/verilog/mor1kx-defines.v",
+      "mor1kx-sprs.v": "rtl/verilog/mor1kx-sprs.v",
+      "mor1kx_utils.vh": "rtl/verilog/mor1kx_utils.vh",
+      "mor1kx_decode_execute_cappuccino.v": "rtl/verilog/mor1kx_decode_execute_cappuccino.v"
+    },
+    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
+    "converter": "harness/convert_large_implement.py"
+  }
+}

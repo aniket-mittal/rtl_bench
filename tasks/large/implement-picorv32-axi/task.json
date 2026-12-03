@@ -1,0 +1,287 @@
+{
+  "task_id": "large/implement-picorv32-axi",
+  "suite": "large-implement",
+  "kind": "implement",
+  "difficulty": "unknown",
+  "top_module": "picorv32_axi",
+  "interface": {
+    "clock": "clk",
+    "reset": {
+      "name": "resetn",
+      "active_low": true
+    },
+    "inputs": [
+      {
+        "name": "resetn",
+        "width": 1
+      },
+      {
+        "name": "mem_axi_awready",
+        "width": 1
+      },
+      {
+        "name": "mem_axi_wready",
+        "width": 1
+      },
+      {
+        "name": "mem_axi_bvalid",
+        "width": 1
+      },
+      {
+        "name": "mem_axi_arready",
+        "width": 1
+      },
+      {
+        "name": "mem_axi_rvalid",
+        "width": 1
+      },
+      {
+        "name": "mem_axi_rdata",
+        "width": 32
+      },
+      {
+        "name": "pcpi_wr",
+        "width": 1
+      },
+      {
+        "name": "pcpi_rd",
+        "width": 32
+      },
+      {
+        "name": "pcpi_wait",
+        "width": 1
+      },
+      {
+        "name": "pcpi_ready",
+        "width": 1
+      },
+      {
+        "name": "irq",
+        "width": 32
+      }
+    ],
+    "outputs": [
+      {
+        "name": "trap",
+        "width": 1
+      },
+      {
+        "name": "mem_axi_awvalid",
+        "width": 1
+      },
+      {
+        "name": "mem_axi_awaddr",
+        "width": 32
+      },
+      {
+        "name": "mem_axi_awprot",
+        "width": 3
+      },
+      {
+        "name": "mem_axi_wvalid",
+        "width": 1
+      },
+      {
+        "name": "mem_axi_wdata",
+        "width": 32
+      },
+      {
+        "name": "mem_axi_wstrb",
+        "width": 4
+      },
+      {
+        "name": "mem_axi_bready",
+        "width": 1
+      },
+      {
+        "name": "mem_axi_arvalid",
+        "width": 1
+      },
+      {
+        "name": "mem_axi_araddr",
+        "width": 32
+      },
+      {
+        "name": "mem_axi_arprot",
+        "width": 3
+      },
+      {
+        "name": "mem_axi_rready",
+        "width": 1
+      },
+      {
+        "name": "pcpi_valid",
+        "width": 1
+      },
+      {
+        "name": "pcpi_insn",
+        "width": 32
+      },
+      {
+        "name": "pcpi_rs1",
+        "width": 32
+      },
+      {
+        "name": "pcpi_rs2",
+        "width": 32
+      },
+      {
+        "name": "eoi",
+        "width": 32
+      },
+      {
+        "name": "trace_valid",
+        "width": 1
+      },
+      {
+        "name": "trace_data",
+        "width": 36
+      }
+    ]
+  },
+  "files": {
+    "agent": [
+      "spec.md",
+      "picorv32_axi.v",
+      "design/picorv32.v",
+      "public_tb.v"
+    ],
+    "spec": "spec.md",
+    "editable": [
+      "picorv32_axi.v"
+    ],
+    "read_only": [
+      "design/picorv32.v"
+    ],
+    "public": [
+      "public_tb.v"
+    ],
+    "hidden": [
+      "hidden_tb.v",
+      "reference.v"
+    ],
+    "reference": {
+      "picorv32_axi.v": "reference.v"
+    }
+  },
+  "tools": [
+    "iverilog",
+    "vvp",
+    "yosys"
+  ],
+  "limits": {
+    "max_agent_steps": 120,
+    "wall_time_s": 3600,
+    "tool_timeout_s": 300
+  },
+  "grading": {
+    "verification": "sim_only",
+    "public_tb": {
+      "file": "public_tb.v",
+      "cycles": 64
+    },
+    "hidden_tb": {
+      "file": "hidden_tb.v",
+      "cycles": 5000,
+      "seed": 243942491
+    },
+    "formal": {
+      "method": "yosys_sat_tempinduct",
+      "max_steps": 20,
+      "timeout_s": 180,
+      "accept_bounded": true
+    },
+    "reward": "1 if it compiles and public_tb and hidden_tb print PASS; else 0 (sim_only: the formal check times out on this design)",
+    "command": "python3 taskgen/harness/grade.py <task dir> <submission dir>"
+  },
+  "source_task_id": "large-implement/picorv32/axi",
+  "provenance": {
+    "source": "YosysHQ/picorv32:picorv32.v",
+    "design": "picorv32",
+    "design_top": "picorv32_axi",
+    "design_top_overrides": {
+      "ENABLE_MUL": "1",
+      "ENABLE_DIV": "1"
+    },
+    "module": "picorv32_axi",
+    "module_file": "picorv32.v",
+    "module_lines": 208,
+    "reference_lines": 226,
+    "starter_lines": 116,
+    "design_files": 2,
+    "design_lines": 2959,
+    "graded_parameters": {
+      "ENABLE_COUNTERS": "1'b1",
+      "ENABLE_COUNTERS64": "1'b1",
+      "ENABLE_REGS_16_31": "1'b1",
+      "ENABLE_REGS_DUALPORT": "1'b1",
+      "TWO_STAGE_SHIFT": "1'b1",
+      "BARREL_SHIFTER": "1'b0",
+      "TWO_CYCLE_COMPARE": "1'b0",
+      "TWO_CYCLE_ALU": "1'b0",
+      "COMPRESSED_ISA": "1'b0",
+      "CATCH_MISALIGN": "1'b1",
+      "CATCH_ILLINSN": "1'b1",
+      "ENABLE_PCPI": "1'b0",
+      "ENABLE_MUL": "1'b1",
+      "ENABLE_FAST_MUL": "1'b0",
+      "ENABLE_DIV": "1'b1",
+      "ENABLE_IRQ": "1'b0",
+      "ENABLE_IRQ_QREGS": "1'b1",
+      "ENABLE_IRQ_TIMER": "1'b1",
+      "ENABLE_TRACE": "1'b0",
+      "REGS_INIT_ZERO": "1'b0",
+      "MASKED_IRQ": "0",
+      "LATCHED_IRQ": "32'b11111111111111111111111111111111",
+      "PROGADDR_RESET": "0",
+      "PROGADDR_IRQ": "16",
+      "STACKADDR": "32'b11111111111111111111111111111111"
+    },
+    "parameters_rewritten": [
+      "BARREL_SHIFTER",
+      "CATCH_ILLINSN",
+      "CATCH_MISALIGN",
+      "COMPRESSED_ISA",
+      "ENABLE_COUNTERS",
+      "ENABLE_COUNTERS64",
+      "ENABLE_DIV",
+      "ENABLE_FAST_MUL",
+      "ENABLE_IRQ",
+      "ENABLE_IRQ_QREGS",
+      "ENABLE_IRQ_TIMER",
+      "ENABLE_MUL",
+      "ENABLE_PCPI",
+      "ENABLE_REGS_16_31",
+      "ENABLE_REGS_DUALPORT",
+      "ENABLE_TRACE",
+      "LATCHED_IRQ",
+      "MASKED_IRQ",
+      "PROGADDR_IRQ",
+      "PROGADDR_RESET",
+      "REGS_INIT_ZERO",
+      "STACKADDR",
+      "TWO_CYCLE_ALU",
+      "TWO_CYCLE_COMPARE",
+      "TWO_STAGE_SHIFT"
+    ],
+    "parameter_sets_in_design": 1,
+    "sat_self_check": "unknown",
+    "submodules": [
+      "picorv32",
+      "picorv32_axi_adapter"
+    ],
+    "instantiated_in": [],
+    "repository": "YosysHQ/picorv32",
+    "url": "https://github.com/YosysHQ/picorv32",
+    "commit": "ef203c2",
+    "license": "ISC",
+    "source_folder": "sources/picorv32",
+    "normalizations": [],
+    "file_map": {
+      "design/picorv32.v": "picorv32.v",
+      "picorv32_axi.v": "picorv32.v"
+    },
+    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
+    "converter": "harness/convert_large_implement.py"
+  }
+}

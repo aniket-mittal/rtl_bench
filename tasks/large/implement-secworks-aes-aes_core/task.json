@@ -1,0 +1,170 @@
+{
+  "task_id": "large/implement-secworks-aes-aes_core",
+  "suite": "large-implement",
+  "kind": "implement",
+  "difficulty": "unknown",
+  "top_module": "aes_core",
+  "interface": {
+    "clock": "clk",
+    "reset": {
+      "name": "reset_n",
+      "active_low": true
+    },
+    "inputs": [
+      {
+        "name": "reset_n",
+        "width": 1
+      },
+      {
+        "name": "encdec",
+        "width": 1
+      },
+      {
+        "name": "init",
+        "width": 1
+      },
+      {
+        "name": "next",
+        "width": 1
+      },
+      {
+        "name": "key",
+        "width": 256
+      },
+      {
+        "name": "keylen",
+        "width": 1
+      },
+      {
+        "name": "block",
+        "width": 128
+      }
+    ],
+    "outputs": [
+      {
+        "name": "ready",
+        "width": 1
+      },
+      {
+        "name": "result",
+        "width": 128
+      },
+      {
+        "name": "result_valid",
+        "width": 1
+      }
+    ]
+  },
+  "files": {
+    "agent": [
+      "spec.md",
+      "aes_core.v",
+      "design/aes.v",
+      "design/aes_decipher_block.v",
+      "design/aes_encipher_block.v",
+      "design/aes_inv_sbox.v",
+      "design/aes_key_mem.v",
+      "design/aes_sbox.v",
+      "public_tb.v"
+    ],
+    "spec": "spec.md",
+    "editable": [
+      "aes_core.v"
+    ],
+    "read_only": [
+      "design/aes.v",
+      "design/aes_decipher_block.v",
+      "design/aes_encipher_block.v",
+      "design/aes_inv_sbox.v",
+      "design/aes_key_mem.v",
+      "design/aes_sbox.v"
+    ],
+    "public": [
+      "public_tb.v"
+    ],
+    "hidden": [
+      "hidden_tb.v",
+      "reference.v"
+    ],
+    "reference": {
+      "aes_core.v": "reference.v"
+    }
+  },
+  "tools": [
+    "iverilog",
+    "vvp",
+    "yosys"
+  ],
+  "limits": {
+    "max_agent_steps": 120,
+    "wall_time_s": 3600,
+    "tool_timeout_s": 300
+  },
+  "grading": {
+    "verification": "sim_only",
+    "public_tb": {
+      "file": "public_tb.v",
+      "cycles": 64
+    },
+    "hidden_tb": {
+      "file": "hidden_tb.v",
+      "cycles": 5000,
+      "seed": 3369532759
+    },
+    "formal": {
+      "method": "yosys_sat_tempinduct",
+      "max_steps": 20,
+      "timeout_s": 180,
+      "accept_bounded": true
+    },
+    "reward": "1 if it compiles and public_tb and hidden_tb print PASS; else 0 (sim_only: the formal check times out on this design)",
+    "command": "python3 taskgen/harness/grade.py <task dir> <submission dir>"
+  },
+  "source_task_id": "large-implement/secworks_aes/aes_core",
+  "provenance": {
+    "source": "secworks/aes:aes_core.v",
+    "design": "secworks_aes",
+    "design_top": "aes",
+    "design_top_overrides": {},
+    "module": "aes_core",
+    "module_file": "aes_core.v",
+    "module_lines": 297,
+    "reference_lines": 298,
+    "starter_lines": 21,
+    "design_files": 7,
+    "design_lines": 2393,
+    "graded_parameters": {},
+    "parameters_rewritten": [],
+    "parameter_sets_in_design": 1,
+    "sat_self_check": "unknown",
+    "submodules": [
+      "aes_decipher_block",
+      "aes_encipher_block",
+      "aes_key_mem",
+      "aes_sbox"
+    ],
+    "instantiated_in": [
+      {
+        "file": "design/aes.v",
+        "module": "aes"
+      }
+    ],
+    "repository": "secworks/aes",
+    "url": "https://github.com/secworks/aes",
+    "commit": "80dc471",
+    "license": "BSD-2",
+    "source_folder": "sources/secworks-aes",
+    "normalizations": [],
+    "file_map": {
+      "design/aes.v": "aes.v",
+      "design/aes_decipher_block.v": "aes_decipher_block.v",
+      "design/aes_encipher_block.v": "aes_encipher_block.v",
+      "design/aes_inv_sbox.v": "aes_inv_sbox.v",
+      "design/aes_key_mem.v": "aes_key_mem.v",
+      "design/aes_sbox.v": "aes_sbox.v",
+      "aes_core.v": "aes_core.v"
+    },
+    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
+    "converter": "harness/convert_large_implement.py"
+  }
+}

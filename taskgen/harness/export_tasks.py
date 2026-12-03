@@ -50,6 +50,10 @@ def task_path(source_task_id, suite, kind, provenance):
         return "verilog-eval", f"{k}-{clean(re.sub(r'^Prob\d+_', '', parts[1]))}"
     if suite == "rtllm":
         return "rtllm", f"{k}-{clean(parts[1])}"
+    if suite == "large-repair":                      # large-repair/<design>/<n>bugs-<k>
+        return "large", f"{k}-{clean(parts[1]).replace('_', '-')}-{parts[2]}"
+    if suite == "large-implement":                   # large-implement/<design>/<module>
+        return "large", f"{k}-{clean(parts[1]).replace('_', '-')}-{clean(parts[2])}"
     if parts[:2] == ["rtl-benchls", "task3"]:        # GitHub issue fixes
         repo = (provenance.get("repository") or "repo").split("/")[-1]
         extra = parts[2].split("__", 1)[1] if "__" in parts[2] else ""
@@ -212,7 +216,8 @@ def build(json_path, out_root):
     iface = t["interface"]
     if not iface["outputs"]:
         return {"ok": False, "reasons": ["top module has no outputs"]}
-    pub_stim = rt.gen_stimulus(iface, rt.DEFAULT_PUBLIC_CYCLES, rt.stable_seed(t["task_id"]))
+    pub_cycles = int((t.get("public_tests") or {}).get("cycles") or rt.DEFAULT_PUBLIC_CYCLES)
+    pub_stim = rt.gen_stimulus(iface, pub_cycles, rt.stable_seed(t["task_id"]))
     pub_exp = rt.reference_expected(t, iface, pub_stim)
     if all(set(w) == {"x"} for w in pub_exp):
         return {"ok": False, "reasons": ["reference outputs are all x on the public inputs"]}
@@ -275,6 +280,12 @@ def build(json_path, out_root):
         "source_task_id": t["task_id"],
         "provenance": t.get("provenance", {}),
     }
+    if t["hidden"].get("verification") == "sim_only":
+        # The converter found that formal times out on a SAT check without the structural shortcut (which proves
+        # the reference against itself but not a differently written submission): grade by simulation only.
+        meta["grading"]["verification"] = "sim_only"
+        meta["grading"]["reward"] = ("1 if it compiles and public_tb and hidden_tb print PASS; else 0 "
+                                     "(sim_only: the formal check times out on this design)")
     (d / "task.json").write_text(json.dumps(meta, indent=2) + "\n")
 
     reasons = []
@@ -293,7 +304,7 @@ def build(json_path, out_root):
             g = gr.grade(d, td, synth=False)
     if not g["correct"]:
         reasons.append("reference fails its own grading: " + json.dumps(g)[:400])
-    if t["kind"] == "repair" and not reasons:
+    if t["kind"] in ("repair", "implement") and not reasons:     # the starter must not already pass
         s = gr.grade(d, d, synth=False)
         if not s["compiled"]:
             reasons.append("repair starter does not compile")

@@ -1,0 +1,544 @@
+{
+  "task_id": "large/implement-cv32e40p-ex_stage",
+  "suite": "large-implement",
+  "kind": "implement",
+  "difficulty": "unknown",
+  "top_module": "cv32e40p_ex_stage",
+  "interface": {
+    "clock": "clk",
+    "reset": {
+      "name": "rst_n",
+      "active_low": true
+    },
+    "inputs": [
+      {
+        "name": "rst_n",
+        "width": 1
+      },
+      {
+        "name": "alu_operator_i",
+        "width": 7
+      },
+      {
+        "name": "alu_operand_a_i",
+        "width": 32
+      },
+      {
+        "name": "alu_operand_b_i",
+        "width": 32
+      },
+      {
+        "name": "alu_operand_c_i",
+        "width": 32
+      },
+      {
+        "name": "alu_en_i",
+        "width": 1
+      },
+      {
+        "name": "bmask_a_i",
+        "width": 5
+      },
+      {
+        "name": "bmask_b_i",
+        "width": 5
+      },
+      {
+        "name": "imm_vec_ext_i",
+        "width": 2
+      },
+      {
+        "name": "alu_vec_mode_i",
+        "width": 2
+      },
+      {
+        "name": "alu_is_clpx_i",
+        "width": 1
+      },
+      {
+        "name": "alu_is_subrot_i",
+        "width": 1
+      },
+      {
+        "name": "alu_clpx_shift_i",
+        "width": 2
+      },
+      {
+        "name": "mult_operator_i",
+        "width": 3
+      },
+      {
+        "name": "mult_operand_a_i",
+        "width": 32
+      },
+      {
+        "name": "mult_operand_b_i",
+        "width": 32
+      },
+      {
+        "name": "mult_operand_c_i",
+        "width": 32
+      },
+      {
+        "name": "mult_en_i",
+        "width": 1
+      },
+      {
+        "name": "mult_sel_subword_i",
+        "width": 1
+      },
+      {
+        "name": "mult_signed_mode_i",
+        "width": 2
+      },
+      {
+        "name": "mult_imm_i",
+        "width": 5
+      },
+      {
+        "name": "mult_dot_op_a_i",
+        "width": 32
+      },
+      {
+        "name": "mult_dot_op_b_i",
+        "width": 32
+      },
+      {
+        "name": "mult_dot_op_c_i",
+        "width": 32
+      },
+      {
+        "name": "mult_dot_signed_i",
+        "width": 2
+      },
+      {
+        "name": "mult_is_clpx_i",
+        "width": 1
+      },
+      {
+        "name": "mult_clpx_shift_i",
+        "width": 2
+      },
+      {
+        "name": "mult_clpx_img_i",
+        "width": 1
+      },
+      {
+        "name": "data_req_i",
+        "width": 1
+      },
+      {
+        "name": "data_rvalid_i",
+        "width": 1
+      },
+      {
+        "name": "data_misaligned_ex_i",
+        "width": 1
+      },
+      {
+        "name": "data_misaligned_i",
+        "width": 1
+      },
+      {
+        "name": "ctrl_transfer_insn_in_dec_i",
+        "width": 2
+      },
+      {
+        "name": "apu_en_i",
+        "width": 1
+      },
+      {
+        "name": "apu_op_i",
+        "width": 6
+      },
+      {
+        "name": "apu_lat_i",
+        "width": 2
+      },
+      {
+        "name": "apu_operands_i",
+        "width": 96
+      },
+      {
+        "name": "apu_waddr_i",
+        "width": 6
+      },
+      {
+        "name": "apu_flags_i",
+        "width": 5
+      },
+      {
+        "name": "apu_read_regs_i",
+        "width": 18
+      },
+      {
+        "name": "apu_read_regs_valid_i",
+        "width": 3
+      },
+      {
+        "name": "apu_write_regs_i",
+        "width": 12
+      },
+      {
+        "name": "apu_write_regs_valid_i",
+        "width": 2
+      },
+      {
+        "name": "apu_gnt_i",
+        "width": 1
+      },
+      {
+        "name": "apu_rvalid_i",
+        "width": 1
+      },
+      {
+        "name": "apu_result_i",
+        "width": 32
+      },
+      {
+        "name": "lsu_en_i",
+        "width": 1
+      },
+      {
+        "name": "lsu_rdata_i",
+        "width": 32
+      },
+      {
+        "name": "branch_in_ex_i",
+        "width": 1
+      },
+      {
+        "name": "regfile_alu_waddr_i",
+        "width": 6
+      },
+      {
+        "name": "regfile_alu_we_i",
+        "width": 1
+      },
+      {
+        "name": "regfile_we_i",
+        "width": 1
+      },
+      {
+        "name": "regfile_waddr_i",
+        "width": 6
+      },
+      {
+        "name": "csr_access_i",
+        "width": 1
+      },
+      {
+        "name": "csr_rdata_i",
+        "width": 32
+      },
+      {
+        "name": "is_decoding_i",
+        "width": 1
+      },
+      {
+        "name": "lsu_ready_ex_i",
+        "width": 1
+      },
+      {
+        "name": "lsu_err_i",
+        "width": 1
+      },
+      {
+        "name": "wb_ready_i",
+        "width": 1
+      }
+    ],
+    "outputs": [
+      {
+        "name": "mult_multicycle_o",
+        "width": 1
+      },
+      {
+        "name": "fpu_fflags_we_o",
+        "width": 1
+      },
+      {
+        "name": "fpu_fflags_o",
+        "width": 5
+      },
+      {
+        "name": "apu_read_dep_o",
+        "width": 1
+      },
+      {
+        "name": "apu_read_dep_for_jalr_o",
+        "width": 1
+      },
+      {
+        "name": "apu_write_dep_o",
+        "width": 1
+      },
+      {
+        "name": "apu_perf_type_o",
+        "width": 1
+      },
+      {
+        "name": "apu_perf_cont_o",
+        "width": 1
+      },
+      {
+        "name": "apu_perf_wb_o",
+        "width": 1
+      },
+      {
+        "name": "apu_busy_o",
+        "width": 1
+      },
+      {
+        "name": "apu_ready_wb_o",
+        "width": 1
+      },
+      {
+        "name": "apu_req_o",
+        "width": 1
+      },
+      {
+        "name": "apu_operands_o",
+        "width": 96
+      },
+      {
+        "name": "apu_op_o",
+        "width": 6
+      },
+      {
+        "name": "regfile_waddr_wb_o",
+        "width": 6
+      },
+      {
+        "name": "regfile_we_wb_o",
+        "width": 1
+      },
+      {
+        "name": "regfile_we_wb_power_o",
+        "width": 1
+      },
+      {
+        "name": "regfile_wdata_wb_o",
+        "width": 32
+      },
+      {
+        "name": "regfile_alu_waddr_fw_o",
+        "width": 6
+      },
+      {
+        "name": "regfile_alu_we_fw_o",
+        "width": 1
+      },
+      {
+        "name": "regfile_alu_we_fw_power_o",
+        "width": 1
+      },
+      {
+        "name": "regfile_alu_wdata_fw_o",
+        "width": 32
+      },
+      {
+        "name": "jump_target_o",
+        "width": 32
+      },
+      {
+        "name": "branch_decision_o",
+        "width": 1
+      },
+      {
+        "name": "ex_ready_o",
+        "width": 1
+      },
+      {
+        "name": "ex_valid_o",
+        "width": 1
+      }
+    ]
+  },
+  "files": {
+    "agent": [
+      "spec.md",
+      "cv32e40p_ex_stage.v",
+      "design/cv32e40p_aligner.v",
+      "design/cv32e40p_alu.v",
+      "design/cv32e40p_alu_div.v",
+      "design/cv32e40p_apu_disp.v",
+      "design/cv32e40p_clock_gate.v",
+      "design/cv32e40p_compressed_decoder.v",
+      "design/cv32e40p_controller.v",
+      "design/cv32e40p_core.v",
+      "design/cv32e40p_cs_registers.v",
+      "design/cv32e40p_decoder.v",
+      "design/cv32e40p_ff_one.v",
+      "design/cv32e40p_fifo.v",
+      "design/cv32e40p_hwloop_regs.v",
+      "design/cv32e40p_id_stage.v",
+      "design/cv32e40p_if_stage.v",
+      "design/cv32e40p_int_controller.v",
+      "design/cv32e40p_load_store_unit.v",
+      "design/cv32e40p_mult.v",
+      "design/cv32e40p_obi_interface.v",
+      "design/cv32e40p_popcnt.v",
+      "design/cv32e40p_prefetch_buffer.v",
+      "design/cv32e40p_prefetch_controller.v",
+      "design/cv32e40p_register_file.v",
+      "design/cv32e40p_sleep_unit.v",
+      "public_tb.v"
+    ],
+    "spec": "spec.md",
+    "editable": [
+      "cv32e40p_ex_stage.v"
+    ],
+    "read_only": [
+      "design/cv32e40p_aligner.v",
+      "design/cv32e40p_alu.v",
+      "design/cv32e40p_alu_div.v",
+      "design/cv32e40p_apu_disp.v",
+      "design/cv32e40p_clock_gate.v",
+      "design/cv32e40p_compressed_decoder.v",
+      "design/cv32e40p_controller.v",
+      "design/cv32e40p_core.v",
+      "design/cv32e40p_cs_registers.v",
+      "design/cv32e40p_decoder.v",
+      "design/cv32e40p_ff_one.v",
+      "design/cv32e40p_fifo.v",
+      "design/cv32e40p_hwloop_regs.v",
+      "design/cv32e40p_id_stage.v",
+      "design/cv32e40p_if_stage.v",
+      "design/cv32e40p_int_controller.v",
+      "design/cv32e40p_load_store_unit.v",
+      "design/cv32e40p_mult.v",
+      "design/cv32e40p_obi_interface.v",
+      "design/cv32e40p_popcnt.v",
+      "design/cv32e40p_prefetch_buffer.v",
+      "design/cv32e40p_prefetch_controller.v",
+      "design/cv32e40p_register_file.v",
+      "design/cv32e40p_sleep_unit.v"
+    ],
+    "public": [
+      "public_tb.v"
+    ],
+    "hidden": [
+      "hidden_tb.v",
+      "reference.v"
+    ],
+    "reference": {
+      "cv32e40p_ex_stage.v": "reference.v"
+    }
+  },
+  "tools": [
+    "iverilog",
+    "vvp",
+    "yosys"
+  ],
+  "limits": {
+    "max_agent_steps": 120,
+    "wall_time_s": 3600,
+    "tool_timeout_s": 300
+  },
+  "grading": {
+    "verification": "sim_only",
+    "public_tb": {
+      "file": "public_tb.v",
+      "cycles": 64
+    },
+    "hidden_tb": {
+      "file": "hidden_tb.v",
+      "cycles": 5000,
+      "seed": 3781448696
+    },
+    "formal": {
+      "method": "yosys_sat_tempinduct",
+      "max_steps": 20,
+      "timeout_s": 180,
+      "accept_bounded": true
+    },
+    "reward": "1 if it compiles and public_tb and hidden_tb print PASS; else 0 (sim_only: the formal check times out on this design)",
+    "command": "python3 taskgen/harness/grade.py <task dir> <submission dir>"
+  },
+  "source_task_id": "large-implement/cv32e40p/ex_stage",
+  "provenance": {
+    "source": "openhwgroup/cv32e40p:rtl/cv32e40p_ex_stage.sv",
+    "design": "cv32e40p",
+    "design_top": "cv32e40p_core",
+    "design_top_overrides": {
+      "COREV_PULP": "1"
+    },
+    "module": "cv32e40p_ex_stage",
+    "module_file": "rtl/cv32e40p_ex_stage.sv",
+    "module_lines": 446,
+    "reference_lines": 401,
+    "starter_lines": 185,
+    "design_files": 25,
+    "design_lines": 10124,
+    "graded_parameters": {
+      "COREV_PULP": "1",
+      "FPU": "0",
+      "APU_NARGS_CPU": "3",
+      "APU_WOP_CPU": "6",
+      "APU_NDSFLAGS_CPU": "15",
+      "APU_NUSFLAGS_CPU": "5"
+    },
+    "parameters_rewritten": [
+      "APU_NARGS_CPU",
+      "APU_NDSFLAGS_CPU",
+      "APU_NUSFLAGS_CPU",
+      "APU_WOP_CPU",
+      "COREV_PULP",
+      "FPU"
+    ],
+    "parameter_sets_in_design": 1,
+    "sat_self_check": "unknown",
+    "submodules": [
+      "cv32e40p_alu",
+      "cv32e40p_apu_disp",
+      "cv32e40p_mult"
+    ],
+    "instantiated_in": [
+      {
+        "file": "design/cv32e40p_core.v",
+        "module": "cv32e40p_core"
+      }
+    ],
+    "repository": "openhwgroup/cv32e40p",
+    "url": "https://github.com/openhwgroup/cv32e40p",
+    "commit": "b353438ff469c030c89f6804f3b24a2852880e8b",
+    "license": "SHL-0.51",
+    "sv2v": {
+      "version": "0.0.13",
+      "applied": true
+    },
+    "normalizations": [
+      "import_hoist"
+    ],
+    "file_map": {
+      "design/cv32e40p_aligner.v": "rtl/cv32e40p_aligner.sv",
+      "design/cv32e40p_alu.v": "rtl/cv32e40p_alu.sv",
+      "design/cv32e40p_alu_div.v": "rtl/cv32e40p_alu_div.sv",
+      "design/cv32e40p_apu_disp.v": "rtl/cv32e40p_apu_disp.sv",
+      "design/cv32e40p_clock_gate.v": "bhv/cv32e40p_sim_clock_gate.sv",
+      "design/cv32e40p_compressed_decoder.v": "rtl/cv32e40p_compressed_decoder.sv",
+      "design/cv32e40p_controller.v": "rtl/cv32e40p_controller.sv",
+      "design/cv32e40p_core.v": "rtl/cv32e40p_core.sv",
+      "design/cv32e40p_cs_registers.v": "rtl/cv32e40p_cs_registers.sv",
+      "design/cv32e40p_decoder.v": "rtl/cv32e40p_decoder.sv",
+      "design/cv32e40p_ff_one.v": "rtl/cv32e40p_ff_one.sv",
+      "design/cv32e40p_fifo.v": "rtl/cv32e40p_fifo.sv",
+      "design/cv32e40p_hwloop_regs.v": "rtl/cv32e40p_hwloop_regs.sv",
+      "design/cv32e40p_id_stage.v": "rtl/cv32e40p_id_stage.sv",
+      "design/cv32e40p_if_stage.v": "rtl/cv32e40p_if_stage.sv",
+      "design/cv32e40p_int_controller.v": "rtl/cv32e40p_int_controller.sv",
+      "design/cv32e40p_load_store_unit.v": "rtl/cv32e40p_load_store_unit.sv",
+      "design/cv32e40p_mult.v": "rtl/cv32e40p_mult.sv",
+      "design/cv32e40p_obi_interface.v": "rtl/cv32e40p_obi_interface.sv",
+      "design/cv32e40p_popcnt.v": "rtl/cv32e40p_popcnt.sv",
+      "design/cv32e40p_prefetch_buffer.v": "rtl/cv32e40p_prefetch_buffer.sv",
+      "design/cv32e40p_prefetch_controller.v": "rtl/cv32e40p_prefetch_controller.sv",
+      "design/cv32e40p_register_file.v": "rtl/cv32e40p_register_file_ff.sv",
+      "design/cv32e40p_sleep_unit.v": "rtl/cv32e40p_sleep_unit.sv",
+      "cv32e40p_ex_stage.v": "rtl/cv32e40p_ex_stage.sv"
+    },
+    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
+    "converter": "harness/convert_large_implement.py"
+  }
+}

@@ -1,0 +1,272 @@
+{
+  "task_id": "large/implement-cv32e40p-prefetch_controller",
+  "suite": "large-implement",
+  "kind": "implement",
+  "difficulty": "unknown",
+  "top_module": "cv32e40p_prefetch_controller",
+  "interface": {
+    "clock": "clk",
+    "reset": {
+      "name": "rst_n",
+      "active_low": true
+    },
+    "inputs": [
+      {
+        "name": "rst_n",
+        "width": 1
+      },
+      {
+        "name": "req_i",
+        "width": 1
+      },
+      {
+        "name": "branch_i",
+        "width": 1
+      },
+      {
+        "name": "branch_addr_i",
+        "width": 32
+      },
+      {
+        "name": "hwlp_jump_i",
+        "width": 1
+      },
+      {
+        "name": "hwlp_target_i",
+        "width": 32
+      },
+      {
+        "name": "trans_ready_i",
+        "width": 1
+      },
+      {
+        "name": "resp_valid_i",
+        "width": 1
+      },
+      {
+        "name": "fetch_ready_i",
+        "width": 1
+      },
+      {
+        "name": "fifo_cnt_i",
+        "width": 2
+      },
+      {
+        "name": "fifo_empty_i",
+        "width": 1
+      }
+    ],
+    "outputs": [
+      {
+        "name": "busy_o",
+        "width": 1
+      },
+      {
+        "name": "trans_valid_o",
+        "width": 1
+      },
+      {
+        "name": "trans_addr_o",
+        "width": 32
+      },
+      {
+        "name": "fetch_valid_o",
+        "width": 1
+      },
+      {
+        "name": "fifo_push_o",
+        "width": 1
+      },
+      {
+        "name": "fifo_pop_o",
+        "width": 1
+      },
+      {
+        "name": "fifo_flush_o",
+        "width": 1
+      },
+      {
+        "name": "fifo_flush_but_first_o",
+        "width": 1
+      }
+    ]
+  },
+  "files": {
+    "agent": [
+      "spec.md",
+      "cv32e40p_prefetch_controller.v",
+      "design/cv32e40p_aligner.v",
+      "design/cv32e40p_alu.v",
+      "design/cv32e40p_alu_div.v",
+      "design/cv32e40p_apu_disp.v",
+      "design/cv32e40p_clock_gate.v",
+      "design/cv32e40p_compressed_decoder.v",
+      "design/cv32e40p_controller.v",
+      "design/cv32e40p_core.v",
+      "design/cv32e40p_cs_registers.v",
+      "design/cv32e40p_decoder.v",
+      "design/cv32e40p_ex_stage.v",
+      "design/cv32e40p_ff_one.v",
+      "design/cv32e40p_fifo.v",
+      "design/cv32e40p_hwloop_regs.v",
+      "design/cv32e40p_id_stage.v",
+      "design/cv32e40p_if_stage.v",
+      "design/cv32e40p_int_controller.v",
+      "design/cv32e40p_load_store_unit.v",
+      "design/cv32e40p_mult.v",
+      "design/cv32e40p_obi_interface.v",
+      "design/cv32e40p_popcnt.v",
+      "design/cv32e40p_prefetch_buffer.v",
+      "design/cv32e40p_register_file.v",
+      "design/cv32e40p_sleep_unit.v",
+      "public_tb.v"
+    ],
+    "spec": "spec.md",
+    "editable": [
+      "cv32e40p_prefetch_controller.v"
+    ],
+    "read_only": [
+      "design/cv32e40p_aligner.v",
+      "design/cv32e40p_alu.v",
+      "design/cv32e40p_alu_div.v",
+      "design/cv32e40p_apu_disp.v",
+      "design/cv32e40p_clock_gate.v",
+      "design/cv32e40p_compressed_decoder.v",
+      "design/cv32e40p_controller.v",
+      "design/cv32e40p_core.v",
+      "design/cv32e40p_cs_registers.v",
+      "design/cv32e40p_decoder.v",
+      "design/cv32e40p_ex_stage.v",
+      "design/cv32e40p_ff_one.v",
+      "design/cv32e40p_fifo.v",
+      "design/cv32e40p_hwloop_regs.v",
+      "design/cv32e40p_id_stage.v",
+      "design/cv32e40p_if_stage.v",
+      "design/cv32e40p_int_controller.v",
+      "design/cv32e40p_load_store_unit.v",
+      "design/cv32e40p_mult.v",
+      "design/cv32e40p_obi_interface.v",
+      "design/cv32e40p_popcnt.v",
+      "design/cv32e40p_prefetch_buffer.v",
+      "design/cv32e40p_register_file.v",
+      "design/cv32e40p_sleep_unit.v"
+    ],
+    "public": [
+      "public_tb.v"
+    ],
+    "hidden": [
+      "hidden_tb.v",
+      "reference.v"
+    ],
+    "reference": {
+      "cv32e40p_prefetch_controller.v": "reference.v"
+    }
+  },
+  "tools": [
+    "iverilog",
+    "vvp",
+    "yosys"
+  ],
+  "limits": {
+    "max_agent_steps": 120,
+    "wall_time_s": 3600,
+    "tool_timeout_s": 300
+  },
+  "grading": {
+    "verification": "sim_only",
+    "public_tb": {
+      "file": "public_tb.v",
+      "cycles": 64
+    },
+    "hidden_tb": {
+      "file": "hidden_tb.v",
+      "cycles": 5000,
+      "seed": 1857500777
+    },
+    "formal": {
+      "method": "yosys_sat_tempinduct",
+      "max_steps": 20,
+      "timeout_s": 180,
+      "accept_bounded": true
+    },
+    "reward": "1 if it compiles and public_tb and hidden_tb print PASS; else 0 (sim_only: the formal check times out on this design)",
+    "command": "python3 taskgen/harness/grade.py <task dir> <submission dir>"
+  },
+  "source_task_id": "large-implement/cv32e40p/prefetch_controller",
+  "provenance": {
+    "source": "openhwgroup/cv32e40p:rtl/cv32e40p_prefetch_controller.sv",
+    "design": "cv32e40p",
+    "design_top": "cv32e40p_core",
+    "design_top_overrides": {
+      "COREV_PULP": "1"
+    },
+    "module": "cv32e40p_prefetch_controller",
+    "module_file": "rtl/cv32e40p_prefetch_controller.sv",
+    "module_lines": 324,
+    "reference_lines": 185,
+    "starter_lines": 51,
+    "design_files": 25,
+    "design_lines": 10206,
+    "graded_parameters": {
+      "PULP_OBI": "0",
+      "COREV_PULP": "1",
+      "DEPTH": "2",
+      "FIFO_ADDR_DEPTH": "1"
+    },
+    "parameters_rewritten": [
+      "COREV_PULP",
+      "DEPTH",
+      "FIFO_ADDR_DEPTH",
+      "PULP_OBI"
+    ],
+    "parameter_sets_in_design": 1,
+    "sat_self_check": "unknown",
+    "submodules": [],
+    "instantiated_in": [
+      {
+        "file": "design/cv32e40p_prefetch_buffer.v",
+        "module": "cv32e40p_prefetch_buffer"
+      }
+    ],
+    "repository": "openhwgroup/cv32e40p",
+    "url": "https://github.com/openhwgroup/cv32e40p",
+    "commit": "b353438ff469c030c89f6804f3b24a2852880e8b",
+    "license": "SHL-0.51",
+    "sv2v": {
+      "version": "0.0.13",
+      "applied": true
+    },
+    "normalizations": [
+      "import_hoist"
+    ],
+    "file_map": {
+      "design/cv32e40p_aligner.v": "rtl/cv32e40p_aligner.sv",
+      "design/cv32e40p_alu.v": "rtl/cv32e40p_alu.sv",
+      "design/cv32e40p_alu_div.v": "rtl/cv32e40p_alu_div.sv",
+      "design/cv32e40p_apu_disp.v": "rtl/cv32e40p_apu_disp.sv",
+      "design/cv32e40p_clock_gate.v": "bhv/cv32e40p_sim_clock_gate.sv",
+      "design/cv32e40p_compressed_decoder.v": "rtl/cv32e40p_compressed_decoder.sv",
+      "design/cv32e40p_controller.v": "rtl/cv32e40p_controller.sv",
+      "design/cv32e40p_core.v": "rtl/cv32e40p_core.sv",
+      "design/cv32e40p_cs_registers.v": "rtl/cv32e40p_cs_registers.sv",
+      "design/cv32e40p_decoder.v": "rtl/cv32e40p_decoder.sv",
+      "design/cv32e40p_ex_stage.v": "rtl/cv32e40p_ex_stage.sv",
+      "design/cv32e40p_ff_one.v": "rtl/cv32e40p_ff_one.sv",
+      "design/cv32e40p_fifo.v": "rtl/cv32e40p_fifo.sv",
+      "design/cv32e40p_hwloop_regs.v": "rtl/cv32e40p_hwloop_regs.sv",
+      "design/cv32e40p_id_stage.v": "rtl/cv32e40p_id_stage.sv",
+      "design/cv32e40p_if_stage.v": "rtl/cv32e40p_if_stage.sv",
+      "design/cv32e40p_int_controller.v": "rtl/cv32e40p_int_controller.sv",
+      "design/cv32e40p_load_store_unit.v": "rtl/cv32e40p_load_store_unit.sv",
+      "design/cv32e40p_mult.v": "rtl/cv32e40p_mult.sv",
+      "design/cv32e40p_obi_interface.v": "rtl/cv32e40p_obi_interface.sv",
+      "design/cv32e40p_popcnt.v": "rtl/cv32e40p_popcnt.sv",
+      "design/cv32e40p_prefetch_buffer.v": "rtl/cv32e40p_prefetch_buffer.sv",
+      "design/cv32e40p_register_file.v": "rtl/cv32e40p_register_file_ff.sv",
+      "design/cv32e40p_sleep_unit.v": "rtl/cv32e40p_sleep_unit.sv",
+      "cv32e40p_prefetch_controller.v": "rtl/cv32e40p_prefetch_controller.sv"
+    },
+    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
+    "converter": "harness/convert_large_implement.py"
+  }
+}

@@ -8,6 +8,10 @@ generated/           repair-<design>-bug<k>, spec2rtl-<design>-bug<k>   taskgen:
 verilog-eval/        spec2rtl-<problem>                                  verilog-eval problem statements
 rtllm/               spec2rtl-<design>                                   RTLLM design descriptions
 github-issues/       repair-<repo>-issue<n>                               real bug fixes from GitHub (RTL-BenchLS Task 3)
+large/               repair-<design>-<n>bugs-<k>                         large upstream designs (CPUs, crypto cores, bus peripherals, 370-22k lines) with
+                                                                          2-4 injected bugs; reference = the upstream design, all files editable
+                     implement-<design>-<module>                         large upstream designs with one module's body removed (header kept): write the
+                                                                          module from a Claude-written spec; the rest of the design is read-only in design/
 benchls-<dataset>/   infill-<name>-<number>                              RTL-BenchLS designs with one block masked (Task 1 and 2), split by upstream
                                                                           dataset: origen, rtlpp, mgverilog, autovcoder, github. Upstream renamed most
                                                                           modules to row ids, so <name> was written by Claude from the code; <number>
@@ -56,6 +60,7 @@ repair starter scores 0.
 | `repair` | design that disagrees with the spec | fix it to match `spec.md` | `verilog-eval` / other open-source designs mutated by `taskgen` (the spec describes the mutated behavior, the starter is the original), RTL-BenchLS GitHub issue fixes (`github-issues/`) |
 | `spec_to_rtl` | port skeleton | write the module from `spec.md` | `taskgen` specs, RTLLM and verilog-eval problem statements |
 | `infill` | design with one block replaced by `[MASKED]` | fill it in so the design does what it evidently should | RTL-BenchLS designs (`benchls-*/`) |
+| `implement` | one module of a large design reduced to its header (parameters, ports); the other design files read-only in `design/` | write the module body from `spec.md` | modules of CPUs, crypto cores and peripherals (`large/implement-*`): SERV, PicoRV32, Ibex, CV32E40P, mor1kx, FPnew, common_cells, secworks AES/SHA-256, verilog-i2c/uart |
 
 `grading.verification` is `formal` for almost every task. It is `sim_only` when Yosys cannot finish the formal check
 even on the reference against itself; those tasks are graded by the two testbenches alone.

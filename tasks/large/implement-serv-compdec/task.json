@@ -1,0 +1,171 @@
+{
+  "task_id": "large/implement-serv-compdec",
+  "suite": "large-implement",
+  "kind": "implement",
+  "difficulty": "unknown",
+  "top_module": "serv_compdec",
+  "interface": {
+    "clock": "i_clk",
+    "reset": null,
+    "inputs": [
+      {
+        "name": "i_instr",
+        "width": 32
+      },
+      {
+        "name": "i_ack",
+        "width": 1
+      }
+    ],
+    "outputs": [
+      {
+        "name": "o_instr",
+        "width": 32
+      },
+      {
+        "name": "o_iscomp",
+        "width": 1
+      }
+    ]
+  },
+  "files": {
+    "agent": [
+      "spec.md",
+      "serv_compdec.v",
+      "design/serv_aligner.v",
+      "design/serv_alu.v",
+      "design/serv_bufreg.v",
+      "design/serv_bufreg2.v",
+      "design/serv_csr.v",
+      "design/serv_ctrl.v",
+      "design/serv_debug.v",
+      "design/serv_decode.v",
+      "design/serv_immdec.v",
+      "design/serv_mem_if.v",
+      "design/serv_rf_if.v",
+      "design/serv_rf_ram.v",
+      "design/serv_rf_ram_if.v",
+      "design/serv_rf_top.v",
+      "design/serv_state.v",
+      "design/serv_top.v",
+      "public_tb.v"
+    ],
+    "spec": "spec.md",
+    "editable": [
+      "serv_compdec.v"
+    ],
+    "read_only": [
+      "design/serv_aligner.v",
+      "design/serv_alu.v",
+      "design/serv_bufreg.v",
+      "design/serv_bufreg2.v",
+      "design/serv_csr.v",
+      "design/serv_ctrl.v",
+      "design/serv_debug.v",
+      "design/serv_decode.v",
+      "design/serv_immdec.v",
+      "design/serv_mem_if.v",
+      "design/serv_rf_if.v",
+      "design/serv_rf_ram.v",
+      "design/serv_rf_ram_if.v",
+      "design/serv_rf_top.v",
+      "design/serv_state.v",
+      "design/serv_top.v"
+    ],
+    "public": [
+      "public_tb.v"
+    ],
+    "hidden": [
+      "hidden_tb.v",
+      "reference.v"
+    ],
+    "reference": {
+      "serv_compdec.v": "reference.v"
+    }
+  },
+  "tools": [
+    "iverilog",
+    "vvp",
+    "yosys"
+  ],
+  "limits": {
+    "max_agent_steps": 120,
+    "wall_time_s": 3600,
+    "tool_timeout_s": 300
+  },
+  "grading": {
+    "verification": "formal",
+    "public_tb": {
+      "file": "public_tb.v",
+      "cycles": 64
+    },
+    "hidden_tb": {
+      "file": "hidden_tb.v",
+      "cycles": 5000,
+      "seed": 3839299922
+    },
+    "formal": {
+      "method": "yosys_sat_tempinduct",
+      "max_steps": 20,
+      "timeout_s": 180,
+      "accept_bounded": true
+    },
+    "reward": "1 if it compiles, public_tb and hidden_tb print PASS, and Yosys proves it equivalent to the reference (bounded counts when accept_bounded); else 0",
+    "command": "python3 taskgen/harness/grade.py <task dir> <submission dir>"
+  },
+  "source_task_id": "large-implement/serv/compdec",
+  "provenance": {
+    "source": "olofk/serv:serv_compdec.v",
+    "design": "serv",
+    "design_top": "serv_rf_top",
+    "design_top_overrides": {
+      "COMPRESSED": "1",
+      "ALIGN": "1"
+    },
+    "module": "serv_compdec",
+    "module_file": "serv_compdec.v",
+    "module_lines": 223,
+    "reference_lines": 223,
+    "starter_lines": 11,
+    "design_files": 17,
+    "design_lines": 3203,
+    "graded_parameters": {},
+    "parameters_rewritten": [],
+    "parameter_sets_in_design": 1,
+    "sat_self_check": "equivalent",
+    "submodules": [],
+    "instantiated_in": [
+      {
+        "file": "design/serv_top.v",
+        "module": "serv_top"
+      }
+    ],
+    "repository": "olofk/serv",
+    "url": "https://github.com/olofk/serv",
+    "commit": "f200eb2",
+    "license": "ISC",
+    "source_folder": "sources/serv",
+    "normalizations": [],
+    "file_map": {
+      "design/serv_aligner.v": "serv_aligner.v",
+      "design/serv_alu.v": "serv_alu.v",
+      "design/serv_bufreg.v": "serv_bufreg.v",
+      "design/serv_bufreg2.v": "serv_bufreg2.v",
+      "design/serv_csr.v": "serv_csr.v",
+      "design/serv_ctrl.v": "serv_ctrl.v",
+      "design/serv_debug.v": "serv_debug.v",
+      "design/serv_decode.v": "serv_decode.v",
+      "design/serv_immdec.v": "serv_immdec.v",
+      "design/serv_mem_if.v": "serv_mem_if.v",
+      "design/serv_rf_if.v": "serv_rf_if.v",
+      "design/serv_rf_ram.v": "serv_rf_ram.v",
+      "design/serv_rf_ram_if.v": "serv_rf_ram_if.v",
+      "design/serv_rf_top.v": "serv_rf_top.v",
+      "design/serv_state.v": "serv_state.v",
+      "design/serv_top.v": "serv_top.v",
+      "serv_compdec.v": "serv_compdec.v"
+    },
+    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
+    "converter": "harness/convert_large_implement.py"
+  }
+}

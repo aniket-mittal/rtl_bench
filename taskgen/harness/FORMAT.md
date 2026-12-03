@@ -15,7 +15,7 @@ Task files live in `taskgen/build/<suite>/<task_slug>.json`.
   "schema_version": 1,
   "task_id": "open_source/verilog-eval/Prob072_thermostat/mutant_1/repair",  // unique; slug = task_id with "/" -> "__"
   "suite": "open_source",                 // open_source | rtl-benchls
-  "kind": "repair",                       // repair | spec_to_rtl | infill  (see Kinds)
+  "kind": "repair",                       // repair | spec_to_rtl | infill | implement  (see Kinds)
   "difficulty": "easy",                   // easy | medium | hard | unknown
 
   // ---- agent-visible ----
@@ -57,6 +57,7 @@ Task files live in `taskgen/build/<suite>/<task_slug>.json`.
 | `repair` | a design that disagrees with `spec` | edit it until it matches `spec` | open_source: starter = original seed design, reference = mutant the spec describes |
 | `spec_to_rtl` | none (or an empty port skeleton) | write `top_module` from `spec` | open_source: same spec + reference, no starter |
 | `infill` | design with a `[MASKED]` region | fill the region so the design matches the intended behavior | rtl-benchls Task 2 (masked_designs.jsonl) |
+| `implement` | a large design with one module reduced to its header (`editable`); every other file read-only | write that module's body from `spec` | large-implement: `top_module` = the module, reference = the upstream module (validation: the starter must fail, as for `repair`) |
 
 ## Workspace (`rtltask.py prepare <task.json> <dir>`)
 

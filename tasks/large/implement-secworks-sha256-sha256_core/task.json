@@ -1,0 +1,151 @@
+{
+  "task_id": "large/implement-secworks-sha256-sha256_core",
+  "suite": "large-implement",
+  "kind": "implement",
+  "difficulty": "unknown",
+  "top_module": "sha256_core",
+  "interface": {
+    "clock": "clk",
+    "reset": {
+      "name": "reset_n",
+      "active_low": true
+    },
+    "inputs": [
+      {
+        "name": "reset_n",
+        "width": 1
+      },
+      {
+        "name": "init",
+        "width": 1
+      },
+      {
+        "name": "next",
+        "width": 1
+      },
+      {
+        "name": "mode",
+        "width": 1
+      },
+      {
+        "name": "block",
+        "width": 512
+      }
+    ],
+    "outputs": [
+      {
+        "name": "ready",
+        "width": 1
+      },
+      {
+        "name": "digest",
+        "width": 256
+      },
+      {
+        "name": "digest_valid",
+        "width": 1
+      }
+    ]
+  },
+  "files": {
+    "agent": [
+      "spec.md",
+      "sha256_core.v",
+      "design/sha256.v",
+      "design/sha256_k_constants.v",
+      "design/sha256_w_mem.v",
+      "public_tb.v"
+    ],
+    "spec": "spec.md",
+    "editable": [
+      "sha256_core.v"
+    ],
+    "read_only": [
+      "design/sha256.v",
+      "design/sha256_k_constants.v",
+      "design/sha256_w_mem.v"
+    ],
+    "public": [
+      "public_tb.v"
+    ],
+    "hidden": [
+      "hidden_tb.v",
+      "reference.v"
+    ],
+    "reference": {
+      "sha256_core.v": "reference.v"
+    }
+  },
+  "tools": [
+    "iverilog",
+    "vvp",
+    "yosys"
+  ],
+  "limits": {
+    "max_agent_steps": 120,
+    "wall_time_s": 3600,
+    "tool_timeout_s": 300
+  },
+  "grading": {
+    "verification": "sim_only",
+    "public_tb": {
+      "file": "public_tb.v",
+      "cycles": 64
+    },
+    "hidden_tb": {
+      "file": "hidden_tb.v",
+      "cycles": 5000,
+      "seed": 1177751949
+    },
+    "formal": {
+      "method": "yosys_sat_tempinduct",
+      "max_steps": 20,
+      "timeout_s": 180,
+      "accept_bounded": true
+    },
+    "reward": "1 if it compiles and public_tb and hidden_tb print PASS; else 0 (sim_only: the formal check times out on this design)",
+    "command": "python3 taskgen/harness/grade.py <task dir> <submission dir>"
+  },
+  "source_task_id": "large-implement/secworks_sha256/sha256_core",
+  "provenance": {
+    "source": "secworks/sha256:sha256_core.v",
+    "design": "secworks_sha256",
+    "design_top": "sha256",
+    "design_top_overrides": {},
+    "module": "sha256_core",
+    "module_file": "sha256_core.v",
+    "module_lines": 509,
+    "reference_lines": 510,
+    "starter_lines": 19,
+    "design_files": 4,
+    "design_lines": 659,
+    "graded_parameters": {},
+    "parameters_rewritten": [],
+    "parameter_sets_in_design": 1,
+    "sat_self_check": "unknown",
+    "submodules": [
+      "sha256_k_constants",
+      "sha256_w_mem"
+    ],
+    "instantiated_in": [
+      {
+        "file": "design/sha256.v",
+        "module": "sha256"
+      }
+    ],
+    "repository": "secworks/sha256",
+    "url": "https://github.com/secworks/sha256",
+    "commit": "837c5cc",
+    "license": "BSD-2",
+    "source_folder": "sources/secworks-sha256",
+    "normalizations": [],
+    "file_map": {
+      "design/sha256.v": "sha256.v",
+      "design/sha256_k_constants.v": "sha256_k_constants.v",
+      "design/sha256_w_mem.v": "sha256_w_mem.v",
+      "sha256_core.v": "sha256_core.v"
+    },
+    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
+    "converter": "harness/convert_large_implement.py"
+  }
+}

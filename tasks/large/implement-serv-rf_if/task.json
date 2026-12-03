@@ -1,0 +1,296 @@
+{
+  "task_id": "large/implement-serv-rf_if",
+  "suite": "large-implement",
+  "kind": "implement",
+  "difficulty": "unknown",
+  "top_module": "serv_rf_if",
+  "interface": {
+    "clock": null,
+    "reset": null,
+    "inputs": [
+      {
+        "name": "i_cnt_en",
+        "width": 1
+      },
+      {
+        "name": "i_rdata0",
+        "width": 1
+      },
+      {
+        "name": "i_rdata1",
+        "width": 1
+      },
+      {
+        "name": "i_trap",
+        "width": 1
+      },
+      {
+        "name": "i_mret",
+        "width": 1
+      },
+      {
+        "name": "i_mepc",
+        "width": 1
+      },
+      {
+        "name": "i_mtval_pc",
+        "width": 1
+      },
+      {
+        "name": "i_bufreg_q",
+        "width": 1
+      },
+      {
+        "name": "i_bad_pc",
+        "width": 1
+      },
+      {
+        "name": "i_csr_en",
+        "width": 1
+      },
+      {
+        "name": "i_csr_addr",
+        "width": 2
+      },
+      {
+        "name": "i_csr",
+        "width": 1
+      },
+      {
+        "name": "i_rd_wen",
+        "width": 1
+      },
+      {
+        "name": "i_rd_waddr",
+        "width": 5
+      },
+      {
+        "name": "i_ctrl_rd",
+        "width": 1
+      },
+      {
+        "name": "i_alu_rd",
+        "width": 1
+      },
+      {
+        "name": "i_rd_alu_en",
+        "width": 1
+      },
+      {
+        "name": "i_csr_rd",
+        "width": 1
+      },
+      {
+        "name": "i_rd_csr_en",
+        "width": 1
+      },
+      {
+        "name": "i_mem_rd",
+        "width": 1
+      },
+      {
+        "name": "i_rd_mem_en",
+        "width": 1
+      },
+      {
+        "name": "i_rs1_raddr",
+        "width": 5
+      },
+      {
+        "name": "i_rs2_raddr",
+        "width": 5
+      }
+    ],
+    "outputs": [
+      {
+        "name": "o_wreg0",
+        "width": 6
+      },
+      {
+        "name": "o_wreg1",
+        "width": 6
+      },
+      {
+        "name": "o_wen0",
+        "width": 1
+      },
+      {
+        "name": "o_wen1",
+        "width": 1
+      },
+      {
+        "name": "o_wdata0",
+        "width": 1
+      },
+      {
+        "name": "o_wdata1",
+        "width": 1
+      },
+      {
+        "name": "o_rreg0",
+        "width": 6
+      },
+      {
+        "name": "o_rreg1",
+        "width": 6
+      },
+      {
+        "name": "o_csr_pc",
+        "width": 1
+      },
+      {
+        "name": "o_csr",
+        "width": 1
+      },
+      {
+        "name": "o_rs1",
+        "width": 1
+      },
+      {
+        "name": "o_rs2",
+        "width": 1
+      }
+    ]
+  },
+  "files": {
+    "agent": [
+      "spec.md",
+      "serv_rf_if.v",
+      "design/serv_aligner.v",
+      "design/serv_alu.v",
+      "design/serv_bufreg.v",
+      "design/serv_bufreg2.v",
+      "design/serv_compdec.v",
+      "design/serv_csr.v",
+      "design/serv_ctrl.v",
+      "design/serv_debug.v",
+      "design/serv_decode.v",
+      "design/serv_immdec.v",
+      "design/serv_mem_if.v",
+      "design/serv_rf_ram.v",
+      "design/serv_rf_ram_if.v",
+      "design/serv_rf_top.v",
+      "design/serv_state.v",
+      "design/serv_top.v",
+      "public_tb.v"
+    ],
+    "spec": "spec.md",
+    "editable": [
+      "serv_rf_if.v"
+    ],
+    "read_only": [
+      "design/serv_aligner.v",
+      "design/serv_alu.v",
+      "design/serv_bufreg.v",
+      "design/serv_bufreg2.v",
+      "design/serv_compdec.v",
+      "design/serv_csr.v",
+      "design/serv_ctrl.v",
+      "design/serv_debug.v",
+      "design/serv_decode.v",
+      "design/serv_immdec.v",
+      "design/serv_mem_if.v",
+      "design/serv_rf_ram.v",
+      "design/serv_rf_ram_if.v",
+      "design/serv_rf_top.v",
+      "design/serv_state.v",
+      "design/serv_top.v"
+    ],
+    "public": [
+      "public_tb.v"
+    ],
+    "hidden": [
+      "hidden_tb.v",
+      "reference.v"
+    ],
+    "reference": {
+      "serv_rf_if.v": "reference.v"
+    }
+  },
+  "tools": [
+    "iverilog",
+    "vvp",
+    "yosys"
+  ],
+  "limits": {
+    "max_agent_steps": 120,
+    "wall_time_s": 3600,
+    "tool_timeout_s": 300
+  },
+  "grading": {
+    "verification": "formal",
+    "public_tb": {
+      "file": "public_tb.v",
+      "cycles": 64
+    },
+    "hidden_tb": {
+      "file": "hidden_tb.v",
+      "cycles": 5000,
+      "seed": 255428623
+    },
+    "formal": {
+      "method": "yosys_sat_tempinduct",
+      "max_steps": 20,
+      "timeout_s": 180,
+      "accept_bounded": true
+    },
+    "reward": "1 if it compiles, public_tb and hidden_tb print PASS, and Yosys proves it equivalent to the reference (bounded counts when accept_bounded); else 0",
+    "command": "python3 taskgen/harness/grade.py <task dir> <submission dir>"
+  },
+  "source_task_id": "large-implement/serv/rf_if",
+  "provenance": {
+    "source": "olofk/serv:serv_rf_if.v",
+    "design": "serv",
+    "design_top": "serv_rf_top",
+    "design_top_overrides": {},
+    "module": "serv_rf_if",
+    "module_file": "serv_rf_if.v",
+    "module_lines": 152,
+    "reference_lines": 153,
+    "starter_lines": 53,
+    "design_files": 17,
+    "design_lines": 3318,
+    "graded_parameters": {
+      "WITH_CSR": "1",
+      "W": "1",
+      "B": "0"
+    },
+    "parameters_rewritten": [],
+    "parameter_sets_in_design": 1,
+    "sat_self_check": "equivalent",
+    "submodules": [],
+    "instantiated_in": [
+      {
+        "file": "design/serv_top.v",
+        "module": "serv_top"
+      }
+    ],
+    "repository": "olofk/serv",
+    "url": "https://github.com/olofk/serv",
+    "commit": "f200eb2",
+    "license": "ISC",
+    "source_folder": "sources/serv",
+    "normalizations": [],
+    "file_map": {
+      "design/serv_aligner.v": "serv_aligner.v",
+      "design/serv_alu.v": "serv_alu.v",
+      "design/serv_bufreg.v": "serv_bufreg.v",
+      "design/serv_bufreg2.v": "serv_bufreg2.v",
+      "design/serv_compdec.v": "serv_compdec.v",
+      "design/serv_csr.v": "serv_csr.v",
+      "design/serv_ctrl.v": "serv_ctrl.v",
+      "design/serv_debug.v": "serv_debug.v",
+      "design/serv_decode.v": "serv_decode.v",
+      "design/serv_immdec.v": "serv_immdec.v",
+      "design/serv_mem_if.v": "serv_mem_if.v",
+      "design/serv_rf_ram.v": "serv_rf_ram.v",
+      "design/serv_rf_ram_if.v": "serv_rf_ram_if.v",
+      "design/serv_rf_top.v": "serv_rf_top.v",
+      "design/serv_state.v": "serv_state.v",
+      "design/serv_top.v": "serv_top.v",
+      "serv_rf_if.v": "serv_rf_if.v"
+    },
+    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
+    "converter": "harness/convert_large_implement.py"
+  }
+}

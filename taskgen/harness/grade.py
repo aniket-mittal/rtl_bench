@@ -14,7 +14,8 @@ reward is 1.0 only if the design compiles, public_tb.v and hidden_tb.v both prin
 against the reference is ok (equivalent, or bounded when accept_bounded). Formal runs only when both testbenches pass.
 Tasks with grading.verification == "sim_only" (formal times out even on the reference) are graded on the two
 testbenches alone.
-hidden_tb.v instantiates the reference as <module>__ref, so the reference's modules are renamed before compiling.
+hidden_tb.v instantiates the reference as <module>__ref, so every module of the reference side (reference files and
+read-only files) is renamed <name>__ref before compiling.
 """
 import argparse
 import json
@@ -29,13 +30,36 @@ import rtltask as rt  # noqa: E402
 
 RESULT_RE = re.compile(r"^(?:PASS (\d+)/(\d+)|FAIL (\d+)/(\d+))", re.M)
 MODULE_RE = re.compile(r"\bmodule\s+([A-Za-z_][A-Za-z0-9_$]*)")
+PACKAGE_RE = re.compile(r"\b(?:package|interface)\s+[A-Za-z_]")
 
 
-def renamed_reference(text):
-    """Rename every module defined in the reference text to <name>__ref (and its instantiations in that text)."""
-    for name in set(MODULE_RE.findall(text)):
-        text = re.sub(r"(?<![A-Za-z0-9_$])%s(?![A-Za-z0-9_$])" % re.escape(name), name + "__ref", text)
-    return text
+PROTECTED_RE = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"', re.S)   # comments and strings
+
+
+def module_names(texts):
+    """Modules defined in these texts (comments and strings ignored)."""
+    names = set()
+    for text in texts:
+        names |= set(MODULE_RE.findall(PROTECTED_RE.sub(" ", text)))
+    return names
+
+
+def renamed_reference(text, names=None):
+    """Rename every module in `names` (default: those defined in `text`) to <name>__ref, definitions and
+    instantiations alike. Pass the names of ALL reference files so that a reference module instantiating one from
+    another file gets the reference copy too. Comments and string literals (e.g. `include "<name>-defines.vh"`)
+    are left alone."""
+    names = module_names([text]) if names is None else set(names)
+    if not names:
+        return text
+    word = re.compile(r"(?<![A-Za-z0-9_$])(%s)(?![A-Za-z0-9_$])" % "|".join(map(re.escape, sorted(names))))
+    out, last = [], 0
+    for m in PROTECTED_RE.finditer(text):
+        out.append(word.sub(r"\1__ref", text[last:m.start()]))
+        out.append(m.group(0))
+        last = m.end()
+    out.append(word.sub(r"\1__ref", text[last:]))
+    return "".join(out)
 
 
 def hdl(root):
@@ -92,8 +116,14 @@ def grade(task_dir, submission_dir, synth=True):
         # reference side for the hidden testbench: read-only files + reference files, modules renamed
         ref_tree = {f: tree[f] for f in files["read_only"]}
         ref_tree.update({e: (task_dir / r).read_text() for e, r in ref_map.items()})
-        rt.write_tree(dd / "ref", {k: renamed_reference(v) for k, v in ref_tree.items()})
-        ref_only = [str(dd / "ref" / e) for e in ref_map if e.endswith(rt.HDL_EXTS)]
+        # The reference side compiles renamed copies of the reference files and of the read-only files that
+        # define modules (not packages), so a reference module instantiating one from another file gets the
+        # reference copy, not the submission's. Other read-only files (packages, defines) are shared.
+        ref_side = [k for k in sorted(ref_tree) if k.endswith(rt.HDL_EXTS) and (k in ref_map or (
+            module_names([ref_tree[k]]) and not PACKAGE_RE.search(PROTECTED_RE.sub(" ", ref_tree[k]))))]
+        names = module_names(ref_tree[k] for k in ref_side)
+        rt.write_tree(dd / "ref", {k: renamed_reference(ref_tree[k], names) for k in ref_side})
+        ref_only = [str(dd / "ref" / k) for k in ref_side]
 
         compiled, passed, total, log = run_tb(task_dir / files["public"][0], design, dd / "design", timeout)
         if not compiled:

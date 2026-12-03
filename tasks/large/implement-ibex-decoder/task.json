@@ -1,0 +1,408 @@
+{
+  "task_id": "large/implement-ibex-decoder",
+  "suite": "large-implement",
+  "kind": "implement",
+  "difficulty": "unknown",
+  "top_module": "ibex_decoder",
+  "interface": {
+    "clock": "clk_i",
+    "reset": {
+      "name": "rst_ni",
+      "active_low": true
+    },
+    "inputs": [
+      {
+        "name": "rst_ni",
+        "width": 1
+      },
+      {
+        "name": "branch_taken_i",
+        "width": 1
+      },
+      {
+        "name": "instr_first_cycle_i",
+        "width": 1
+      },
+      {
+        "name": "instr_rdata_i",
+        "width": 32
+      },
+      {
+        "name": "instr_rdata_alu_i",
+        "width": 32
+      },
+      {
+        "name": "illegal_c_insn_i",
+        "width": 1
+      }
+    ],
+    "outputs": [
+      {
+        "name": "illegal_insn_o",
+        "width": 1
+      },
+      {
+        "name": "ebrk_insn_o",
+        "width": 1
+      },
+      {
+        "name": "mret_insn_o",
+        "width": 1
+      },
+      {
+        "name": "dret_insn_o",
+        "width": 1
+      },
+      {
+        "name": "ecall_insn_o",
+        "width": 1
+      },
+      {
+        "name": "wfi_insn_o",
+        "width": 1
+      },
+      {
+        "name": "jump_set_o",
+        "width": 1
+      },
+      {
+        "name": "icache_inval_o",
+        "width": 1
+      },
+      {
+        "name": "imm_a_mux_sel_o",
+        "width": 1
+      },
+      {
+        "name": "imm_b_mux_sel_o",
+        "width": 3
+      },
+      {
+        "name": "bt_a_mux_sel_o",
+        "width": 2
+      },
+      {
+        "name": "bt_b_mux_sel_o",
+        "width": 3
+      },
+      {
+        "name": "imm_i_type_o",
+        "width": 32
+      },
+      {
+        "name": "imm_s_type_o",
+        "width": 32
+      },
+      {
+        "name": "imm_b_type_o",
+        "width": 32
+      },
+      {
+        "name": "imm_u_type_o",
+        "width": 32
+      },
+      {
+        "name": "imm_j_type_o",
+        "width": 32
+      },
+      {
+        "name": "zimm_rs1_type_o",
+        "width": 32
+      },
+      {
+        "name": "rf_wdata_sel_o",
+        "width": 1
+      },
+      {
+        "name": "rf_we_o",
+        "width": 1
+      },
+      {
+        "name": "rf_raddr_a_o",
+        "width": 5
+      },
+      {
+        "name": "rf_raddr_b_o",
+        "width": 5
+      },
+      {
+        "name": "rf_waddr_o",
+        "width": 5
+      },
+      {
+        "name": "rf_ren_a_o",
+        "width": 1
+      },
+      {
+        "name": "rf_ren_b_o",
+        "width": 1
+      },
+      {
+        "name": "alu_operator_o",
+        "width": 7
+      },
+      {
+        "name": "alu_op_a_mux_sel_o",
+        "width": 2
+      },
+      {
+        "name": "alu_op_b_mux_sel_o",
+        "width": 1
+      },
+      {
+        "name": "alu_multicycle_o",
+        "width": 1
+      },
+      {
+        "name": "mult_en_o",
+        "width": 1
+      },
+      {
+        "name": "div_en_o",
+        "width": 1
+      },
+      {
+        "name": "mult_sel_o",
+        "width": 1
+      },
+      {
+        "name": "div_sel_o",
+        "width": 1
+      },
+      {
+        "name": "multdiv_operator_o",
+        "width": 2
+      },
+      {
+        "name": "multdiv_signed_mode_o",
+        "width": 2
+      },
+      {
+        "name": "csr_access_o",
+        "width": 1
+      },
+      {
+        "name": "csr_op_o",
+        "width": 2
+      },
+      {
+        "name": "csr_addr_o",
+        "width": 12
+      },
+      {
+        "name": "data_req_o",
+        "width": 1
+      },
+      {
+        "name": "data_we_o",
+        "width": 1
+      },
+      {
+        "name": "data_type_o",
+        "width": 2
+      },
+      {
+        "name": "data_sign_extension_o",
+        "width": 1
+      },
+      {
+        "name": "jump_in_dec_o",
+        "width": 1
+      },
+      {
+        "name": "branch_in_dec_o",
+        "width": 1
+      }
+    ]
+  },
+  "files": {
+    "agent": [
+      "spec.md",
+      "ibex_decoder.v",
+      "design/ibex_alu.v",
+      "design/ibex_branch_predict.v",
+      "design/ibex_compressed_decoder.v",
+      "design/ibex_controller.v",
+      "design/ibex_core.v",
+      "design/ibex_counter.v",
+      "design/ibex_cs_registers.v",
+      "design/ibex_csr.v",
+      "design/ibex_dummy_instr.v",
+      "design/ibex_ex_block.v",
+      "design/ibex_fetch_fifo.v",
+      "design/ibex_icache.v",
+      "design/ibex_id_stage.v",
+      "design/ibex_if_stage.v",
+      "design/ibex_load_store_unit.v",
+      "design/ibex_multdiv_fast.v",
+      "design/ibex_multdiv_slow.v",
+      "design/ibex_pmp.v",
+      "design/ibex_prefetch_buffer.v",
+      "design/ibex_wb_stage.v",
+      "design/prim_buf.v",
+      "design/prim_lfsr.v",
+      "design/prim_secded_inv_28_22_dec.v",
+      "design/prim_secded_inv_28_22_enc.v",
+      "design/prim_secded_inv_39_32_dec.v",
+      "design/prim_secded_inv_39_32_enc.v",
+      "public_tb.v"
+    ],
+    "spec": "spec.md",
+    "editable": [
+      "ibex_decoder.v"
+    ],
+    "read_only": [
+      "design/ibex_alu.v",
+      "design/ibex_branch_predict.v",
+      "design/ibex_compressed_decoder.v",
+      "design/ibex_controller.v",
+      "design/ibex_core.v",
+      "design/ibex_counter.v",
+      "design/ibex_cs_registers.v",
+      "design/ibex_csr.v",
+      "design/ibex_dummy_instr.v",
+      "design/ibex_ex_block.v",
+      "design/ibex_fetch_fifo.v",
+      "design/ibex_icache.v",
+      "design/ibex_id_stage.v",
+      "design/ibex_if_stage.v",
+      "design/ibex_load_store_unit.v",
+      "design/ibex_multdiv_fast.v",
+      "design/ibex_multdiv_slow.v",
+      "design/ibex_pmp.v",
+      "design/ibex_prefetch_buffer.v",
+      "design/ibex_wb_stage.v",
+      "design/prim_buf.v",
+      "design/prim_lfsr.v",
+      "design/prim_secded_inv_28_22_dec.v",
+      "design/prim_secded_inv_28_22_enc.v",
+      "design/prim_secded_inv_39_32_dec.v",
+      "design/prim_secded_inv_39_32_enc.v"
+    ],
+    "public": [
+      "public_tb.v"
+    ],
+    "hidden": [
+      "hidden_tb.v",
+      "reference.v"
+    ],
+    "reference": {
+      "ibex_decoder.v": "reference.v"
+    }
+  },
+  "tools": [
+    "iverilog",
+    "vvp",
+    "yosys"
+  ],
+  "limits": {
+    "max_agent_steps": 120,
+    "wall_time_s": 3600,
+    "tool_timeout_s": 300
+  },
+  "grading": {
+    "verification": "formal",
+    "public_tb": {
+      "file": "public_tb.v",
+      "cycles": 64
+    },
+    "hidden_tb": {
+      "file": "hidden_tb.v",
+      "cycles": 5000,
+      "seed": 2705116534
+    },
+    "formal": {
+      "method": "yosys_sat_tempinduct",
+      "max_steps": 20,
+      "timeout_s": 180,
+      "accept_bounded": true
+    },
+    "reward": "1 if it compiles, public_tb and hidden_tb print PASS, and Yosys proves it equivalent to the reference (bounded counts when accept_bounded); else 0",
+    "command": "python3 taskgen/harness/grade.py <task dir> <submission dir>"
+  },
+  "source_task_id": "large-implement/ibex/decoder",
+  "provenance": {
+    "source": "lowRISC/ibex:rtl/ibex_decoder.sv",
+    "design": "ibex",
+    "design_top": "ibex_core",
+    "design_top_overrides": {
+      "RV32M": "1",
+      "RV32B": "1",
+      "PMPEnable": "1",
+      "BranchTargetALU": "1",
+      "WritebackStage": "1"
+    },
+    "module": "ibex_decoder",
+    "module_file": "rtl/ibex_decoder.sv",
+    "module_lines": 1197,
+    "reference_lines": 905,
+    "starter_lines": 113,
+    "design_files": 27,
+    "design_lines": 9288,
+    "graded_parameters": {
+      "RV32E": "1'b0",
+      "RV32M": "1",
+      "RV32B": "1",
+      "BranchTargetALU": "1'b1"
+    },
+    "parameters_rewritten": [
+      "BranchTargetALU",
+      "RV32B",
+      "RV32E",
+      "RV32M"
+    ],
+    "parameter_sets_in_design": 1,
+    "sat_self_check": "equivalent",
+    "submodules": [],
+    "instantiated_in": [
+      {
+        "file": "design/ibex_id_stage.v",
+        "module": "ibex_id_stage"
+      }
+    ],
+    "repository": "lowRISC/ibex",
+    "url": "https://github.com/lowRISC/ibex",
+    "commit": "e4bcf74971b3eef89f1f2c85559784608d28de52",
+    "license": "Apache-2.0",
+    "sv2v": {
+      "version": "0.0.13",
+      "applied": true
+    },
+    "normalizations": [
+      "assert_dummy",
+      "define_synthesis",
+      "import_hoist"
+    ],
+    "file_map": {
+      "design/ibex_alu.v": "rtl/ibex_alu.sv",
+      "design/ibex_branch_predict.v": "rtl/ibex_branch_predict.sv",
+      "design/ibex_compressed_decoder.v": "rtl/ibex_compressed_decoder.sv",
+      "design/ibex_controller.v": "rtl/ibex_controller.sv",
+      "design/ibex_core.v": "rtl/ibex_core.sv",
+      "design/ibex_counter.v": "rtl/ibex_counter.sv",
+      "design/ibex_cs_registers.v": "rtl/ibex_cs_registers.sv",
+      "design/ibex_csr.v": "rtl/ibex_csr.sv",
+      "design/ibex_dummy_instr.v": "rtl/ibex_dummy_instr.sv",
+      "design/ibex_ex_block.v": "rtl/ibex_ex_block.sv",
+      "design/ibex_fetch_fifo.v": "rtl/ibex_fetch_fifo.sv",
+      "design/ibex_icache.v": "rtl/ibex_icache.sv",
+      "design/ibex_id_stage.v": "rtl/ibex_id_stage.sv",
+      "design/ibex_if_stage.v": "rtl/ibex_if_stage.sv",
+      "design/ibex_load_store_unit.v": "rtl/ibex_load_store_unit.sv",
+      "design/ibex_multdiv_fast.v": "rtl/ibex_multdiv_fast.sv",
+      "design/ibex_multdiv_slow.v": "rtl/ibex_multdiv_slow.sv",
+      "design/ibex_pmp.v": "rtl/ibex_pmp.sv",
+      "design/ibex_prefetch_buffer.v": "rtl/ibex_prefetch_buffer.sv",
+      "design/ibex_wb_stage.v": "rtl/ibex_wb_stage.sv",
+      "design/prim_buf.v": "vendor/lowrisc_ip/ip/prim_xilinx/rtl/prim_buf.sv",
+      "design/prim_lfsr.v": "vendor/lowrisc_ip/ip/prim/rtl/prim_lfsr.sv",
+      "design/prim_secded_inv_28_22_dec.v": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_dec.sv",
+      "design/prim_secded_inv_28_22_enc.v": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_enc.sv",
+      "design/prim_secded_inv_39_32_dec.v": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_dec.sv",
+      "design/prim_secded_inv_39_32_enc.v": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_enc.sv",
+      "ibex_decoder.v": "rtl/ibex_decoder.sv"
+    },
+    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
+    "converter": "harness/convert_large_implement.py"
+  }
+}

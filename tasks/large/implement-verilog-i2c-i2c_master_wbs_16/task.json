@@ -1,0 +1,180 @@
+{
+  "task_id": "large/implement-verilog-i2c-i2c_master_wbs_16",
+  "suite": "large-implement",
+  "kind": "implement",
+  "difficulty": "unknown",
+  "top_module": "i2c_master_wbs_16",
+  "interface": {
+    "clock": "clk",
+    "reset": {
+      "name": "rst",
+      "active_low": false
+    },
+    "inputs": [
+      {
+        "name": "rst",
+        "width": 1
+      },
+      {
+        "name": "wbs_adr_i",
+        "width": 3
+      },
+      {
+        "name": "wbs_dat_i",
+        "width": 16
+      },
+      {
+        "name": "wbs_we_i",
+        "width": 1
+      },
+      {
+        "name": "wbs_sel_i",
+        "width": 2
+      },
+      {
+        "name": "wbs_stb_i",
+        "width": 1
+      },
+      {
+        "name": "wbs_cyc_i",
+        "width": 1
+      },
+      {
+        "name": "i2c_scl_i",
+        "width": 1
+      },
+      {
+        "name": "i2c_sda_i",
+        "width": 1
+      }
+    ],
+    "outputs": [
+      {
+        "name": "wbs_dat_o",
+        "width": 16
+      },
+      {
+        "name": "wbs_ack_o",
+        "width": 1
+      },
+      {
+        "name": "i2c_scl_o",
+        "width": 1
+      },
+      {
+        "name": "i2c_scl_t",
+        "width": 1
+      },
+      {
+        "name": "i2c_sda_o",
+        "width": 1
+      },
+      {
+        "name": "i2c_sda_t",
+        "width": 1
+      }
+    ]
+  },
+  "files": {
+    "agent": [
+      "spec.md",
+      "i2c_master_wbs_16.v",
+      "design/axis_fifo.v",
+      "design/i2c_master.v",
+      "public_tb.v"
+    ],
+    "spec": "spec.md",
+    "editable": [
+      "i2c_master_wbs_16.v"
+    ],
+    "read_only": [
+      "design/axis_fifo.v",
+      "design/i2c_master.v"
+    ],
+    "public": [
+      "public_tb.v"
+    ],
+    "hidden": [
+      "hidden_tb.v",
+      "reference.v"
+    ],
+    "reference": {
+      "i2c_master_wbs_16.v": "reference.v"
+    }
+  },
+  "tools": [
+    "iverilog",
+    "vvp",
+    "yosys"
+  ],
+  "limits": {
+    "max_agent_steps": 120,
+    "wall_time_s": 3600,
+    "tool_timeout_s": 300
+  },
+  "grading": {
+    "verification": "sim_only",
+    "public_tb": {
+      "file": "public_tb.v",
+      "cycles": 64
+    },
+    "hidden_tb": {
+      "file": "hidden_tb.v",
+      "cycles": 5000,
+      "seed": 2768544915
+    },
+    "formal": {
+      "method": "yosys_sat_tempinduct",
+      "max_steps": 20,
+      "timeout_s": 180,
+      "accept_bounded": true
+    },
+    "reward": "1 if it compiles and public_tb and hidden_tb print PASS; else 0 (sim_only: the formal check times out on this design)",
+    "command": "python3 taskgen/harness/grade.py <task dir> <submission dir>"
+  },
+  "source_task_id": "large-implement/verilog_i2c/i2c_master_wbs_16",
+  "provenance": {
+    "source": "alexforencich/verilog-i2c:i2c_master_wbs_16.v",
+    "design": "verilog_i2c",
+    "design_top": "i2c_master_wbs_16",
+    "design_top_overrides": {},
+    "module": "i2c_master_wbs_16",
+    "module_file": "i2c_master_wbs_16.v",
+    "module_lines": 642,
+    "reference_lines": 643,
+    "starter_lines": 42,
+    "design_files": 3,
+    "design_lines": 1229,
+    "graded_parameters": {
+      "DEFAULT_PRESCALE": "1",
+      "FIXED_PRESCALE": "0",
+      "CMD_FIFO": "1",
+      "CMD_FIFO_DEPTH": "32",
+      "WRITE_FIFO": "1",
+      "WRITE_FIFO_DEPTH": "32",
+      "READ_FIFO": "1",
+      "READ_FIFO_DEPTH": "32"
+    },
+    "parameters_rewritten": [],
+    "parameter_sets_in_design": 1,
+    "sat_self_check": "unknown",
+    "submodules": [
+      "axis_fifo",
+      "i2c_master"
+    ],
+    "instantiated_in": [],
+    "repository": "alexforencich/verilog-i2c",
+    "url": "https://github.com/alexforencich/verilog-i2c",
+    "commit": "a65be40",
+    "license": "MIT",
+    "source_folder": "sources/verilog-i2c",
+    "normalizations": [],
+    "file_map": {
+      "design/axis_fifo.v": "axis_fifo.v",
+      "design/i2c_master.v": "i2c_master.v",
+      "i2c_master_wbs_16.v": "i2c_master_wbs_16.v"
+    },
+    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
+    "converter": "harness/convert_large_implement.py"
+  }
+}

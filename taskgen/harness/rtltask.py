@@ -862,7 +862,7 @@ def cmd_validate(task):
                 reasons.append("missing field: %s" % k)
         if task.get("schema_version") != SCHEMA_VERSION:
             reasons.append("schema_version must be %d" % SCHEMA_VERSION)
-        if task.get("kind") not in ("repair", "spec_to_rtl", "infill"):
+        if task.get("kind") not in ("repair", "spec_to_rtl", "infill", "implement"):
             reasons.append("unknown kind: %r" % task.get("kind"))
         if not task.get("editable"):
             reasons.append("no editable files")
@@ -925,7 +925,7 @@ def cmd_validate(task):
             if not formal_ok(task, g["formal"]):
                 reasons.append("reference vs itself formal check: %s %s" % (g["formal"], g.get("formal_detail", "")))
 
-        if task.get("kind") == "repair" and not reasons:
+        if task.get("kind") in ("repair", "implement") and not reasons:
             st = submission_tree_from_files(task)
             sg = grade_tree(task, st, always_formal=True, with_synth=False)
             if not sg["compiled"]:

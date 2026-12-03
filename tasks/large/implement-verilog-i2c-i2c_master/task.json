@@ -1,0 +1,229 @@
+{
+  "task_id": "large/implement-verilog-i2c-i2c_master",
+  "suite": "large-implement",
+  "kind": "implement",
+  "difficulty": "unknown",
+  "top_module": "i2c_master",
+  "interface": {
+    "clock": "clk",
+    "reset": {
+      "name": "rst",
+      "active_low": false
+    },
+    "inputs": [
+      {
+        "name": "rst",
+        "width": 1
+      },
+      {
+        "name": "s_axis_cmd_address",
+        "width": 7
+      },
+      {
+        "name": "s_axis_cmd_start",
+        "width": 1
+      },
+      {
+        "name": "s_axis_cmd_read",
+        "width": 1
+      },
+      {
+        "name": "s_axis_cmd_write",
+        "width": 1
+      },
+      {
+        "name": "s_axis_cmd_write_multiple",
+        "width": 1
+      },
+      {
+        "name": "s_axis_cmd_stop",
+        "width": 1
+      },
+      {
+        "name": "s_axis_cmd_valid",
+        "width": 1
+      },
+      {
+        "name": "s_axis_data_tdata",
+        "width": 8
+      },
+      {
+        "name": "s_axis_data_tvalid",
+        "width": 1
+      },
+      {
+        "name": "s_axis_data_tlast",
+        "width": 1
+      },
+      {
+        "name": "m_axis_data_tready",
+        "width": 1
+      },
+      {
+        "name": "scl_i",
+        "width": 1
+      },
+      {
+        "name": "sda_i",
+        "width": 1
+      },
+      {
+        "name": "prescale",
+        "width": 16
+      },
+      {
+        "name": "stop_on_idle",
+        "width": 1
+      }
+    ],
+    "outputs": [
+      {
+        "name": "s_axis_cmd_ready",
+        "width": 1
+      },
+      {
+        "name": "s_axis_data_tready",
+        "width": 1
+      },
+      {
+        "name": "m_axis_data_tdata",
+        "width": 8
+      },
+      {
+        "name": "m_axis_data_tvalid",
+        "width": 1
+      },
+      {
+        "name": "m_axis_data_tlast",
+        "width": 1
+      },
+      {
+        "name": "scl_o",
+        "width": 1
+      },
+      {
+        "name": "scl_t",
+        "width": 1
+      },
+      {
+        "name": "sda_o",
+        "width": 1
+      },
+      {
+        "name": "sda_t",
+        "width": 1
+      },
+      {
+        "name": "busy",
+        "width": 1
+      },
+      {
+        "name": "bus_control",
+        "width": 1
+      },
+      {
+        "name": "bus_active",
+        "width": 1
+      },
+      {
+        "name": "missed_ack",
+        "width": 1
+      }
+    ]
+  },
+  "files": {
+    "agent": [
+      "spec.md",
+      "i2c_master.v",
+      "design/axis_fifo.v",
+      "design/i2c_master_axil.v",
+      "public_tb.v"
+    ],
+    "spec": "spec.md",
+    "editable": [
+      "i2c_master.v"
+    ],
+    "read_only": [
+      "design/axis_fifo.v",
+      "design/i2c_master_axil.v"
+    ],
+    "public": [
+      "public_tb.v"
+    ],
+    "hidden": [
+      "hidden_tb.v",
+      "reference.v"
+    ],
+    "reference": {
+      "i2c_master.v": "reference.v"
+    }
+  },
+  "tools": [
+    "iverilog",
+    "vvp",
+    "yosys"
+  ],
+  "limits": {
+    "max_agent_steps": 120,
+    "wall_time_s": 3600,
+    "tool_timeout_s": 300
+  },
+  "grading": {
+    "verification": "sim_only",
+    "public_tb": {
+      "file": "public_tb.v",
+      "cycles": 64
+    },
+    "hidden_tb": {
+      "file": "hidden_tb.v",
+      "cycles": 5000,
+      "seed": 727647548
+    },
+    "formal": {
+      "method": "yosys_sat_tempinduct",
+      "max_steps": 20,
+      "timeout_s": 180,
+      "accept_bounded": true
+    },
+    "reward": "1 if it compiles and public_tb and hidden_tb print PASS; else 0 (sim_only: the formal check times out on this design)",
+    "command": "python3 taskgen/harness/grade.py <task dir> <submission dir>"
+  },
+  "source_task_id": "large-implement/verilog_i2c/i2c_master",
+  "provenance": {
+    "source": "alexforencich/verilog-i2c:i2c_master.v",
+    "design": "verilog_i2c",
+    "design_top": "i2c_master_axil",
+    "design_top_overrides": {},
+    "module": "i2c_master",
+    "module_file": "i2c_master.v",
+    "module_lines": 866,
+    "reference_lines": 867,
+    "starter_lines": 55,
+    "design_files": 3,
+    "design_lines": 1084,
+    "graded_parameters": {},
+    "parameters_rewritten": [],
+    "parameter_sets_in_design": 1,
+    "sat_self_check": "unknown",
+    "submodules": [],
+    "instantiated_in": [
+      {
+        "file": "design/i2c_master_axil.v",
+        "module": "i2c_master_axil"
+      }
+    ],
+    "repository": "alexforencich/verilog-i2c",
+    "url": "https://github.com/alexforencich/verilog-i2c",
+    "commit": "a65be40",
+    "license": "MIT",
+    "source_folder": "sources/verilog-i2c",
+    "normalizations": [],
+    "file_map": {
+      "design/axis_fifo.v": "axis_fifo.v",
+      "design/i2c_master_axil.v": "i2c_master_axil.v",
+      "i2c_master.v": "i2c_master.v"
+    },
+    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
+    "converter": "harness/convert_large_implement.py"
+  }
+}

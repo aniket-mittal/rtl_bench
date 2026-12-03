@@ -1,0 +1,140 @@
+{
+  "task_id": "large/implement-secworks-sha256-sha256_w_mem",
+  "suite": "large-implement",
+  "kind": "implement",
+  "difficulty": "unknown",
+  "top_module": "sha256_w_mem",
+  "interface": {
+    "clock": "clk",
+    "reset": {
+      "name": "reset_n",
+      "active_low": true
+    },
+    "inputs": [
+      {
+        "name": "reset_n",
+        "width": 1
+      },
+      {
+        "name": "block",
+        "width": 512
+      },
+      {
+        "name": "round",
+        "width": 6
+      },
+      {
+        "name": "init",
+        "width": 1
+      },
+      {
+        "name": "next",
+        "width": 1
+      }
+    ],
+    "outputs": [
+      {
+        "name": "w",
+        "width": 32
+      }
+    ]
+  },
+  "files": {
+    "agent": [
+      "spec.md",
+      "sha256_w_mem.v",
+      "design/sha256.v",
+      "design/sha256_core.v",
+      "design/sha256_k_constants.v",
+      "public_tb.v"
+    ],
+    "spec": "spec.md",
+    "editable": [
+      "sha256_w_mem.v"
+    ],
+    "read_only": [
+      "design/sha256.v",
+      "design/sha256_core.v",
+      "design/sha256_k_constants.v"
+    ],
+    "public": [
+      "public_tb.v"
+    ],
+    "hidden": [
+      "hidden_tb.v",
+      "reference.v"
+    ],
+    "reference": {
+      "sha256_w_mem.v": "reference.v"
+    }
+  },
+  "tools": [
+    "iverilog",
+    "vvp",
+    "yosys"
+  ],
+  "limits": {
+    "max_agent_steps": 120,
+    "wall_time_s": 3600,
+    "tool_timeout_s": 300
+  },
+  "grading": {
+    "verification": "sim_only",
+    "public_tb": {
+      "file": "public_tb.v",
+      "cycles": 64
+    },
+    "hidden_tb": {
+      "file": "hidden_tb.v",
+      "cycles": 5000,
+      "seed": 1168185001
+    },
+    "formal": {
+      "method": "yosys_sat_tempinduct",
+      "max_steps": 20,
+      "timeout_s": 180,
+      "accept_bounded": true
+    },
+    "reward": "1 if it compiles and public_tb and hidden_tb print PASS; else 0 (sim_only: the formal check times out on this design)",
+    "command": "python3 taskgen/harness/grade.py <task dir> <submission dir>"
+  },
+  "source_task_id": "large-implement/secworks_sha256/sha256_w_mem",
+  "provenance": {
+    "source": "secworks/sha256:sha256_w_mem.v",
+    "design": "secworks_sha256",
+    "design_top": "sha256",
+    "design_top_overrides": {},
+    "module": "sha256_w_mem",
+    "module_file": "sha256_w_mem.v",
+    "module_lines": 196,
+    "reference_lines": 197,
+    "starter_lines": 16,
+    "design_files": 4,
+    "design_lines": 969,
+    "graded_parameters": {},
+    "parameters_rewritten": [],
+    "parameter_sets_in_design": 1,
+    "sat_self_check": "unknown",
+    "submodules": [],
+    "instantiated_in": [
+      {
+        "file": "design/sha256_core.v",
+        "module": "sha256_core"
+      }
+    ],
+    "repository": "secworks/sha256",
+    "url": "https://github.com/secworks/sha256",
+    "commit": "837c5cc",
+    "license": "BSD-2",
+    "source_folder": "sources/secworks-sha256",
+    "normalizations": [],
+    "file_map": {
+      "design/sha256.v": "sha256.v",
+      "design/sha256_core.v": "sha256_core.v",
+      "design/sha256_k_constants.v": "sha256_k_constants.v",
+      "sha256_w_mem.v": "sha256_w_mem.v"
+    },
+    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
+    "converter": "harness/convert_large_implement.py"
+  }
+}

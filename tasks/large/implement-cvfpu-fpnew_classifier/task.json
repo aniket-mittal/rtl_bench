@@ -1,0 +1,253 @@
+{
+  "task_id": "large/implement-cvfpu-fpnew_classifier",
+  "suite": "large-implement",
+  "kind": "implement",
+  "difficulty": "unknown",
+  "top_module": "fpnew_classifier",
+  "interface": {
+    "clock": null,
+    "reset": null,
+    "inputs": [
+      {
+        "name": "operands_i",
+        "width": 32
+      },
+      {
+        "name": "is_boxed_i",
+        "width": 1
+      }
+    ],
+    "outputs": [
+      {
+        "name": "info_o",
+        "width": 8
+      }
+    ]
+  },
+  "files": {
+    "agent": [
+      "spec.md",
+      "fpnew_classifier.v",
+      "design/ct_vfdsu_ctrl.v",
+      "design/ct_vfdsu_double.v",
+      "design/ct_vfdsu_ff1.v",
+      "design/ct_vfdsu_pack.v",
+      "design/ct_vfdsu_prepare.v",
+      "design/ct_vfdsu_round.v",
+      "design/ct_vfdsu_scalar_dp.v",
+      "design/ct_vfdsu_srt.v",
+      "design/ct_vfdsu_srt_radix16_bound_table.v",
+      "design/ct_vfdsu_srt_radix16_with_sqrt.v",
+      "design/ct_vfdsu_top.v",
+      "design/fmalza.v",
+      "design/fpnew_cast_multi_3E15B_08E4E.v",
+      "design/fpnew_divsqrt_th_32_A4710_B4B7A.v",
+      "design/fpnew_divsqrt_th_64_multi_84E3C_38E6A.v",
+      "design/fpnew_fma_90763.v",
+      "design/fpnew_fma_multi_CA122_A2E8D.v",
+      "design/fpnew_noncomp_C2090.v",
+      "design/fpnew_opgroup_block_28857.v",
+      "design/fpnew_opgroup_fmt_slice_B0DD3.v",
+      "design/fpnew_opgroup_multifmt_slice_B17D8.v",
+      "design/fpnew_rounding.v",
+      "design/fpnew_top.v",
+      "design/gated_clk_cell.v",
+      "design/lzc.v",
+      "design/pa_fdsu_ctrl.v",
+      "design/pa_fdsu_ff1.v",
+      "design/pa_fdsu_pack_single.v",
+      "design/pa_fdsu_prepare.v",
+      "design/pa_fdsu_round_single.v",
+      "design/pa_fdsu_special.v",
+      "design/pa_fdsu_srt_single.v",
+      "design/pa_fdsu_top.v",
+      "design/pa_fpu_dp.v",
+      "design/pa_fpu_frbus.v",
+      "design/pa_fpu_src_type.v",
+      "design/rr_arb_tree_D71DB_88D54.v",
+      "design/rr_arb_tree_FF0CA_81131.v",
+      "public_tb.v"
+    ],
+    "spec": "spec.md",
+    "editable": [
+      "fpnew_classifier.v"
+    ],
+    "read_only": [
+      "design/ct_vfdsu_ctrl.v",
+      "design/ct_vfdsu_double.v",
+      "design/ct_vfdsu_ff1.v",
+      "design/ct_vfdsu_pack.v",
+      "design/ct_vfdsu_prepare.v",
+      "design/ct_vfdsu_round.v",
+      "design/ct_vfdsu_scalar_dp.v",
+      "design/ct_vfdsu_srt.v",
+      "design/ct_vfdsu_srt_radix16_bound_table.v",
+      "design/ct_vfdsu_srt_radix16_with_sqrt.v",
+      "design/ct_vfdsu_top.v",
+      "design/fmalza.v",
+      "design/fpnew_cast_multi_3E15B_08E4E.v",
+      "design/fpnew_divsqrt_th_32_A4710_B4B7A.v",
+      "design/fpnew_divsqrt_th_64_multi_84E3C_38E6A.v",
+      "design/fpnew_fma_90763.v",
+      "design/fpnew_fma_multi_CA122_A2E8D.v",
+      "design/fpnew_noncomp_C2090.v",
+      "design/fpnew_opgroup_block_28857.v",
+      "design/fpnew_opgroup_fmt_slice_B0DD3.v",
+      "design/fpnew_opgroup_multifmt_slice_B17D8.v",
+      "design/fpnew_rounding.v",
+      "design/fpnew_top.v",
+      "design/gated_clk_cell.v",
+      "design/lzc.v",
+      "design/pa_fdsu_ctrl.v",
+      "design/pa_fdsu_ff1.v",
+      "design/pa_fdsu_pack_single.v",
+      "design/pa_fdsu_prepare.v",
+      "design/pa_fdsu_round_single.v",
+      "design/pa_fdsu_special.v",
+      "design/pa_fdsu_srt_single.v",
+      "design/pa_fdsu_top.v",
+      "design/pa_fpu_dp.v",
+      "design/pa_fpu_frbus.v",
+      "design/pa_fpu_src_type.v",
+      "design/rr_arb_tree_D71DB_88D54.v",
+      "design/rr_arb_tree_FF0CA_81131.v"
+    ],
+    "public": [
+      "public_tb.v"
+    ],
+    "hidden": [
+      "hidden_tb.v",
+      "reference.v"
+    ],
+    "reference": {
+      "fpnew_classifier.v": "reference.v"
+    }
+  },
+  "tools": [
+    "iverilog",
+    "vvp",
+    "yosys"
+  ],
+  "limits": {
+    "max_agent_steps": 120,
+    "wall_time_s": 3600,
+    "tool_timeout_s": 300
+  },
+  "grading": {
+    "verification": "formal",
+    "public_tb": {
+      "file": "public_tb.v",
+      "cycles": 64
+    },
+    "hidden_tb": {
+      "file": "hidden_tb.v",
+      "cycles": 5000,
+      "seed": 940914248
+    },
+    "formal": {
+      "method": "yosys_sat_tempinduct",
+      "max_steps": 20,
+      "timeout_s": 180,
+      "accept_bounded": true
+    },
+    "reward": "1 if it compiles, public_tb and hidden_tb print PASS, and Yosys proves it equivalent to the reference (bounded counts when accept_bounded); else 0",
+    "command": "python3 taskgen/harness/grade.py <task dir> <submission dir>"
+  },
+  "source_task_id": "large-implement/cvfpu/fpnew_classifier",
+  "provenance": {
+    "source": "openhwgroup/cvfpu:src/fpnew_classifier.sv",
+    "design": "cvfpu",
+    "design_top": "fpnew_top",
+    "design_top_overrides": {},
+    "module": "fpnew_classifier",
+    "module_file": "src/fpnew_classifier.sv",
+    "module_lines": 59,
+    "reference_lines": 75,
+    "starter_lines": 25,
+    "design_files": 39,
+    "design_lines": 14002,
+    "graded_parameters": {
+      "FpFormat": "3'b000",
+      "NumOperands": "1"
+    },
+    "parameters_rewritten": [],
+    "parameter_sets_in_design": 15,
+    "sat_self_check": "equivalent",
+    "submodules": [],
+    "instantiated_in": [
+      {
+        "file": "design/fpnew_cast_multi_3E15B_08E4E.v",
+        "module": "fpnew_cast_multi_3E15B_08E4E"
+      },
+      {
+        "file": "design/fpnew_fma_90763.v",
+        "module": "fpnew_fma_90763"
+      },
+      {
+        "file": "design/fpnew_fma_multi_CA122_A2E8D.v",
+        "module": "fpnew_fma_multi_CA122_A2E8D"
+      }
+    ],
+    "repository": "openhwgroup/cvfpu",
+    "url": "https://github.com/openhwgroup/cvfpu",
+    "commit": "532f0f88b45758ae4d39abd58b1489a4ce6f2812",
+    "license": "Apache-2.0 / SHL-0.51",
+    "submodules_repos": {
+      "src/common_cells": {
+        "repository": "pulp-platform/common_cells",
+        "commit": "1281545696eb3fcba50ec5b4275993476a3c710e",
+        "license": "SHL-0.51"
+      }
+    },
+    "sv2v": {
+      "version": "0.0.13",
+      "applied": true
+    },
+    "normalizations": [
+      "define_synthesis"
+    ],
+    "file_map": {
+      "design/ct_vfdsu_ctrl.v": "vendor/openc910/C910_RTL_FACTORY/gen_rtl/vfdsu/rtl/ct_vfdsu_ctrl.v",
+      "design/ct_vfdsu_double.v": "vendor/openc910/C910_RTL_FACTORY/gen_rtl/vfdsu/rtl/ct_vfdsu_double.v",
+      "design/ct_vfdsu_ff1.v": "vendor/openc910/C910_RTL_FACTORY/gen_rtl/vfdsu/rtl/ct_vfdsu_ff1.v",
+      "design/ct_vfdsu_pack.v": "vendor/openc910/C910_RTL_FACTORY/gen_rtl/vfdsu/rtl/ct_vfdsu_pack.v",
+      "design/ct_vfdsu_prepare.v": "vendor/openc910/C910_RTL_FACTORY/gen_rtl/vfdsu/rtl/ct_vfdsu_prepare.v",
+      "design/ct_vfdsu_round.v": "vendor/openc910/C910_RTL_FACTORY/gen_rtl/vfdsu/rtl/ct_vfdsu_round.v",
+      "design/ct_vfdsu_scalar_dp.v": "vendor/openc910/C910_RTL_FACTORY/gen_rtl/vfdsu/rtl/ct_vfdsu_scalar_dp.v",
+      "design/ct_vfdsu_srt.v": "vendor/openc910/C910_RTL_FACTORY/gen_rtl/vfdsu/rtl/ct_vfdsu_srt.v",
+      "design/ct_vfdsu_srt_radix16_bound_table.v": "vendor/openc910/C910_RTL_FACTORY/gen_rtl/vfdsu/rtl/ct_vfdsu_srt_radix16_bound_table.v",
+      "design/ct_vfdsu_srt_radix16_with_sqrt.v": "vendor/openc910/C910_RTL_FACTORY/gen_rtl/vfdsu/rtl/ct_vfdsu_srt_radix16_with_sqrt.v",
+      "design/ct_vfdsu_top.v": "vendor/openc910/C910_RTL_FACTORY/gen_rtl/vfdsu/rtl/ct_vfdsu_top.v",
+      "design/fmalza.v": "vendor/cvw/fma/fmalza.sv",
+      "design/fpnew_cast_multi_3E15B_08E4E.v": "src/fpnew_cast_multi.sv (sv2v specialization)",
+      "design/fpnew_divsqrt_th_32_A4710_B4B7A.v": "src/fpnew_divsqrt_th_32.sv (sv2v specialization)",
+      "design/fpnew_divsqrt_th_64_multi_84E3C_38E6A.v": "src/fpnew_divsqrt_th_64_multi.sv (sv2v specialization)",
+      "design/fpnew_fma_90763.v": "src/fpnew_fma.sv (sv2v specialization)",
+      "design/fpnew_fma_multi_CA122_A2E8D.v": "src/fpnew_fma_multi.sv (sv2v specialization)",
+      "design/fpnew_noncomp_C2090.v": "src/fpnew_noncomp.sv (sv2v specialization)",
+      "design/fpnew_opgroup_block_28857.v": "src/fpnew_opgroup_block.sv (sv2v specialization)",
+      "design/fpnew_opgroup_fmt_slice_B0DD3.v": "src/fpnew_opgroup_fmt_slice.sv (sv2v specialization)",
+      "design/fpnew_opgroup_multifmt_slice_B17D8.v": "src/fpnew_opgroup_multifmt_slice.sv (sv2v specialization)",
+      "design/fpnew_rounding.v": "src/fpnew_rounding.sv",
+      "design/fpnew_top.v": "src/fpnew_top.sv",
+      "design/gated_clk_cell.v": "vendor/openc910/C910_RTL_FACTORY/gen_rtl/clk/rtl/gated_clk_cell.v",
+      "design/lzc.v": "src/common_cells/src/lzc.sv",
+      "design/pa_fdsu_ctrl.v": "vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_ctrl.v",
+      "design/pa_fdsu_ff1.v": "vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_ff1.v",
+      "design/pa_fdsu_pack_single.v": "vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_pack_single.v",
+      "design/pa_fdsu_prepare.v": "vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_prepare.v",
+      "design/pa_fdsu_round_single.v": "vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_round_single.v",
+      "design/pa_fdsu_special.v": "vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_special.v",
+      "design/pa_fdsu_srt_single.v": "vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_srt_single.v",
+      "design/pa_fdsu_top.v": "vendor/opene906/E906_RTL_FACTORY/gen_rtl/fdsu/rtl/pa_fdsu_top.v",
+      "design/pa_fpu_dp.v": "vendor/opene906/E906_RTL_FACTORY/gen_rtl/fpu/rtl/pa_fpu_dp.v",
+      "design/pa_fpu_frbus.v": "vendor/opene906/E906_RTL_FACTORY/gen_rtl/fpu/rtl/pa_fpu_frbus.v",
+      "design/pa_fpu_src_type.v": "vendor/opene906/E906_RTL_FACTORY/gen_rtl/fpu/rtl/pa_fpu_src_type.v",
+      "design/rr_arb_tree_D71DB_88D54.v": "src/common_cells/src/rr_arb_tree.sv (sv2v specialization)",
+      "design/rr_arb_tree_FF0CA_81131.v": "src/common_cells/src/rr_arb_tree.sv (sv2v specialization)",
+      "fpnew_classifier.v": "src/fpnew_classifier.sv"
+    },
+    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
+    "converter": "harness/convert_large_implement.py"
+  }
+}

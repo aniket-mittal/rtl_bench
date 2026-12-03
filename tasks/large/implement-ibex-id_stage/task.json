@@ -1,0 +1,691 @@
+{
+  "task_id": "large/implement-ibex-id_stage",
+  "suite": "large-implement",
+  "kind": "implement",
+  "difficulty": "unknown",
+  "top_module": "ibex_id_stage",
+  "interface": {
+    "clock": "clk_i",
+    "reset": {
+      "name": "rst_ni",
+      "active_low": true
+    },
+    "inputs": [
+      {
+        "name": "rst_ni",
+        "width": 1
+      },
+      {
+        "name": "instr_valid_i",
+        "width": 1
+      },
+      {
+        "name": "instr_rdata_i",
+        "width": 32
+      },
+      {
+        "name": "instr_rdata_alu_i",
+        "width": 32
+      },
+      {
+        "name": "instr_rdata_c_i",
+        "width": 16
+      },
+      {
+        "name": "instr_is_compressed_i",
+        "width": 1
+      },
+      {
+        "name": "instr_gets_expanded_i",
+        "width": 2
+      },
+      {
+        "name": "instr_bp_taken_i",
+        "width": 1
+      },
+      {
+        "name": "instr_exec_i",
+        "width": 1
+      },
+      {
+        "name": "branch_decision_i",
+        "width": 1
+      },
+      {
+        "name": "illegal_c_insn_i",
+        "width": 1
+      },
+      {
+        "name": "instr_fetch_err_i",
+        "width": 1
+      },
+      {
+        "name": "instr_fetch_err_plus2_i",
+        "width": 1
+      },
+      {
+        "name": "pc_id_i",
+        "width": 32
+      },
+      {
+        "name": "ex_valid_i",
+        "width": 1
+      },
+      {
+        "name": "lsu_resp_valid_i",
+        "width": 1
+      },
+      {
+        "name": "imd_val_we_ex_i",
+        "width": 2
+      },
+      {
+        "name": "imd_val_d_ex_i",
+        "width": 68
+      },
+      {
+        "name": "priv_mode_i",
+        "width": 2
+      },
+      {
+        "name": "csr_mstatus_tw_i",
+        "width": 1
+      },
+      {
+        "name": "illegal_csr_insn_i",
+        "width": 1
+      },
+      {
+        "name": "data_ind_timing_i",
+        "width": 1
+      },
+      {
+        "name": "lsu_req_done_i",
+        "width": 1
+      },
+      {
+        "name": "lsu_addr_incr_req_i",
+        "width": 1
+      },
+      {
+        "name": "lsu_addr_last_i",
+        "width": 32
+      },
+      {
+        "name": "csr_mstatus_mie_i",
+        "width": 1
+      },
+      {
+        "name": "irq_pending_i",
+        "width": 1
+      },
+      {
+        "name": "irqs_i",
+        "width": 18
+      },
+      {
+        "name": "irq_nm_i",
+        "width": 1
+      },
+      {
+        "name": "lsu_load_err_i",
+        "width": 1
+      },
+      {
+        "name": "lsu_load_resp_intg_err_i",
+        "width": 1
+      },
+      {
+        "name": "lsu_store_err_i",
+        "width": 1
+      },
+      {
+        "name": "lsu_store_resp_intg_err_i",
+        "width": 1
+      },
+      {
+        "name": "debug_req_i",
+        "width": 1
+      },
+      {
+        "name": "debug_single_step_i",
+        "width": 1
+      },
+      {
+        "name": "debug_ebreakm_i",
+        "width": 1
+      },
+      {
+        "name": "debug_ebreaku_i",
+        "width": 1
+      },
+      {
+        "name": "trigger_match_i",
+        "width": 1
+      },
+      {
+        "name": "result_ex_i",
+        "width": 32
+      },
+      {
+        "name": "csr_rdata_i",
+        "width": 32
+      },
+      {
+        "name": "rf_rdata_a_i",
+        "width": 32
+      },
+      {
+        "name": "rf_rdata_b_i",
+        "width": 32
+      },
+      {
+        "name": "rf_waddr_wb_i",
+        "width": 5
+      },
+      {
+        "name": "rf_wdata_fwd_wb_i",
+        "width": 32
+      },
+      {
+        "name": "rf_write_wb_i",
+        "width": 1
+      },
+      {
+        "name": "ready_wb_i",
+        "width": 1
+      },
+      {
+        "name": "outstanding_load_wb_i",
+        "width": 1
+      },
+      {
+        "name": "outstanding_store_wb_i",
+        "width": 1
+      }
+    ],
+    "outputs": [
+      {
+        "name": "ctrl_busy_o",
+        "width": 1
+      },
+      {
+        "name": "illegal_insn_o",
+        "width": 1
+      },
+      {
+        "name": "instr_req_o",
+        "width": 1
+      },
+      {
+        "name": "instr_first_cycle_id_o",
+        "width": 1
+      },
+      {
+        "name": "instr_valid_clear_o",
+        "width": 1
+      },
+      {
+        "name": "id_in_ready_o",
+        "width": 1
+      },
+      {
+        "name": "icache_inval_o",
+        "width": 1
+      },
+      {
+        "name": "pc_set_o",
+        "width": 1
+      },
+      {
+        "name": "pc_mux_o",
+        "width": 3
+      },
+      {
+        "name": "nt_branch_mispredict_o",
+        "width": 1
+      },
+      {
+        "name": "nt_branch_addr_o",
+        "width": 32
+      },
+      {
+        "name": "exc_pc_mux_o",
+        "width": 2
+      },
+      {
+        "name": "exc_cause_o",
+        "width": 7
+      },
+      {
+        "name": "alu_operator_ex_o",
+        "width": 7
+      },
+      {
+        "name": "alu_operand_a_ex_o",
+        "width": 32
+      },
+      {
+        "name": "alu_operand_b_ex_o",
+        "width": 32
+      },
+      {
+        "name": "imd_val_q_ex_o",
+        "width": 68
+      },
+      {
+        "name": "bt_a_operand_o",
+        "width": 32
+      },
+      {
+        "name": "bt_b_operand_o",
+        "width": 32
+      },
+      {
+        "name": "mult_en_ex_o",
+        "width": 1
+      },
+      {
+        "name": "div_en_ex_o",
+        "width": 1
+      },
+      {
+        "name": "mult_sel_ex_o",
+        "width": 1
+      },
+      {
+        "name": "div_sel_ex_o",
+        "width": 1
+      },
+      {
+        "name": "multdiv_operator_ex_o",
+        "width": 2
+      },
+      {
+        "name": "multdiv_signed_mode_ex_o",
+        "width": 2
+      },
+      {
+        "name": "multdiv_operand_a_ex_o",
+        "width": 32
+      },
+      {
+        "name": "multdiv_operand_b_ex_o",
+        "width": 32
+      },
+      {
+        "name": "multdiv_ready_id_o",
+        "width": 1
+      },
+      {
+        "name": "csr_access_o",
+        "width": 1
+      },
+      {
+        "name": "csr_op_o",
+        "width": 2
+      },
+      {
+        "name": "csr_addr_o",
+        "width": 12
+      },
+      {
+        "name": "csr_op_en_o",
+        "width": 1
+      },
+      {
+        "name": "csr_save_if_o",
+        "width": 1
+      },
+      {
+        "name": "csr_save_id_o",
+        "width": 1
+      },
+      {
+        "name": "csr_save_wb_o",
+        "width": 1
+      },
+      {
+        "name": "csr_restore_mret_id_o",
+        "width": 1
+      },
+      {
+        "name": "csr_restore_dret_id_o",
+        "width": 1
+      },
+      {
+        "name": "csr_save_cause_o",
+        "width": 1
+      },
+      {
+        "name": "csr_mtval_o",
+        "width": 32
+      },
+      {
+        "name": "lsu_req_o",
+        "width": 1
+      },
+      {
+        "name": "lsu_we_o",
+        "width": 1
+      },
+      {
+        "name": "lsu_type_o",
+        "width": 2
+      },
+      {
+        "name": "lsu_sign_ext_o",
+        "width": 1
+      },
+      {
+        "name": "lsu_wdata_o",
+        "width": 32
+      },
+      {
+        "name": "nmi_mode_o",
+        "width": 1
+      },
+      {
+        "name": "expecting_load_resp_o",
+        "width": 1
+      },
+      {
+        "name": "expecting_store_resp_o",
+        "width": 1
+      },
+      {
+        "name": "debug_mode_o",
+        "width": 1
+      },
+      {
+        "name": "debug_mode_entering_o",
+        "width": 1
+      },
+      {
+        "name": "debug_cause_o",
+        "width": 3
+      },
+      {
+        "name": "debug_csr_save_o",
+        "width": 1
+      },
+      {
+        "name": "rf_raddr_a_o",
+        "width": 5
+      },
+      {
+        "name": "rf_raddr_b_o",
+        "width": 5
+      },
+      {
+        "name": "rf_ren_a_o",
+        "width": 1
+      },
+      {
+        "name": "rf_ren_b_o",
+        "width": 1
+      },
+      {
+        "name": "rf_waddr_id_o",
+        "width": 5
+      },
+      {
+        "name": "rf_wdata_id_o",
+        "width": 32
+      },
+      {
+        "name": "rf_we_id_o",
+        "width": 1
+      },
+      {
+        "name": "rf_rd_a_wb_match_o",
+        "width": 1
+      },
+      {
+        "name": "rf_rd_b_wb_match_o",
+        "width": 1
+      },
+      {
+        "name": "en_wb_o",
+        "width": 1
+      },
+      {
+        "name": "instr_type_wb_o",
+        "width": 2
+      },
+      {
+        "name": "instr_perf_count_id_o",
+        "width": 1
+      },
+      {
+        "name": "perf_jump_o",
+        "width": 1
+      },
+      {
+        "name": "perf_branch_o",
+        "width": 1
+      },
+      {
+        "name": "perf_tbranch_o",
+        "width": 1
+      },
+      {
+        "name": "perf_dside_wait_o",
+        "width": 1
+      },
+      {
+        "name": "perf_mul_wait_o",
+        "width": 1
+      },
+      {
+        "name": "perf_div_wait_o",
+        "width": 1
+      },
+      {
+        "name": "instr_id_done_o",
+        "width": 1
+      }
+    ]
+  },
+  "files": {
+    "agent": [
+      "spec.md",
+      "ibex_id_stage.v",
+      "design/ibex_alu.v",
+      "design/ibex_branch_predict.v",
+      "design/ibex_compressed_decoder.v",
+      "design/ibex_controller.v",
+      "design/ibex_core.v",
+      "design/ibex_counter.v",
+      "design/ibex_cs_registers.v",
+      "design/ibex_csr.v",
+      "design/ibex_decoder.v",
+      "design/ibex_dummy_instr.v",
+      "design/ibex_ex_block.v",
+      "design/ibex_fetch_fifo.v",
+      "design/ibex_icache.v",
+      "design/ibex_if_stage.v",
+      "design/ibex_load_store_unit.v",
+      "design/ibex_multdiv_fast.v",
+      "design/ibex_multdiv_slow.v",
+      "design/ibex_pmp.v",
+      "design/ibex_prefetch_buffer.v",
+      "design/ibex_wb_stage.v",
+      "design/prim_buf.v",
+      "design/prim_lfsr.v",
+      "design/prim_secded_inv_28_22_dec.v",
+      "design/prim_secded_inv_28_22_enc.v",
+      "design/prim_secded_inv_39_32_dec.v",
+      "design/prim_secded_inv_39_32_enc.v",
+      "public_tb.v"
+    ],
+    "spec": "spec.md",
+    "editable": [
+      "ibex_id_stage.v"
+    ],
+    "read_only": [
+      "design/ibex_alu.v",
+      "design/ibex_branch_predict.v",
+      "design/ibex_compressed_decoder.v",
+      "design/ibex_controller.v",
+      "design/ibex_core.v",
+      "design/ibex_counter.v",
+      "design/ibex_cs_registers.v",
+      "design/ibex_csr.v",
+      "design/ibex_decoder.v",
+      "design/ibex_dummy_instr.v",
+      "design/ibex_ex_block.v",
+      "design/ibex_fetch_fifo.v",
+      "design/ibex_icache.v",
+      "design/ibex_if_stage.v",
+      "design/ibex_load_store_unit.v",
+      "design/ibex_multdiv_fast.v",
+      "design/ibex_multdiv_slow.v",
+      "design/ibex_pmp.v",
+      "design/ibex_prefetch_buffer.v",
+      "design/ibex_wb_stage.v",
+      "design/prim_buf.v",
+      "design/prim_lfsr.v",
+      "design/prim_secded_inv_28_22_dec.v",
+      "design/prim_secded_inv_28_22_enc.v",
+      "design/prim_secded_inv_39_32_dec.v",
+      "design/prim_secded_inv_39_32_enc.v"
+    ],
+    "public": [
+      "public_tb.v"
+    ],
+    "hidden": [
+      "hidden_tb.v",
+      "reference.v"
+    ],
+    "reference": {
+      "ibex_id_stage.v": "reference.v"
+    }
+  },
+  "tools": [
+    "iverilog",
+    "vvp",
+    "yosys"
+  ],
+  "limits": {
+    "max_agent_steps": 120,
+    "wall_time_s": 3600,
+    "tool_timeout_s": 300
+  },
+  "grading": {
+    "verification": "sim_only",
+    "public_tb": {
+      "file": "public_tb.v",
+      "cycles": 64
+    },
+    "hidden_tb": {
+      "file": "hidden_tb.v",
+      "cycles": 5000,
+      "seed": 356215132
+    },
+    "formal": {
+      "method": "yosys_sat_tempinduct",
+      "max_steps": 20,
+      "timeout_s": 180,
+      "accept_bounded": true
+    },
+    "reward": "1 if it compiles and public_tb and hidden_tb print PASS; else 0 (sim_only: the formal check times out on this design)",
+    "command": "python3 taskgen/harness/grade.py <task dir> <submission dir>"
+  },
+  "source_task_id": "large-implement/ibex/id_stage",
+  "provenance": {
+    "source": "lowRISC/ibex:rtl/ibex_id_stage.sv",
+    "design": "ibex",
+    "design_top": "ibex_core",
+    "design_top_overrides": {
+      "RV32M": "1",
+      "RV32B": "1",
+      "PMPEnable": "1",
+      "BranchTargetALU": "1",
+      "WritebackStage": "1"
+    },
+    "module": "ibex_id_stage",
+    "module_file": "rtl/ibex_id_stage.sv",
+    "module_lines": 1146,
+    "reference_lines": 792,
+    "starter_lines": 253,
+    "design_files": 27,
+    "design_lines": 9541,
+    "graded_parameters": {
+      "RV32E": "1'b0",
+      "RV32M": "1",
+      "RV32B": "1",
+      "DataIndTiming": "1'b0",
+      "BranchTargetALU": "1'b1",
+      "WritebackStage": "1'b1",
+      "BranchPredictor": "1'b0",
+      "MemECC": "1'b0"
+    },
+    "parameters_rewritten": [
+      "BranchPredictor",
+      "BranchTargetALU",
+      "DataIndTiming",
+      "MemECC",
+      "RV32B",
+      "RV32E",
+      "RV32M",
+      "WritebackStage"
+    ],
+    "parameter_sets_in_design": 1,
+    "sat_self_check": "unknown",
+    "submodules": [
+      "ibex_controller",
+      "ibex_decoder"
+    ],
+    "instantiated_in": [
+      {
+        "file": "design/ibex_core.v",
+        "module": "ibex_core"
+      }
+    ],
+    "repository": "lowRISC/ibex",
+    "url": "https://github.com/lowRISC/ibex",
+    "commit": "e4bcf74971b3eef89f1f2c85559784608d28de52",
+    "license": "Apache-2.0",
+    "sv2v": {
+      "version": "0.0.13",
+      "applied": true
+    },
+    "normalizations": [
+      "assert_dummy",
+      "define_synthesis",
+      "import_hoist"
+    ],
+    "file_map": {
+      "design/ibex_alu.v": "rtl/ibex_alu.sv",
+      "design/ibex_branch_predict.v": "rtl/ibex_branch_predict.sv",
+      "design/ibex_compressed_decoder.v": "rtl/ibex_compressed_decoder.sv",
+      "design/ibex_controller.v": "rtl/ibex_controller.sv",
+      "design/ibex_core.v": "rtl/ibex_core.sv",
+      "design/ibex_counter.v": "rtl/ibex_counter.sv",
+      "design/ibex_cs_registers.v": "rtl/ibex_cs_registers.sv",
+      "design/ibex_csr.v": "rtl/ibex_csr.sv",
+      "design/ibex_decoder.v": "rtl/ibex_decoder.sv",
+      "design/ibex_dummy_instr.v": "rtl/ibex_dummy_instr.sv",
+      "design/ibex_ex_block.v": "rtl/ibex_ex_block.sv",
+      "design/ibex_fetch_fifo.v": "rtl/ibex_fetch_fifo.sv",
+      "design/ibex_icache.v": "rtl/ibex_icache.sv",
+      "design/ibex_if_stage.v": "rtl/ibex_if_stage.sv",
+      "design/ibex_load_store_unit.v": "rtl/ibex_load_store_unit.sv",
+      "design/ibex_multdiv_fast.v": "rtl/ibex_multdiv_fast.sv",
+      "design/ibex_multdiv_slow.v": "rtl/ibex_multdiv_slow.sv",
+      "design/ibex_pmp.v": "rtl/ibex_pmp.sv",
+      "design/ibex_prefetch_buffer.v": "rtl/ibex_prefetch_buffer.sv",
+      "design/ibex_wb_stage.v": "rtl/ibex_wb_stage.sv",
+      "design/prim_buf.v": "vendor/lowrisc_ip/ip/prim_xilinx/rtl/prim_buf.sv",
+      "design/prim_lfsr.v": "vendor/lowrisc_ip/ip/prim/rtl/prim_lfsr.sv",
+      "design/prim_secded_inv_28_22_dec.v": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_dec.sv",
+      "design/prim_secded_inv_28_22_enc.v": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_enc.sv",
+      "design/prim_secded_inv_39_32_dec.v": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_dec.sv",
+      "design/prim_secded_inv_39_32_enc.v": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_enc.sv",
+      "ibex_id_stage.v": "rtl/ibex_id_stage.sv"
+    },
+    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
+    "converter": "harness/convert_large_implement.py"
+  }
+}

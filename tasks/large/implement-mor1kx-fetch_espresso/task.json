@@ -1,0 +1,357 @@
+{
+  "task_id": "large/implement-mor1kx-fetch_espresso",
+  "suite": "large-implement",
+  "kind": "implement",
+  "difficulty": "unknown",
+  "top_module": "mor1kx_fetch_espresso",
+  "interface": {
+    "clock": "clk",
+    "reset": {
+      "name": "rst",
+      "active_low": false
+    },
+    "inputs": [
+      {
+        "name": "rst",
+        "width": 1
+      },
+      {
+        "name": "ibus_err_i",
+        "width": 1
+      },
+      {
+        "name": "ibus_ack_i",
+        "width": 1
+      },
+      {
+        "name": "ibus_dat_i",
+        "width": 32
+      },
+      {
+        "name": "padv_i",
+        "width": 1
+      },
+      {
+        "name": "branch_occur_i",
+        "width": 1
+      },
+      {
+        "name": "branch_dest_i",
+        "width": 32
+      },
+      {
+        "name": "du_restart_i",
+        "width": 1
+      },
+      {
+        "name": "du_restart_pc_i",
+        "width": 32
+      },
+      {
+        "name": "fetch_take_exception_branch_i",
+        "width": 1
+      },
+      {
+        "name": "execute_waiting_i",
+        "width": 1
+      },
+      {
+        "name": "du_stall_i",
+        "width": 1
+      },
+      {
+        "name": "stepping_i",
+        "width": 1
+      }
+    ],
+    "outputs": [
+      {
+        "name": "ibus_adr_o",
+        "width": 32
+      },
+      {
+        "name": "ibus_req_o",
+        "width": 1
+      },
+      {
+        "name": "ibus_burst_o",
+        "width": 1
+      },
+      {
+        "name": "decode_insn_o",
+        "width": 32
+      },
+      {
+        "name": "next_fetch_done_o",
+        "width": 1
+      },
+      {
+        "name": "fetch_rfa_adr_o",
+        "width": 5
+      },
+      {
+        "name": "fetch_rfb_adr_o",
+        "width": 5
+      },
+      {
+        "name": "pc_fetch_o",
+        "width": 32
+      },
+      {
+        "name": "pc_fetch_next_o",
+        "width": 32
+      },
+      {
+        "name": "decode_except_ibus_err_o",
+        "width": 1
+      },
+      {
+        "name": "fetch_advancing_o",
+        "width": 1
+      }
+    ]
+  },
+  "files": {
+    "agent": [
+      "spec.md",
+      "mor1kx_fetch_espresso.v",
+      "00_defines.v",
+      "design/mor1kx.v",
+      "design/mor1kx_branch_prediction.v",
+      "design/mor1kx_branch_predictor_gshare.v",
+      "design/mor1kx_branch_predictor_saturation_counter.v",
+      "design/mor1kx_branch_predictor_simple.v",
+      "design/mor1kx_bus_if_wb32.v",
+      "design/mor1kx_cache_lru.v",
+      "design/mor1kx_cfgrs.v",
+      "design/mor1kx_cpu.v",
+      "design/mor1kx_cpu_cappuccino.v",
+      "design/mor1kx_cpu_espresso.v",
+      "design/mor1kx_cpu_prontoespresso.v",
+      "design/mor1kx_ctrl_cappuccino.v",
+      "design/mor1kx_ctrl_espresso.v",
+      "design/mor1kx_ctrl_prontoespresso.v",
+      "design/mor1kx_dcache.v",
+      "design/mor1kx_decode.v",
+      "design/mor1kx_decode_execute_cappuccino.v",
+      "design/mor1kx_dmmu.v",
+      "design/mor1kx_execute_alu.v",
+      "design/mor1kx_execute_ctrl_cappuccino.v",
+      "design/mor1kx_fetch_cappuccino.v",
+      "design/mor1kx_fetch_prontoespresso.v",
+      "design/mor1kx_fetch_tcm_prontoespresso.v",
+      "design/mor1kx_icache.v",
+      "design/mor1kx_immu.v",
+      "design/mor1kx_lsu_cappuccino.v",
+      "design/mor1kx_lsu_espresso.v",
+      "design/mor1kx_pcu.v",
+      "design/mor1kx_pic.v",
+      "design/mor1kx_rf_cappuccino.v",
+      "design/mor1kx_rf_espresso.v",
+      "design/mor1kx_simple_dpram_sclk.v",
+      "design/mor1kx_store_buffer.v",
+      "design/mor1kx_ticktimer.v",
+      "design/mor1kx_true_dpram_sclk.v",
+      "design/mor1kx_wb_mux_cappuccino.v",
+      "design/mor1kx_wb_mux_espresso.v",
+      "design/pfpu32_addsub.v",
+      "design/pfpu32_cmp.v",
+      "design/pfpu32_f2i.v",
+      "design/pfpu32_i2f.v",
+      "design/pfpu32_muldiv.v",
+      "design/pfpu32_rnd.v",
+      "design/pfpu32_top.v",
+      "mor1kx-defines.v",
+      "mor1kx-sprs.v",
+      "mor1kx_utils.vh",
+      "public_tb.v"
+    ],
+    "spec": "spec.md",
+    "editable": [
+      "mor1kx_fetch_espresso.v"
+    ],
+    "read_only": [
+      "00_defines.v",
+      "design/mor1kx.v",
+      "design/mor1kx_branch_prediction.v",
+      "design/mor1kx_branch_predictor_gshare.v",
+      "design/mor1kx_branch_predictor_saturation_counter.v",
+      "design/mor1kx_branch_predictor_simple.v",
+      "design/mor1kx_bus_if_wb32.v",
+      "design/mor1kx_cache_lru.v",
+      "design/mor1kx_cfgrs.v",
+      "design/mor1kx_cpu.v",
+      "design/mor1kx_cpu_cappuccino.v",
+      "design/mor1kx_cpu_espresso.v",
+      "design/mor1kx_cpu_prontoespresso.v",
+      "design/mor1kx_ctrl_cappuccino.v",
+      "design/mor1kx_ctrl_espresso.v",
+      "design/mor1kx_ctrl_prontoespresso.v",
+      "design/mor1kx_dcache.v",
+      "design/mor1kx_decode.v",
+      "design/mor1kx_decode_execute_cappuccino.v",
+      "design/mor1kx_dmmu.v",
+      "design/mor1kx_execute_alu.v",
+      "design/mor1kx_execute_ctrl_cappuccino.v",
+      "design/mor1kx_fetch_cappuccino.v",
+      "design/mor1kx_fetch_prontoespresso.v",
+      "design/mor1kx_fetch_tcm_prontoespresso.v",
+      "design/mor1kx_icache.v",
+      "design/mor1kx_immu.v",
+      "design/mor1kx_lsu_cappuccino.v",
+      "design/mor1kx_lsu_espresso.v",
+      "design/mor1kx_pcu.v",
+      "design/mor1kx_pic.v",
+      "design/mor1kx_rf_cappuccino.v",
+      "design/mor1kx_rf_espresso.v",
+      "design/mor1kx_simple_dpram_sclk.v",
+      "design/mor1kx_store_buffer.v",
+      "design/mor1kx_ticktimer.v",
+      "design/mor1kx_true_dpram_sclk.v",
+      "design/mor1kx_wb_mux_cappuccino.v",
+      "design/mor1kx_wb_mux_espresso.v",
+      "design/pfpu32_addsub.v",
+      "design/pfpu32_cmp.v",
+      "design/pfpu32_f2i.v",
+      "design/pfpu32_i2f.v",
+      "design/pfpu32_muldiv.v",
+      "design/pfpu32_rnd.v",
+      "design/pfpu32_top.v",
+      "mor1kx-defines.v",
+      "mor1kx-sprs.v",
+      "mor1kx_utils.vh"
+    ],
+    "public": [
+      "public_tb.v"
+    ],
+    "hidden": [
+      "hidden_tb.v",
+      "reference.v"
+    ],
+    "reference": {
+      "mor1kx_fetch_espresso.v": "reference.v"
+    }
+  },
+  "tools": [
+    "iverilog",
+    "vvp",
+    "yosys"
+  ],
+  "limits": {
+    "max_agent_steps": 120,
+    "wall_time_s": 3600,
+    "tool_timeout_s": 300
+  },
+  "grading": {
+    "verification": "sim_only",
+    "public_tb": {
+      "file": "public_tb.v",
+      "cycles": 64
+    },
+    "hidden_tb": {
+      "file": "hidden_tb.v",
+      "cycles": 5000,
+      "seed": 4201569801
+    },
+    "formal": {
+      "method": "yosys_sat_tempinduct",
+      "max_steps": 20,
+      "timeout_s": 180,
+      "accept_bounded": true
+    },
+    "reward": "1 if it compiles and public_tb and hidden_tb print PASS; else 0 (sim_only: the formal check times out on this design)",
+    "command": "python3 taskgen/harness/grade.py <task dir> <submission dir>"
+  },
+  "source_task_id": "large-implement/mor1kx/fetch_espresso",
+  "provenance": {
+    "source": "openrisc/mor1kx:rtl/verilog/mor1kx_fetch_espresso.v",
+    "design": "mor1kx",
+    "design_top": "mor1kx",
+    "design_top_overrides": {
+      "OPTION_CPU0": "\"ESPRESSO\""
+    },
+    "module": "mor1kx_fetch_espresso",
+    "module_file": "rtl/verilog/mor1kx_fetch_espresso.v",
+    "module_lines": 264,
+    "reference_lines": 265,
+    "starter_lines": 46,
+    "design_files": 50,
+    "design_lines": 25449,
+    "graded_parameters": {
+      "OPTION_OPERAND_WIDTH": "32",
+      "OPTION_RF_ADDR_WIDTH": "5",
+      "OPTION_RESET_PC": "256"
+    },
+    "parameters_rewritten": [],
+    "parameter_sets_in_design": 1,
+    "sat_self_check": "unknown",
+    "submodules": [],
+    "instantiated_in": [
+      {
+        "file": "design/mor1kx_cpu_espresso.v",
+        "module": "mor1kx_cpu_espresso"
+      }
+    ],
+    "repository": "openrisc/mor1kx",
+    "url": "https://github.com/openrisc/mor1kx",
+    "commit": "f46074a88576e1d7e2fc6cfae14a664dc593a2d8",
+    "license": "CERN-OHL",
+    "normalizations": [
+      "define_synthesis"
+    ],
+    "file_map": {
+      "00_defines.v": "rtl/00_defines.v",
+      "design/mor1kx.v": "rtl/verilog/mor1kx.v",
+      "design/mor1kx_branch_prediction.v": "rtl/verilog/mor1kx_branch_prediction.v",
+      "design/mor1kx_branch_predictor_gshare.v": "rtl/verilog/mor1kx_branch_predictor_gshare.v",
+      "design/mor1kx_branch_predictor_saturation_counter.v": "rtl/verilog/mor1kx_branch_predictor_saturation_counter.v",
+      "design/mor1kx_branch_predictor_simple.v": "rtl/verilog/mor1kx_branch_predictor_simple.v",
+      "design/mor1kx_bus_if_wb32.v": "rtl/verilog/mor1kx_bus_if_wb32.v",
+      "design/mor1kx_cache_lru.v": "rtl/verilog/mor1kx_cache_lru.v",
+      "design/mor1kx_cfgrs.v": "rtl/verilog/mor1kx_cfgrs.v",
+      "design/mor1kx_cpu.v": "rtl/verilog/mor1kx_cpu.v",
+      "design/mor1kx_cpu_cappuccino.v": "rtl/verilog/mor1kx_cpu_cappuccino.v",
+      "design/mor1kx_cpu_espresso.v": "rtl/verilog/mor1kx_cpu_espresso.v",
+      "design/mor1kx_cpu_prontoespresso.v": "rtl/verilog/mor1kx_cpu_prontoespresso.v",
+      "design/mor1kx_ctrl_cappuccino.v": "rtl/verilog/mor1kx_ctrl_cappuccino.v",
+      "design/mor1kx_ctrl_espresso.v": "rtl/verilog/mor1kx_ctrl_espresso.v",
+      "design/mor1kx_ctrl_prontoespresso.v": "rtl/verilog/mor1kx_ctrl_prontoespresso.v",
+      "design/mor1kx_dcache.v": "rtl/verilog/mor1kx_dcache.v",
+      "design/mor1kx_decode.v": "rtl/verilog/mor1kx_decode.v",
+      "design/mor1kx_decode_execute_cappuccino.v": "rtl/verilog/mor1kx_decode_execute_cappuccino.v",
+      "design/mor1kx_dmmu.v": "rtl/verilog/mor1kx_dmmu.v",
+      "design/mor1kx_execute_alu.v": "rtl/verilog/mor1kx_execute_alu.v",
+      "design/mor1kx_execute_ctrl_cappuccino.v": "rtl/verilog/mor1kx_execute_ctrl_cappuccino.v",
+      "design/mor1kx_fetch_cappuccino.v": "rtl/verilog/mor1kx_fetch_cappuccino.v",
+      "design/mor1kx_fetch_prontoespresso.v": "rtl/verilog/mor1kx_fetch_prontoespresso.v",
+      "design/mor1kx_fetch_tcm_prontoespresso.v": "rtl/verilog/mor1kx_fetch_tcm_prontoespresso.v",
+      "design/mor1kx_icache.v": "rtl/verilog/mor1kx_icache.v",
+      "design/mor1kx_immu.v": "rtl/verilog/mor1kx_immu.v",
+      "design/mor1kx_lsu_cappuccino.v": "rtl/verilog/mor1kx_lsu_cappuccino.v",
+      "design/mor1kx_lsu_espresso.v": "rtl/verilog/mor1kx_lsu_espresso.v",
+      "design/mor1kx_pcu.v": "rtl/verilog/mor1kx_pcu.v",
+      "design/mor1kx_pic.v": "rtl/verilog/mor1kx_pic.v",
+      "design/mor1kx_rf_cappuccino.v": "rtl/verilog/mor1kx_rf_cappuccino.v",
+      "design/mor1kx_rf_espresso.v": "rtl/verilog/mor1kx_rf_espresso.v",
+      "design/mor1kx_simple_dpram_sclk.v": "rtl/verilog/mor1kx_simple_dpram_sclk.v",
+      "design/mor1kx_store_buffer.v": "rtl/verilog/mor1kx_store_buffer.v",
+      "design/mor1kx_ticktimer.v": "rtl/verilog/mor1kx_ticktimer.v",
+      "design/mor1kx_true_dpram_sclk.v": "rtl/verilog/mor1kx_true_dpram_sclk.v",
+      "design/mor1kx_wb_mux_cappuccino.v": "rtl/verilog/mor1kx_wb_mux_cappuccino.v",
+      "design/mor1kx_wb_mux_espresso.v": "rtl/verilog/mor1kx_wb_mux_espresso.v",
+      "design/pfpu32_addsub.v": "rtl/verilog/pfpu32/pfpu32_addsub.v",
+      "design/pfpu32_cmp.v": "rtl/verilog/pfpu32/pfpu32_cmp.v",
+      "design/pfpu32_f2i.v": "rtl/verilog/pfpu32/pfpu32_f2i.v",
+      "design/pfpu32_i2f.v": "rtl/verilog/pfpu32/pfpu32_i2f.v",
+      "design/pfpu32_muldiv.v": "rtl/verilog/pfpu32/pfpu32_muldiv.v",
+      "design/pfpu32_rnd.v": "rtl/verilog/pfpu32/pfpu32_rnd.v",
+      "design/pfpu32_top.v": "rtl/verilog/pfpu32/pfpu32_top.v",
+      "mor1kx-defines.v": "rtl/verilog/mor1kx-defines.v",
+      "mor1kx-sprs.v": "rtl/verilog/mor1kx-sprs.v",
+      "mor1kx_utils.vh": "rtl/verilog/mor1kx_utils.vh",
+      "mor1kx_fetch_espresso.v": "rtl/verilog/mor1kx_fetch_espresso.v"
+    },
+    "spec_writer": "claude -p --model sonnet (headless, no tools), from the reference module",
+    "converter": "harness/convert_large_implement.py"
+  }
+}
